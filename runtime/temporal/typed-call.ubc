@@ -1,0 +1,274 @@
+module (name:"temporal_typed_call",version:"0.1",author:"Ubytec")
+{
+    // Build the exact incoming activation projection for this invocation.
+    // Root capabilities are issued only in their owning function.
+    // Delegated slots are issued only at their exact approved call edge;
+    // a missing incoming edge leaves the local slot inactive.
+    // Return row count + 1 (zero = failure). Scratch is private.
+    func TemporalTypedCallEdges(t_uint64 directory,t_uint64 policy,t_uint64 callerFn,t_uint64 pc,t_uint64 target,t_uint64 edges,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 slots 0 t_uint64 uses 0 t_uint64 edgeCount 0 t_uint64 i 0 t_uint64 j 0
+            t_uint64 count 0 t_uint64 row 0 t_uint64 edge 0 t_uint64 parent 0 t_uint64 limit 0 t_uint64 mode 0
+        }
+        slots = TemporalCellGet(@policy, 0)
+        uses = TemporalCellGet(@policy, 1)
+        edgeCount = TemporalCellGet(@directory, 1)
+        if @slots == 0 || @slots != TemporalCellGet(@directory, 0) || @slots > 4096 || @uses > 4096 || @edgeCount > 4096
+            return 0
+        end
+        while @i < @slots
+            row = TemporalAuthorityDescriptorSlot(@directory, @i)
+            if TemporalCellGet(@row, 0) == @target
+                mode = TemporalCellGet(TemporalTypedPolicySlot(@policy, @i), 0)
+                parent = 4294967295
+                limit = 0
+                if @mode == 2
+                    j = 0
+                    while @j < @edgeCount
+                        edge = TemporalAuthorityDescriptorEdge(@directory, @uses, @j)
+                        if TemporalCellGet(@edge, 0) == @callerFn && TemporalCellGet(@edge, 1) == @pc && TemporalCellGet(@edge, 2) == @target && TemporalCellGet(@edge, 4) == @i
+                            parent = TemporalCellGet(@edge, 3)
+                            limit = TemporalCellGet(@edge, 5)
+                            break
+                        end
+                        ++j
+                    end
+                    if @parent == 4294967295
+                        ++i
+                        continue
+                    end
+                else
+                    if @mode != 1
+                        return 0
+                    end
+                end
+                if (@count + 1) * 6 > @extent
+                    return 0
+                end
+                row = TemporalAuthorityEdgeRow(@edges, @count)
+                call TemporalCellSet(@row, 0, @callerFn)
+                call TemporalCellSet(@row, 1, @pc)
+                call TemporalCellSet(@row, 2, @target)
+                call TemporalCellSet(@row, 3, @i)
+                call TemporalCellSet(@row, 4, @parent)
+                call TemporalCellSet(@row, 5, @limit)
+                ++count
+            end
+            ++i
+        end
+        return @count + 1
+    }
+
+    // One sorted request per exact (function, PC, argument). Zero means
+    // ordinary contextual argument, not an independently granted loan.
+    func TemporalTypedCallUse(t_uint64 policy,t_uint64 fn,t_uint64 pc,t_uint64 argumentIndex) -> t_uint64
+    {
+        t_uint64 i = 0
+        t_uint64 slots = TemporalCellGet(@policy, 0)
+        t_uint64 row = 0
+        while @i < TemporalCellGet(@policy, 1)
+            row = TemporalTypedPolicyUse(@policy, @slots, @i)
+            if TemporalCellGet(@row, 0) == @fn && TemporalCellGet(@row, 1) == @pc && TemporalCellGet(@row, 2) == @argumentIndex
+                return @row
+            end
+            ++i
+        end
+        return 0
+    }
+
+    // Start the exact admitted entry, issuing its root capabilities.
+    // The host initializes private frames, arena and ledger once.
+    func TemporalTypedStartRoot(t_uint64 receipt,t_uint64 bytes,t_uint64 types,t_uint64 functions,t_uint64 directory,t_uint64 policy,t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 edges,t_uint64 edgeExtent,t_uint64 operands,t_uint64 operandExtent) -> t_uint64
+    {
+        t_uint64 target = TemporalCellGet(@types, 1)
+        t_uint64 count = 0
+        if TemporalCellGet(@receipt, 0) != 1 || @bank == 0 || TemporalCellGet(@frames, 3) != 0 || TemporalCellGet(@frames, 4) != 0 || @target >= TemporalCellGet(@functions, 0)
+            return 0
+        end
+        if TemporalTypedOperandCells(TemporalCellGet(@frames, 2)) == 0 || TemporalTypedOperandCells(TemporalCellGet(@frames, 2)) > @operandExtent
+            return 0
+        end
+        count = TemporalTypedCallEdges(@directory, @policy, 4294967295, 4294967295, @target, @edges, @edgeExtent)
+        if @count == 0
+            return 0
+        end
+        t_uint64 activation = TemporalTypedActivationCall(@frames, @arena, @ledger, @bank, @edges, @count - 1, @target, 4294967295, 0, 0, 0, 0)
+        if @activation != 0
+            call TemporalTypedScopeInit(TemporalTypedOperandScope(@operands, 1), @activation)
+        end
+        return @activation
+    }
+
+    // Commit the actual CALL at the top frame's current PC. Never accept
+    // caller-selected target, argument identities, effects or grant masks.
+    // All inputs are paired private outputs of the same admission.
+    // Scratch: up to 64 argument rows and one edge per static slot.
+    func TemporalTypedDispatchCall(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 directory,t_uint64 policy,t_uint64 effects,t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 edges,t_uint64 edgeExtent) -> t_uint64
+    {
+        if TemporalTypedDispatchCallStatus(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @frames, @arena, @ledger, @bank, @operands, @operandExtent, @arguments, @argumentExtent, @edges, @edgeExtent) != 1
+            return 0
+        end
+        return TemporalCellGet(TemporalTypedActivationTop(@frames), 0)
+    }
+
+    // 0 structural failure, 1 committed, 2 admitted resource limit,
+    // 6 explicitly denied capability. Identity is read only on success.
+    func TemporalTypedDispatchCallStatus(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 directory,t_uint64 policy,t_uint64 effects,t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 edges,t_uint64 edgeExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 frame 0 t_uint64 fn 0 t_uint64 pc 0 t_uint64 offset 0 t_uint64 target 0
+            t_uint64 callee 0 t_uint64 height 0 t_uint64 arity 0 t_uint64 first 0 t_uint64 depth 0
+            t_uint64 keys 0 t_uint64 values 0 t_uint64 i 0 t_uint64 key 0 t_uint64 bits 0
+            t_uint64 mask 0 t_uint64 ceiling 0 t_uint64 token 0 t_uint64 useRow 0 t_uint64 row 0
+            t_uint64 context 0 t_uint64 activation 0 t_uint64 edgeCount 0 t_uint64 resultKey 0 t_uint64 floor 0
+        }
+        if @receipt == 0 || TemporalCellGet(@effects, 0) != TemporalCellGet(@functions, 0) || TemporalCellGet(@effects, 1) != 0
+            return 0
+        end
+        t_uint64 batch = TemporalCellGet(@receipt, 0) == 2
+        if @batch
+            if TemporalCellGet(@types, 0) != 20 || @bank != 0 || @directory != 0 || @policy != 0
+                return 0
+            end
+        else
+            if TemporalCellGet(@receipt, 0) != 1 || @bank == 0 || TemporalCellGet(@types, 0) < 21 || TemporalCellGet(@types, 0) > 23
+                return 0
+            end
+        end
+        frame = TemporalTypedActivationTop(@frames)
+        if @frame == 0 || TemporalTypedOperandCells(TemporalCellGet(@frames, 2)) > @operandExtent
+            return 0
+        end
+        fn = TemporalCellGet(@frame, 1)
+        pc = TemporalCellGet(@frame, 2)
+        activation = TemporalCellGet(@frame, 0)
+        context = TemporalCellGet(@frames, 1)
+        depth = TemporalCellGet(@frames, 3)
+        if @fn >= TemporalCellGet(@functions, 0)
+            return 0
+        end
+        offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
+        if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, TemporalCellGet(@types, 0)) != 96
+            return 0
+        end
+        if @pc + 1 >= TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 4)
+            return 0
+        end
+        target = TemporalReadU32(@bytes, @offset + 1)
+        if @target >= TemporalCellGet(@functions, 0)
+            return 0
+        end
+        callee = TemporalTypedFunctionRow(@functions, @target)
+        if TemporalCellGet(TemporalTypedOperandScope(@operands, @depth), 0) != @activation
+            return 0
+        end
+        height = TemporalCellGet(@frame, 3)
+        arity = TemporalCellGet(@callee, 0)
+        floor = TemporalTypedBlockFloor(TemporalTypedOperandScope(@operands, @depth))
+        if @height > 64 || @height < @floor || @arity > @height - @floor || @arity * 5 > @argumentExtent
+            return 0
+        end
+        first = @height - @arity
+        resultKey = TemporalTypedFlowKey(@bytes, @types, TemporalCellGet(@callee, 2))
+        if @resultKey != 0 && @first == 64
+            return 0
+        end
+        keys = TemporalTypedOperandKeys(@operands, @depth)
+        values = TemporalTypedOperandBits(@operands, @depth)
+        while @i < @arity
+            key = TemporalTypedFlowKey(@bytes, @types, TemporalReadU32(@bytes, TemporalCellGet(@callee, 3) + @i * 4))
+            if TemporalCellGet(@keys, @first + @i + 1) != @key
+                return 0
+            end
+            bits = TemporalCellGet(@values, @first + @i + 1)
+            mask = TemporalTypedEffectGet(@effects, @target, @i) & 3
+            ceiling = 0
+            token = 0
+            useRow = 0
+            if !@batch
+                useRow = TemporalTypedCallUse(@policy, @fn, @pc, @i)
+            end
+            if @key >= 65536
+                ceiling = @mask
+                if @useRow != 0
+                    ceiling = TemporalCellGet(@useRow, 4)
+                    if TemporalCellGet(@useRow, 5) != @mask || !TemporalAuthoritySubset(@mask, @ceiling)
+                        return 0
+                    end
+                    token = TemporalAuthorityToken(@bank, @context, @activation, TemporalCellGet(@useRow, 3))
+                    if !TemporalAuthorityActive(@bank, @context, @activation, @token)
+                        return 6
+                    end
+                end
+            else
+                if @mask != 0 || @useRow != 0
+                    return 0
+                end
+            end
+            row = TemporalCellAddress(@arguments, @i * 5)
+            call TemporalCellSet(@row, 0, @key)
+            call TemporalCellSet(@row, 1, @bits)
+            call TemporalCellSet(@row, 2, @mask)
+            call TemporalCellSet(@row, 3, @ceiling)
+            call TemporalCellSet(@row, 4, @token)
+            ++i
+        end
+        edgeCount = 1
+        if !@batch
+            edgeCount = TemporalTypedCallEdges(@directory, @policy, @fn, @pc, @target, @edges, @edgeExtent)
+            if @edgeCount == 0
+                return 0
+            end
+        end
+        t_uint64 callStatus = TemporalTypedActivationCallStatus(@frames, @arena, @ledger, @bank, @edges, @edgeCount - 1, @target, @pc, @arguments, @arity, @pc + 1, @first)
+        if @callStatus != 1
+            return @callStatus
+        end
+        call TemporalTypedScopeInit(TemporalTypedOperandScope(@operands, @depth + 1), TemporalCellGet(@frames, 4))
+        return 1
+    }
+
+    // Shared committed instruction boundary for serial and scheduled runs.
+    // Status 3 now denotes a successfully committed CALL.
+    func TemporalTypedCommitStep(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 directory,t_uint64 policy,t_uint64 effects,t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 edges,t_uint64 edgeExtent,t_uint64 output) -> t_uint64
+    {
+        t_uint64 status = TemporalTypedDispatchRoot(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @frames, @arena, @ledger, @bank, @operands, @operandExtent, @output)
+        if @status == 3
+            status = TemporalTypedDispatchCallStatus(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @frames, @arena, @ledger, @bank, @operands, @operandExtent, @arguments, @argumentExtent, @edges, @edgeExtent)
+            if @status == 1
+                return 3
+            end
+        end
+        return @status
+    }
+
+    // Bounded serial runner for the contextual scalar designation profile.
+    // One fuel unit per committed instruction including CALL and RETURN.
+    // 1 completed, 2 trap/resource limit, 6 capability denied,
+    // 0 unclassified/structural failure or fuel exhausted. No temporal
+    // journal yet; callers must discard failed private run state.
+    func TemporalTypedRunRoot(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 directory,t_uint64 policy,t_uint64 effects,t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 edges,t_uint64 edgeExtent,t_uint64 fuel,t_uint64 output) -> t_uint64
+    {
+        t_uint64 status = 0
+        if !TemporalTypedStartRoot(@receipt, @bytes, @types, @functions, @directory, @policy, @frames, @arena, @ledger, @bank, @edges, @edgeExtent, @operands, @operandExtent)
+            return 0
+        end
+        while @fuel != 0
+            --fuel
+            status = TemporalTypedCommitStep(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @frames, @arena, @ledger, @bank, @operands, @operandExtent, @arguments, @argumentExtent, @edges, @edgeExtent, @output)
+            if @status == 4
+                if TemporalCellGet(@frames, 3) == 0
+                    return 1
+                end
+            else
+                if @status != 1 && @status != 3
+                    return @status
+                end
+            end
+        end
+        return 0
+    }
+}

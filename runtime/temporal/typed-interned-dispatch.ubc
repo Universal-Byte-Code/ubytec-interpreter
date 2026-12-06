@@ -1,0 +1,321 @@
+module (name:"temporal_typed_interned_dispatch",version:"0.1",author:"Ubytec")
+{
+    // Private prepared-run dispatcher. Status 1 local commit, 2 trap,
+    // 3 committed call, 4 completed return, 5 pending temporal effect
+    // (no mutation), 0 rejected. Pending effects require a separate
+    // scheduler-owned commit boundary and journal. No legacy keys.
+    func TemporalTypedInternedDispatch(t_uint64 run,t_uint64 context,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 receipt 0 t_uint64 bytes 0 t_uint64 length 0 t_uint64 pool 0
+            t_uint64 functions 0 t_uint64 sites 0 t_uint64 frames 0 t_uint64 arena 0 t_uint64 operands 0
+            t_uint64 frame 0 t_uint64 depth 0 t_uint64 activation 0 t_uint64 fn 0 t_uint64 row 0
+            t_uint64 pc 0 t_uint64 nextPc 0 t_uint64 offset 0 t_uint64 op 0 t_uint64 height 0
+            t_uint64 keys 0 t_uint64 values 0 t_uint64 scope 0 t_uint64 floor 0
+            t_uint64 key 0 t_uint64 content 0 t_uint64 bits 0 t_uint64 identity 0
+            t_uint64 bindingIndex 0 t_uint64 region 0 t_uint64 primitive 0 t_uint64 first 0 t_uint64 second 0
+            t_uint64 stackIndex 0 t_uint64 changedHeight 0 t_uint64 status 0 t_uint64 blockMark 0
+            t_uint64 inputs 0 t_uint64 completion 0 t_uint64 leftKey 0 t_uint64 rightKey 0
+        }
+        pool = TemporalTypedInternedPool(@run)
+        if @pool == 0 || @output == 0 || @extent < 2
+            return 0
+        end
+        receipt = TemporalCellGet(@run, 1)
+        bytes = TemporalCellGet(@receipt, 1)
+        length = TemporalCellGet(@receipt, 2)
+        functions = TemporalCellGet(@receipt, 8)
+        sites = TemporalCellGet(@receipt, 9)
+        frames = TemporalTypedMediumContextStorage(@run, @context, 0)
+        arena = TemporalTypedMediumContextStorage(@run, @context, 1)
+        operands = TemporalTypedMediumContextStorage(@run, @context, 3)
+        if @frames == 0 || @arena == 0 || @operands == 0
+            return 0
+        end
+        frame = TemporalTypedActivationTop(@frames)
+        if @frame == 0
+            return 0
+        end
+        depth = TemporalCellGet(@frames, 3)
+        activation = TemporalCellGet(@frame, 0)
+        fn = TemporalCellGet(@frame, 1)
+        if @fn >= TemporalCellGet(@functions, 0)
+            return 0
+        end
+        row = TemporalTypedFunctionRow(@functions, @fn)
+        pc = TemporalCellGet(@frame, 2)
+        height = TemporalCellGet(@frame, 3)
+        if @height > 64 || @pc >= TemporalCellGet(@row, 4)
+            return 0
+        end
+        keys = TemporalTypedOperandKeys(@operands, @depth)
+        values = TemporalTypedOperandBits(@operands, @depth)
+        scope = TemporalTypedOperandScope(@operands, @depth)
+        if TemporalCellGet(@scope, 0) != @activation
+            return 0
+        end
+        floor = TemporalTypedBlockFloor(@scope)
+        if @height < @floor
+            return 0
+        end
+        offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
+        if @offset == 0
+            return 0
+        end
+        op = TemporalTypedIdentity(@bytes, @length, @offset, 20)
+        nextPc = @pc + 1
+        if @op == 0
+            return 2
+        end
+        if @op == 96
+            t_uint64 callStatus = TemporalTypedInternedDispatchCallStatus(@run, @context)
+            if @callStatus == 1
+                return 3
+            end
+            return @callStatus
+        end
+        if @op == 9
+            if !TemporalTypedInternedDispatchReturn(@run, @context, @output, @extent)
+                return 0
+            end
+            return 4
+        end
+        if @op >= 512 && @op <= 523
+            return 5
+        end
+        if @op != 262 && @op != 11 && @nextPc >= TemporalCellGet(@row, 4)
+            return 0
+        end
+        // Every supported opcode belongs to exactly one branch.
+        if @op == 1
+        else
+            if @op == 17
+                if @height == 64
+                    return 0
+                end
+                key = TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, @offset + 1))
+                if !TemporalTypedFlowOrdinary(@pool, @key)
+                    return 0
+                end
+                push @bytes + @offset + 5
+                load t_uint64
+                store bits
+                ++height
+                call TemporalTypedOperandSet(@keys, @values, @height, @key, @bits)
+            else
+                if @op == 256 || @op == 258
+                    bindingIndex = TemporalReadU32(@bytes, @offset + 3)
+                    if @bindingIndex >= TemporalCellGet(@row, 1)
+                        return 0
+                    end
+                    key = TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + @bindingIndex * 4))
+                    region = TemporalTypedScopeResolve(@scope, @activation, TemporalReadU32(@bytes, TemporalCellGet(@row, 6) + @bindingIndex * 4))
+                    if @region == 0 || !TemporalTypedInternValid(@pool, @key)
+                        return 0
+                    end
+                    --region
+                    if @op == 256
+                        if @height == 64
+                            return 0
+                        end
+                        identity = TemporalTypedIndividualBinding(@arena, @context, @activation, @region, @bindingIndex)
+                        if @identity == 0 || TemporalTypedIndividualOwnRow(@arena, @context, @activation, @identity, @key) == 0
+                            return 0
+                        end
+                        key = TemporalTypedInternDesignate(@pool, @key, 1, 0, 0)
+                        if @key == 0
+                            return 0
+                        end
+                        ++height
+                        call TemporalTypedOperandSet(@keys, @values, @height, @key, @identity)
+                    else
+                        if @height <= @floor || @bindingIndex < TemporalCellGet(@row, 0) || TemporalCellGet(@keys, @height) != @key
+                            return 0
+                        end
+                        t_uint64 allocationStatus = TemporalTypedInternedAccessCreateStatus(@run, @context, @activation, @region, @bindingIndex, @key, TemporalCellGet(@values, @height))
+                        if @allocationStatus != 1
+                            return @allocationStatus
+                        end
+                        --height
+                    end
+                else
+                    if @op == 80
+                        if @height <= @floor
+                            return 0
+                        end
+                        key = TemporalCellGet(@keys, @height)
+                        content = TemporalTypedInternEvaluate(@pool, @key)
+                        if @content == 0
+                            return 0
+                        end
+                        if TemporalTypedOriginCommonType(@pool, @key)
+                            return 5
+                        end
+                        t_uint64 accessStatus = TemporalTypedInternedAccessReadStatus(@run, @context, @activation, TemporalCellGet(@values, @height), @content, @output)
+                        if @accessStatus != 1
+                            return @accessStatus
+                        end
+                        call TemporalTypedOperandSet(@keys, @values, @height, @content, TemporalCellGet(@output, 0))
+                    else
+                        if @op == 81 || @op == 257
+                            if @height < @floor + 2
+                                return 0
+                            end
+                            key = TemporalCellGet(@keys, @height)
+                            leftKey = TemporalCellGet(@keys, @height - 1)
+                            if TemporalTypedInternEvaluate(@pool, @leftKey) != @key || !TemporalTypedInternValid(@pool, @key)
+                                return 0
+                            end
+                            if TemporalTypedOriginCommonType(@pool, @leftKey)
+                                return 5
+                            end
+                            bits = TemporalCellGet(@values, @height)
+                            t_uint64 writeStatus = TemporalTypedInternedAccessWriteStatus(@run, @context, @activation, TemporalCellGet(@values, @height - 1), @key, @bits)
+                            if @writeStatus != 1
+                                return @writeStatus
+                            end
+                            height = @height - 2
+                            if @op == 257
+                                ++height
+                                primitive = TemporalTypedInternedStoragePrimitive(@pool, @key)
+                                if @primitive != 0
+                                    bits = TemporalTypedCanonical(@primitive, @bits)
+                                end
+                                call TemporalTypedOperandSet(@keys, @values, @height, @key, @bits)
+                            end
+                        else
+                            if @op == 13 || (@op >= 18 && @op <= 30)
+                                if @op == 24 || @op == 29 || @op == 30
+                                    stackIndex = TemporalReadU32(@bytes, @offset + 1)
+                                end
+                                changedHeight = TemporalTypedFlowStack(@keys, @height + 1, @floor, @op, @stackIndex)
+                                if @changedHeight == 0
+                                    return 0
+                                end
+                                call TemporalTypedFlowStack(@values, @height + 1, @floor, @op, @stackIndex)
+                                drop 0
+                                height = @changedHeight - 1
+                            else
+                                if TemporalIsUnary(@op) || TemporalIsBinary(@op) || @op == 263
+                                    if @height <= @floor
+                                        return 0
+                                    end
+                                    key = TemporalCellGet(@keys, @height)
+                                    primitive = TemporalTypedFlowPrimitive(@pool, @key)
+                                    if @primitive == 0
+                                        return 0
+                                    end
+                                    second = TemporalCellGet(@values, @height)
+                                    if TemporalIsUnary(@op)
+                                        if @primitive == 1
+                                            return 0
+                                        end
+                                        bits = TemporalUnary(@op, @second)
+                                    else
+                                        if @height < @floor + 2 || TemporalCellGet(@keys, @height - 1) != @key || (@primitive == 1 && @op != 64 && @op != 65)
+                                            return 0
+                                        end
+                                        first = TemporalCellGet(@values, @height - 1)
+                                        if @op == 263
+                                            bits = TemporalTypedPower(@first, @second)
+                                        else
+                                            if !TemporalArithmeticSafe(@op, @first, @second)
+                                                return 2
+                                            end
+                                            bits = TemporalBinary(@op, @first, @second)
+                                        end
+                                        --height
+                                        if @op >= 64 && @op <= 73
+                                            key = TemporalTypedInternScalar(@pool, 1, 0)
+                                            if @key == 0
+                                                return 0
+                                            end
+                                        end
+                                    end
+                                    call TemporalTypedOperandSet(@keys, @values, @height, @key, @bits)
+                                else
+                                    if @op == 259 || @op == 260
+                                        if @height < @floor + 2
+                                            return 0
+                                        end
+                                        leftKey = TemporalCellGet(@keys, @height - 1)
+                                        rightKey = TemporalCellGet(@keys, @height)
+                                        if !TemporalTypedFlowIdentityComparable(@pool, @leftKey, @rightKey)
+                                            return 0
+                                        end
+                                        first = TemporalCellGet(@values, @height - 1)
+                                        second = TemporalCellGet(@values, @height)
+                                        if !TemporalTypedInternedContentValid(@run, @context, @activation, @leftKey, @first) || !TemporalTypedInternedContentValid(@run, @context, @activation, @rightKey, @second)
+                                            return 0
+                                        end
+                                        bits = @first == @second
+                                        if @op == 260
+                                            bits = @first != @second
+                                        end
+                                        key = TemporalTypedInternScalar(@pool, 1, 0)
+                                        if @key == 0
+                                            return 0
+                                        end
+                                        --height
+                                        call TemporalTypedOperandSet(@keys, @values, @height, @key, @bits)
+                                    else
+                                        if @op == 2
+                                            status = TemporalTypedBlockEnterCore(@bytes, @offset, @keys, @values, @height, @floor, @pool)
+                                            if @status != 1
+                                                return @status
+                                            end
+                                            inputs = TemporalReadU32(@bytes, @offset + 1)
+                                            blockMark = @height + 1
+                                            if @inputs != 4294967295
+                                                blockMark = @height - @inputs + 1 + 128
+                                            end
+                                        else
+                                            if @op == 11 || @op == 261
+                                                if @height <= @floor || !TemporalTypedFlowPrimitive(@pool, TemporalCellGet(@keys, @height))
+                                                    return 0
+                                                end
+                                                if @op == 11
+                                                    nextPc = TemporalTypedSelect(@bytes, @offset, TemporalCellGet(@values, @height))
+                                                else
+                                                    if TemporalCellGet(@values, @height) == 0
+                                                        nextPc = TemporalReadU32(@bytes, @offset + 3)
+                                                    end
+                                                end
+                                                --height
+                                            else
+                                                if @op != 262
+                                                    return 0
+                                                end
+                                                completion = TemporalReadU32(@bytes, @offset + 7)
+                                                if @completion != 4294967295
+                                                    status = TemporalTypedBlockCompleteCore(@bytes, TemporalTypedSite(@functions, @sites, @fn, @completion), @completion, @scope, @keys, @values, @height, @pool)
+                                                    if @status != 1
+                                                        return @status
+                                                    end
+                                                end
+                                                nextPc = TemporalReadU32(@bytes, @offset + 3)
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if !TemporalTypedScopeTransition(@bytes, @row, @pc, @nextPc, @scope, @arena, @context, @activation) || (@blockMark != 0 && TemporalCellGet(@scope, 1) == 0)
+            // Mutation may already have occurred. Discard this run.
+            call TemporalCellSet(@run, 0, 0)
+            call TemporalCellSet(@receipt, 0, 0)
+            return 0
+        end
+        if @blockMark != 0
+            call TemporalCellSet(@scope, 257 + TemporalCellGet(@scope, 1) - 1, @blockMark)
+        end
+        call TemporalCellSet(@frame, 2, @nextPc)
+        call TemporalCellSet(@frame, 3, @height)
+        return 1
+    }
+}

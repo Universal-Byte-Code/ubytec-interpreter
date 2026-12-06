@@ -75,7 +75,7 @@ public class BlockReductionTests
     [Fact]
     public void UnknownEffectsRemainOnTheReferenceBackend()
     {
-        string source = LoopReductionTests.Source().Replace("load @total\nreturn", "load @total\npush 1\nadd\nreturn");
+        string source = LoopReductionTests.Source().Replace("load total\nreturn", "load total\npush 1\nadd\nreturn");
         var compiled = SourceCompiler.Compile(source, emitProcessEntryPoint: false, optimizeBlockReductions: true);
         Assert.DoesNotContain("; block-reductions:", compiled.Assembly);
         Assert.DoesNotContain("; loop-reductions:", compiled.Assembly);

@@ -87,6 +87,46 @@ namespace Ubytec.Language.Operations
                 { StackOperations.ROLL.OP, StackOperations.ROLL.CreateInstruction },
             };
 
+        private static readonly OpcodeSymbolRegistry Symbols = BuildSymbols();
+        // Current source profile admits these namespaces by default.
+        // Future module imports supply their own visibility set.
+        private static readonly string[] DefaultNamespaces = ["core", "extended-stack"];
+
+        private static OpcodeSymbolRegistry BuildSymbols()
+        {
+            var symbols = new OpcodeSymbolRegistry();
+            foreach (var entry in _factory)
+            {
+                string name = entry.Value.Method.DeclaringType!.Name;
+                var id = OpcodeId.Core((byte)entry.Key);
+                symbols.Register("core", name, id);
+                if (name.StartsWith("Two", StringComparison.Ordinal))
+                    symbols.Register("core", "2" + name[3..], id);
+            }
+            var linked = ExtensionOpcodeLinker.BuiltInLink();
+            var constructors = ExtendedOpcodeFactory.BuiltIns.Select(x => x.Id).ToHashSet();
+            if (!constructors.SetEquals(linked.Entries.Select(x => x.Effective)))
+                throw new InvalidOperationException("Built-in opcode implementations and canonical manifest disagree.");
+            foreach (var entry in linked.Entries)
+                symbols.Register(entry.Package.Namespace, entry.Mnemonic, entry.Effective);
+            return symbols;
+        }
+
+        /// <summary>Resolves an unqualified mnemonic within the built-in source profile.</summary>
+        public static bool TryResolveMnemonic(string name, out OpcodeId opcode) =>
+            Symbols.TryResolve(name, DefaultNamespaces, out opcode);
+
+        /// <summary>Resolves a mnemonic in an explicitly selected namespace.</summary>
+        public static bool TryResolveMnemonic(string opcodeNamespace, string name, out OpcodeId opcode) =>
+            Symbols.TryResolveQualified(opcodeNamespace, name, out opcode);
+
+        /// <summary>Instantiates an already resolved full opcode identity.</summary>
+        public static IOpCode Create(OpcodeId opcode, VariableExpressionFragment[] variables,
+            SyntaxToken[] tokens, params ValueType[] operands) =>
+            opcode.IsCore ? Create(opcode.ExtendedOpCode, variables, tokens, operands) :
+                ExtendedOpcodeFactory.Create(opcode.EscapeDepth, opcode.ExtensionGroup,
+                    opcode.ExtendedOpCode, variables, tokens, operands);
+
         /// <summary>
         /// Creates the concrete <see cref="IOpCode"/> represented by the supplied opcode and operands.
         /// </summary>

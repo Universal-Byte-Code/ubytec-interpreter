@@ -3,16 +3,16 @@ module (name:"supervised_caller", version:"0.1", author:"Ubytec")
     func Value(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
         push 1
-        load @buffer
+        load buffer
         push 16
         push 1
         push 1000
-        load @buffer
+        load buffer
         push 128
         add
         call ModuleInvoke
         drop 0
-        load @buffer
+        load buffer
         push 128
         add
         load t_int64
@@ -22,16 +22,16 @@ module (name:"supervised_caller", version:"0.1", author:"Ubytec")
     func WriteValue(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
         push 1
-        load @buffer
+        load buffer
         push 16
         push 3
         push 1000
-        load @buffer
+        load buffer
         push 128
         add
         call ModuleInvoke
         drop 0
-        load @buffer
+        load buffer
         push 128
         add
         load t_int64
@@ -41,11 +41,11 @@ module (name:"supervised_caller", version:"0.1", author:"Ubytec")
     func Status(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
         push 1
-        load @buffer
+        load buffer
         push 16
         push 1
         push 1000
-        load @buffer
+        load buffer
         push 128
         add
         call ModuleInvoke
@@ -55,11 +55,11 @@ module (name:"supervised_caller", version:"0.1", author:"Ubytec")
     func Copy(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
         push 1
-        load @buffer
+        load buffer
         push 16
         push 3
         push 1000
-        load @buffer
+        load buffer
         push 128
         add
         call ModuleInvoke
@@ -69,11 +69,11 @@ module (name:"supervised_caller", version:"0.1", author:"Ubytec")
     func Partial(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
         push 1
-        load @buffer
+        load buffer
         push 16
         push 3
         push 1000
-        load @buffer
+        load buffer
         push 128
         add
         call ModuleInvoke
@@ -83,11 +83,11 @@ module (name:"supervised_caller", version:"0.1", author:"Ubytec")
     func Unknown(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
         push 99
-        load @buffer
+        load buffer
         push 16
         push 1
         push 1000
-        load @buffer
+        load buffer
         push 128
         add
         call ModuleInvoke
@@ -97,11 +97,11 @@ module (name:"supervised_caller", version:"0.1", author:"Ubytec")
     func ExcessRights(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
         push 1
-        load @buffer
+        load buffer
         push 16
         push 3
         push 1000
-        load @buffer
+        load buffer
         push 128
         add
         call ModuleInvoke
@@ -111,11 +111,11 @@ module (name:"supervised_caller", version:"0.1", author:"Ubytec")
     func Oversize(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
         push 1
-        load @buffer
+        load buffer
         push 32
         push 1
         push 1000
-        load @buffer
+        load buffer
         push 128
         add
         call ModuleInvoke
@@ -125,11 +125,11 @@ module (name:"supervised_caller", version:"0.1", author:"Ubytec")
     func Deadline(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
         push 1
-        load @buffer
+        load buffer
         push 16
         push 1
         push 100
-        load @buffer
+        load buffer
         push 128
         add
         call ModuleInvoke
@@ -139,11 +139,11 @@ module (name:"supervised_caller", version:"0.1", author:"Ubytec")
     func Unlimited(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
         push 1
-        load @buffer
+        load buffer
         push 16
         push 1
         push 0
-        load @buffer
+        load buffer
         push 128
         add
         call ModuleInvoke
@@ -153,11 +153,11 @@ module (name:"supervised_caller", version:"0.1", author:"Ubytec")
     func OverBudget(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
         push 1
-        load @buffer
+        load buffer
         push 16
         push 1
         push 2000
-        load @buffer
+        load buffer
         push 128
         add
         call ModuleInvoke
@@ -167,21 +167,21 @@ module (name:"supervised_caller", version:"0.1", author:"Ubytec")
     func Repeat(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
         push 1
-        load @buffer
+        load buffer
         push 16
         push 1
         push 1000
-        load @buffer
+        load buffer
         push 128
         add
         call ModuleInvoke
         drop 0
         push 1
-        load @buffer
+        load buffer
         push 16
         push 1
         push 1000
-        load @buffer
+        load buffer
         push 128
         add
         call ModuleInvoke
@@ -195,7 +195,7 @@ module (name:"supervised_caller", version:"0.1", author:"Ubytec")
         push 16
         push 1
         push 1000
-        load @buffer
+        load buffer
         push 128
         add
         call ModuleInvoke

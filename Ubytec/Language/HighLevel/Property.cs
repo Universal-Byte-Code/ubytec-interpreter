@@ -7,14 +7,21 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.HighLevel
 {
+    /// <summary>High-level property declaration with typed accessor declarations.</summary>
     public readonly struct Property : IUbytecContextEntity
     {
+        /// <summary>Name of the declaration.</summary>
         public string Name { get; }
+        /// <summary>Declared Ubytec type.</summary>
         public UType Type { get; }
+        /// <summary>Declared modifiers, subject to declaration validation.</summary>
         public TypeModifiers Modifiers { get; }
+        /// <summary>Identifier of the declaration or declaration context; not a dynamic runtime identity.</summary>
         public Guid ID { get; }
+        /// <summary>Accessor declarations associated with this property.</summary>
         public AccessorContext AccessorContext { get; }
 
+        /// <summary>Construct and validate the property declaration.</summary>
         public Property(string name, UType type, AccessorContext accessorContext, Guid id, TypeModifiers modifiers = TypeModifiers.None)
         {
             Name = name;
@@ -26,6 +33,7 @@ namespace Ubytec.Language.HighLevel
             Validate();
         }
 
+        /// <summary>Validate property modifiers and accessor declarations.</summary>
         public void Validate()
         {
             if (string.IsNullOrWhiteSpace(Name))
@@ -34,17 +42,13 @@ namespace Ubytec.Language.HighLevel
             if ((Modifiers & (TypeModifiers.Sealed | TypeModifiers.ReadOnly | TypeModifiers.Const)) != 0)
                 throw new Exception($"Property '{Name}' has invalid modifiers: {Modifiers & (TypeModifiers.Sealed | TypeModifiers.ReadOnly | TypeModifiers.Const)}.");
 
-            if ((Modifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected |
-                              TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
-                throw new Exception($"Property '{Name}' cannot have more than one access modifier.");
-
-            if ((Modifiers & (TypeModifiers.Global | TypeModifiers.Local)).CountSetBits() > 1)
-                throw new Exception($"Property '{Name}' cannot be both global and local.");
+            DeclarationModifiers.ValidateExclusive(Modifiers, $"Property '{Name}'");
 
             // Validación del contexto de acceso
             AccessorContext.Validate();
         }
 
+        /// <summary>Emit the declaration through the legacy NASM compilation path using the supplied scopes.</summary>
         public string Compile(CompilationScopes scopes)
         {
             scopes.Push(new ScopeContext

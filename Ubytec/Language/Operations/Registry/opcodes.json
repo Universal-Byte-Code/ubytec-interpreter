@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "registryVersion": 1,
+  "authority": "Universal-Byte-Code",
+  "escapeByte": "0xFF",
+  "encoding": {
+    "core": "<opcode:00..FE>",
+    "extended": "<FF repeated EscapeDepth times><ExtensionGroup:00..FE><ExtendedOpCode:00..FE>",
+    "escapeDepth": {
+      "minimum": 1,
+      "maximum": null,
+      "normativeMeaning": "The number of consecutive 0xFF escape bytes is part of the opcode identity."
+    },
+    "reserved": [
+      "0xFF is never assignable as a core opcode.",
+      "0xFF is never assignable as an ExtensionGroup.",
+      "0xFF is never assignable as an ExtendedOpCode.",
+      "A sequence consisting only of one or more 0xFF bytes is an incomplete reserved prefix, never an instruction."
+    ]
+  },
+  "escape": {
+    "byte": "0xFF",
+    "name": "ESCAPE",
+    "status": "reserved",
+    "assignable": false
+  },
+  "statusValues": [
+    "assigned",
+    "draft",
+    "reserved",
+    "deprecated",
+    "experimental",
+    "vendor"
+  ],
+  "core": {
+    "0x00": { "name": "TRAP", "status": "assigned" },
+    "0x01": { "name": "NOP", "status": "assigned" },
+    "0x02": { "name": "BLOCK", "status": "assigned" },
+    "0x03": { "name": "LOOP", "status": "assigned" },
+    "0x04": { "name": "IF", "status": "assigned" },
+    "0x05": { "name": "ELSE", "status": "assigned" },
+    "0x06": { "name": "END", "status": "assigned" },
+    "0x07": { "name": "BREAK", "status": "assigned" },
+    "0x08": { "name": "CONTINUE", "status": "assigned" },
+    "0x09": { "name": "RETURN", "status": "assigned" },
+    "0x0A": { "name": "BRANCH", "status": "assigned" },
+    "0x0B": { "name": "SWITCH", "status": "assigned" },
+    "0x0C": { "name": "WHILE", "status": "assigned" },
+    "0x0D": { "name": "CLEAR", "status": "assigned" },
+    "0x0E": { "name": "DEFAULT", "status": "assigned" },
+    "0x0F": { "name": "NULL", "status": "assigned" },
+    "0x10": { "name": "VAR", "status": "assigned" },
+    "0x11": { "name": "PUSH", "status": "assigned" },
+    "0x12": { "name": "POP", "status": "assigned" },
+    "0x13": { "name": "DUP", "status": "assigned" },
+    "0x14": { "name": "SWAP", "status": "assigned" },
+    "0x15": { "name": "ROT", "status": "assigned" },
+    "0x16": { "name": "OVER", "status": "assigned" },
+    "0x17": { "name": "NIP", "status": "assigned" },
+    "0x18": { "name": "DROP", "status": "assigned" },
+    "0x19": { "name": "2DUP", "status": "assigned" },
+    "0x1A": { "name": "2SWAP", "status": "assigned" },
+    "0x1B": { "name": "2ROT", "status": "assigned" },
+    "0x1C": { "name": "2OVER", "status": "assigned" },
+    "0x1D": { "name": "PICK", "status": "assigned" },
+    "0x1E": { "name": "ROLL", "status": "assigned" },
+    "0x20": { "name": "ADD", "status": "assigned" },
+    "0x21": { "name": "SUB", "status": "assigned" },
+    "0x22": { "name": "MUL", "status": "assigned" },
+    "0x23": { "name": "DIV", "status": "assigned" },
+    "0x24": { "name": "MOD", "status": "assigned" },
+    "0x25": { "name": "INC", "status": "assigned" },
+    "0x26": { "name": "DEC", "status": "assigned" },
+    "0x27": { "name": "NEG", "status": "assigned" },
+    "0x28": { "name": "ABS", "status": "assigned" },
+    "0x29": { "name": "UDIV", "status": "assigned" },
+    "0x2A": { "name": "UMOD", "status": "assigned" },
+    "0x30": { "name": "AND", "status": "assigned" },
+    "0x31": { "name": "OR", "status": "assigned" },
+    "0x32": { "name": "XOR", "status": "assigned" },
+    "0x33": { "name": "NOT", "status": "assigned" },
+    "0x34": { "name": "SHL", "status": "assigned" },
+    "0x35": { "name": "SHR", "status": "assigned" },
+    "0x36": { "name": "LSHR", "status": "assigned" },
+    "0x40": { "name": "EQ", "status": "assigned" },
+    "0x41": { "name": "NEQ", "status": "assigned" },
+    "0x42": { "name": "LT", "status": "assigned" },
+    "0x43": { "name": "LE", "status": "assigned" },
+    "0x44": { "name": "GT", "status": "assigned" },
+    "0x45": { "name": "GE", "status": "assigned" },
+    "0x46": { "name": "ULT", "status": "assigned" },
+    "0x47": { "name": "ULE", "status": "assigned" },
+    "0x48": { "name": "UGT", "status": "assigned" },
+    "0x49": { "name": "UGE", "status": "assigned" },
+    "0x50": { "name": "LOAD", "status": "assigned" },
+    "0x51": { "name": "STORE", "status": "assigned" },
+    "0x60": { "name": "CALL", "status": "assigned" },
+    "0x61": { "name": "FNADDR", "status": "assigned" },
+    "0x62": { "name": "CALLI", "status": "assigned" }
+  },
+  "extensionGroupClasses": {
+    "appliesToEscapeDepth": { "minimum": 1, "maximum": null },
+    "ranges": [
+      { "from": "0x00", "to": "0x7E", "class": "ubytec-standard", "status": "reserved" },
+      { "from": "0x7F", "to": "0x7F", "class": "ubytec-reserved", "status": "reserved" },
+      { "from": "0x80", "to": "0xBF", "class": "registered-ecosystem", "status": "reserved" },
+      { "from": "0xC0", "to": "0xEF", "class": "vendor", "status": "vendor" },
+      { "from": "0xF0", "to": "0xFE", "class": "experimental-private", "status": "experimental" },
+      { "from": "0xFF", "to": "0xFF", "class": "escape", "status": "reserved", "assignable": false }
+    ]
+  },
+  "extensionGroups": {
+    "1:0x00": { "name": "meta", "status": "reserved", "authority": "Universal-Byte-Code" },
+    "1:0x10": {
+      "name": "extended-stack",
+      "package": "extended-stack",
+      "packageVersion": "1.0.0",
+      "status": "assigned",
+      "authority": "Universal-Byte-Code",
+      "opcodes": {
+        "0x11": { "name": "PUSH16", "status": "assigned" },
+        "0x18": { "name": "DROP16", "status": "assigned" },
+        "0x1D": { "name": "PICK16", "status": "assigned" },
+        "0x1E": { "name": "ROLL16", "status": "assigned" }
+      }
+    },
+    "1:0x11": { "name": "extended-memory", "status": "reserved", "authority": "Universal-Byte-Code" },
+    "1:0x12": { "name": "extended-numeric", "status": "reserved", "authority": "Universal-Byte-Code" },
+    "1:0x13": {
+      "name": "callable-capability",
+      "status": "draft",
+      "authority": "Universal-Byte-Code",
+      "opcodes": {
+        "0x00": { "name": "CAP_BIND", "status": "draft" },
+        "0x01": { "name": "CAP_COPY", "status": "draft" },
+        "0x02": { "name": "CAP_CLEAR", "status": "draft" },
+        "0x03": { "name": "CAP_CALL", "status": "draft" }
+      }
+    },
+    "1:0x20": { "name": "vector-simd", "status": "reserved", "authority": "Universal-Byte-Code", "legacyFamily": "vector" },
+    "1:0x21": { "name": "atomics", "status": "reserved", "authority": "Universal-Byte-Code", "legacyFamily": "threading" },
+    "1:0x22": { "name": "concurrency", "status": "reserved", "authority": "Universal-Byte-Code", "legacyFamily": "threading" },
+    "1:0x23": { "name": "exceptions", "status": "reserved", "authority": "Universal-Byte-Code", "legacyFamily": "exception" },
+    "1:0x30": { "name": "tensor", "status": "reserved", "authority": "Universal-Byte-Code", "legacyFamily": "ml" },
+    "1:0x31": { "name": "linear-algebra", "status": "reserved", "authority": "Universal-Byte-Code", "legacyFamily": "ml" },
+    "1:0x32": { "name": "accelerator", "status": "reserved", "authority": "Universal-Byte-Code", "legacyFamily": "ml" },
+    "1:0x40": { "name": "cryptography", "status": "reserved", "authority": "Universal-Byte-Code", "legacyFamily": "security" },
+    "1:0x41": { "name": "dsp", "status": "reserved", "authority": "Universal-Byte-Code", "legacyFamily": "audio" },
+    "1:0x50": { "name": "quantum", "status": "reserved", "authority": "Universal-Byte-Code", "legacyFamily": "quantum" }
+  }
+}

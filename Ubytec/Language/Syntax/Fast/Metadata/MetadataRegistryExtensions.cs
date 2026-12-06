@@ -52,31 +52,7 @@ namespace Ubytec.Language.Syntax.Fast.Metadata
         /// otherwise, <c>false</c>.
         /// </returns>
         [CLSCompliant(false)]
-        public unsafe static bool TryGetByIndex(this MetadataRegistry registry, uint index, out string key, out object? value)
-        {
-            key = string.Empty;
-            value = null;
-
-            if (index >= registry.Count)
-                return false;
-
-            MetadataEntry* entry = registry.GetEntryPointer(index);
-
-            // Decode key
-            byte* keyPtr = entry->Key;
-            int keyLength = 0;
-            while (keyLength < MetadataEntry.KEY_SIZE && keyPtr[keyLength] != 0)
-                keyLength++;
-            key = Encoding.UTF8.GetString(keyPtr, keyLength);
-
-            // Decode value
-            byte* valPtr = entry->Value;
-            int valLength = 0;
-            while (valLength < MetadataEntry.VALUE_SIZE && valPtr[valLength] != 0)
-                valLength++;
-            value = Encoding.UTF8.GetString(valPtr, valLength);
-
-            return true;
-        }
+        public static bool TryGetByIndex(this MetadataRegistry registry, uint index, out string key, out object? value)
+            => registry.TryReadEntry(index, out key, out value);
     }
 }

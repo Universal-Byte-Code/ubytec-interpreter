@@ -8,29 +8,29 @@ export Main as Main
 module (name:"block_caller",version:"0.1",author:"Ubytec") {
 func Main(t_uint64 buffer,t_uint64 length,t_uint64 foreign,t_uint64 monitor) -> t_int64 {
 local { t_int64 status 0 }
-load @buffer
+load buffer
 push 16
 add
-load @buffer
+load buffer
 load t_uint64
-load @buffer
+load buffer
 push 8
 add
 load t_uint64
 push 1000
-load @buffer
-load @length
+load buffer
+load length
 add
 push 8
 sub
 call Fold
-store @status
+store status
 if @status != 0
-load @status
+load status
 return
 end
-load @buffer
-load @length
+load buffer
+load length
 add
 push 8
 sub

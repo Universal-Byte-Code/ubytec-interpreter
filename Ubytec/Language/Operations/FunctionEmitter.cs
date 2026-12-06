@@ -4,6 +4,7 @@ using Ubytec.Language.Operations.Interfaces;
 using Ubytec.Language.Exceptions;
 using Ubytec.Language.HighLevel;
 using Ubytec.Language.Syntax.Model;
+using Ubytec.Language.Syntax.ExpressionFragments;
 using Ubytec.Language.Syntax.Scopes;
 using Ubytec.Language.Syntax.Scopes.Contexts;
 using Ubytec.Language.Syntax.TypeSystem;
@@ -68,7 +69,16 @@ internal static class FunctionEmitter
         {
             ValidateCurrentBody(definition!, locals, returnType, scopes);
             // Existing optimizers do not model checked block boundaries or their input floors.
-            bool contracted = Instructions(definition!).Any(op => op is BLOCK { InputTypes: not null });
+            bool contracted = Instructions(definition!).Any(op => op is BLOCK { InputTypes: not null } ||
+                op is StackOperations.PUSH { Expression: not null } or StackOperations.POP { Expression: not null }
+                    or RETURN { Expression: not null } or VAR { Expression: not null }
+                    or FunctionOperations.CALL { ArgumentExpressions: not null } or SWITCH { Expression: not null } ||
+                op is IF { Condition: { } ifCondition } && Rich(ifCondition.Syntaxes) ||
+                op is WHILE { Condition: { } whileCondition } && Rich(whileCondition.Syntaxes));
+            static bool Rich(IEnumerable<Ubytec.Language.Syntax.Interfaces.IUbytecExpressionFragment> fragments) =>
+                fragments.Any(f => f is Ubytec.Language.Syntax.ExpressionFragments.ScalarExpressionFragment ||
+                    f is Ubytec.Language.Syntax.ExpressionFragments.DisjunctionExpressionFragment d &&
+                    d.Alternatives.Any(Rich));
             var valueIR = !contracted && (scopes.OptimizeLoopReductions || scopes.OptimizeBlockReductions || scopes.OptimizeRecordReductions || scopes.OptimizeLookupReductions || scopes.OptimizeFrameRegisters || scopes.OptimizeEffectRegisters)
                 ? Ubytec.Language.Tools.Optimization.FunctionValueIR.Lower(definition!) : null;
             var reduction = valueIR is not null && (scopes.OptimizeLoopReductions || scopes.OptimizeBlockReductions)
@@ -155,22 +165,18 @@ internal static class FunctionEmitter
                 throw new SyntaxException(0xBAD06F, $"Duplicate frame symbol '{binding.Name}'.");
         }
 
-        for (int i = 0; i < arguments.Length; i++)
+        var storage = new ActivationStorageLayout();
+        int argumentIndex = 0;
+        foreach (var binding in FrameBindingLayout.Collect(arguments, locals, definition))
         {
-            var arg = arguments[i];
-            Add(new(arg.Name, arg.Type, 16 + (arguments.Length - 1 - i) * 8,
-                arg.Modifiers.HasFlag(TypeModifiers.ReadOnly)));
+            Add(binding.IsLocal
+                ? storage.ReserveBinding(binding.Name, binding.Type, binding.ReadOnly)
+                : new(binding.Name, binding.Type,
+                    ActivationStorageLayout.ArgumentOffset(arguments.Length, argumentIndex++), binding.ReadOnly));
         }
-
-        int slots = 0;
-        foreach (var local in locals?.Variables ?? [])
-            Add(new(local.Name, local.Type, -8 * ++slots,
-                local.Modifiers.HasFlag(TypeModifiers.ReadOnly) || local.Modifiers.HasFlag(TypeModifiers.Const)));
-        foreach (VAR op in Instructions(definition).OfType<VAR>())
-            Add(new(op.Variable.Name, op.Variable.Type, -8 * ++slots,
-                op.Variable.Type.Modifiers.HasFlag(TypeModifiers.ReadOnly) || op.Variable.Type.Modifiers.HasFlag(TypeModifiers.Const)));
-        foreach (var selection in Instructions(definition).OfType<SWITCH>()) frame.SwitchSlots.Enqueue(-8 * ++slots);
-        frame.FrameSize = (slots * 8 + 15) & ~15;
+        foreach (var selection in Instructions(definition).OfType<SWITCH>())
+            frame.SwitchSlots.Enqueue(storage.ReserveCell());
+        frame.FrameSize = storage.FrameSize;
 
         foreach (var nested in locals?.Functions ?? []) frame.Callables.Add(nested.Name, Binding(nested));
         foreach (var nested in locals?.Actions ?? []) frame.Callables.Add(nested.Name, Binding(nested));
@@ -183,6 +189,10 @@ internal static class FunctionEmitter
         UType returnType,
         CompilationScopes scopes)
     {
+        if (Instructions(definition).Any(op =>
+            op is MemoryOperations.LOAD { TargetExpression: not null } or
+                  MemoryOperations.STORE { TargetExpression: not null }))
+            throw new SyntaxException(0xBAD066, "Computed memory operands require a reference-capable execution profile.");
         FunctionStackValidator.Validate(definition, scopes, returnType);
 
         foreach (var local in locals?.Variables ?? [])
@@ -190,6 +200,42 @@ internal static class FunctionEmitter
 
         foreach (IOpCode operation in Instructions(definition))
         {
+            // Validate scalar lowering (including names, mutations and types) on
+            // the semantic-only path as well as the native and indexed paths.
+            void Check(ScalarExpressionFragment scalar, UType? type = null) =>
+                ScalarExpressions.EmitValue(scalar, type, name => FunctionCode.BindingCellType(scopes.ResolveSymbol(name)),
+                    _ => {}, name => { _ = scopes.ResolveSymbol(name); },
+                    name =>
+                    {
+                        var binding = scopes.ResolveSymbol(name);
+                        if (binding.ReadOnly)
+                            throw new SyntaxException(0xBAD064, $"Cannot store to readonly symbol '{name}'.");
+                    }, _ => {}, resolveCall: name =>
+                    {
+                        var target = scopes.ResolveCallable(name);
+                        return (target.ArgumentCount, target.ReturnType);
+                    }, call: _ => {});
+            void CheckFragments(IEnumerable<Ubytec.Language.Syntax.Interfaces.IUbytecExpressionFragment> fragments, UType? type)
+            {
+                foreach (var fragment in fragments)
+                    if (fragment is ScalarExpressionFragment scalar) Check(scalar, type);
+                    else if (fragment is DisjunctionExpressionFragment disjunction)
+                        foreach (var alternative in disjunction.Alternatives) CheckFragments(alternative, type);
+            }
+            if (operation is StackOperations.PUSH { Expression: { } pushed }) Check(pushed);
+            if (operation is StackOperations.POP { Expression: { } discarded }) Check(discarded);
+            if (operation is RETURN { Expression: { } returned }) Check(returned);
+            if (operation is SWITCH { Expression: { } selector }) Check(selector);
+            if (operation is FunctionOperations.CALL { ArgumentExpressions: { } arguments })
+                foreach (var argument in arguments) Check(argument);
+            if (operation is VAR { Expression: { } initialized } variable)
+            {
+                if (scopes.ResolveSymbol(variable.Variable.Name).ReadOnly)
+                    throw new SyntaxException(0xBAD064, "Dynamic initialization of readonly bindings is not supported.");
+                Check(initialized);
+            }
+            if (operation is IF { Condition: { } conditional } branch) CheckFragments(conditional.Syntaxes, branch.BlockType);
+            if (operation is WHILE { Condition: { } loopCondition } loop) CheckFragments(loopCondition.Syntaxes, loop.BlockType);
             switch (operation)
             {
                 case VAR declaration:

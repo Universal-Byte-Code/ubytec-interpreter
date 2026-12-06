@@ -13,7 +13,7 @@ public class PortableX64BackendTests
         {
             func Twice(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 push 2
                 mul
                 return
@@ -21,7 +21,7 @@ public class PortableX64BackendTests
 
             func Main(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 call Twice
                 push 1
                 add
@@ -37,7 +37,7 @@ public class PortableX64BackendTests
         {
             func Main(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 push 1000
                 push 16384
                 call Remote
@@ -66,7 +66,9 @@ public class PortableX64BackendTests
 
     [Theory]
     [InlineData("push 10\npush 3\nswap\nsub\npush 2\nmul\nreturn", -14L)]
-    [InlineData("t_int64 value 5\nload @value\npush 7\nadd\nstore @value\nload @value\nreturn", 12L)]
+    [InlineData("t_int64 value 5\nload value\npush 7\nadd\nstore value\nload value\nreturn", 12L)]
+    [InlineData("readonly local t_int64 a 19\nlocal t_int64 b 23\nt_int64 c = @a + @b\nreturn @c", 42L)]
+    [InlineData("local readonly t_int64 a 19\nlocal t_int64 b 23\nt_int64 c = @a + @b\nreturn @c", 42L)]
     [InlineData("push 11\npush 22\npush 33\npick 2\nadd\nroll 2\nsub\nreturn", 33L)]
     public void PortableBinaryBackendMatchesSourceForStackAndFrameSemantics(string body, long expected)
     {
@@ -158,8 +160,8 @@ public class PortableX64BackendTests
             {
                 func Difference(t_int64 left, t_int64 right) -> t_int64
                 {
-                    load @left
-                    load @right
+                    load left
+                    load right
                     sub
                     return
                 }
@@ -254,6 +256,148 @@ public class PortableX64BackendTests
         byte[] bytes = PortableModuleFormat.Encode(source.Module);
 
         Assert.Throws<NotSupportedException>(() => PortableX64Backend.Compile(bytes));
+    }
+
+    [Fact]
+    public void ScalarValueGraphPreservesNonCommutativeDataDependencies()
+    {
+        SourceCompilation source = SourceCompiler.Compile(
+            ExportedMain("push 10\npush 3\nsub\npush 2\nmul\nreturn"),
+            emitProcessEntryPoint: false);
+        var region = Assert.Single(PortableScalarValueGraph.Analyze(EncodeIndexed(source)));
+        Assert.Empty(region.LiveIns);
+        Assert.Equal(5, region.InstructionCount);
+        var nodes = region.Nodes;
+        Assert.Equal(PortableScalarValueKind.Constant, nodes[0].Kind);
+        Assert.Equal(0x21, (int)nodes[2].Opcode);
+        Assert.Equal(new[] { nodes[0].Result!.Value, nodes[1].Result!.Value }, nodes[2].Inputs);
+        Assert.Equal(new[] { nodes[2].Result!.Value, nodes[3].Result!.Value }, nodes[4].Inputs);
+        Assert.Equal(nodes[4].Result!.Value, Assert.Single(region.LiveOuts));
+        Assert.Equal(5, nodes.Select(node => node.Result).Distinct().Count());
+    }
+
+    [Fact]
+    public void ScalarValueGraphSeparatesCallsAndRepresentsLiveInStackValues()
+    {
+        SourceCompilation source = SourceCompiler.Compile(LocalCallSource, emitProcessEntryPoint: false);
+        var regions = PortableScalarValueGraph.Analyze(EncodeIndexed(source))
+            .Where(region => region.FunctionIndex == 1).ToArray();
+        Assert.Equal(2, regions.Length);
+        Assert.Equal(PortableScalarValueKind.FrameRead, Assert.Single(regions[0].Nodes).Kind);
+        var after = regions[1];
+        int liveIn = Assert.Single(after.LiveIns);
+        Assert.Equal(2, after.Nodes.Count);
+        Assert.Equal(new[] { liveIn, after.Nodes[0].Result!.Value }, after.Nodes[1].Inputs);
+        Assert.Equal(after.Nodes[1].Result!.Value, Assert.Single(after.LiveOuts));
+        Assert.True(after.StartInstruction > regions[0].StartInstruction + regions[0].InstructionCount);
+    }
+
+    [Fact]
+    public void ScalarValueGraphRetainsOrderedFrameWrites()
+    {
+        SourceCompilation source = SourceCompiler.Compile(
+            ExportedMain("t_int64 value 5\nload value\npush 7\nadd\nstore value\nload value\nreturn"),
+            emitProcessEntryPoint: false);
+        var regions = PortableScalarValueGraph.Analyze(EncodeIndexed(source));
+        var region = Assert.Single(regions.Where(r => r.Nodes.Any(n => n.Kind == PortableScalarValueKind.FrameWrite)));
+        var write = Assert.Single(region.Nodes.Where(n => n.Kind == PortableScalarValueKind.FrameWrite));
+        Assert.Null(write.Result);
+        Assert.Single(write.Inputs);
+        var reads = region.Nodes.Where(n => n.Kind == PortableScalarValueKind.FrameRead).ToArray();
+        Assert.Equal(2, reads.Length);
+        Assert.Equal(write.BindingIndex, reads[0].BindingIndex);
+        Assert.Equal(write.BindingIndex, reads[1].BindingIndex);
+        Assert.True(reads[0].InstructionIndex < write.InstructionIndex);
+        Assert.True(write.InstructionIndex < reads[1].InstructionIndex);
+        Assert.NotEqual(reads[0].Result, reads[1].Result);
+    }
+
+    [Theory]
+    [InlineData("push 10\npush 3\nsub\npush 2\nmul\nreturn", 14L)]
+    [InlineData("t_int64 value 5\nload value\npush 7\nadd\nstore value\nload value\nreturn", 12L)]
+    [InlineData("push 3\npush 10\nsub\nreturn", -7L)]
+    [InlineData("push 11\npush 22\npush 33\nadd\nadd\nreturn", 66L)]
+    [InlineData("push 10\npush 3\ngt\nreturn", 1L)]
+    public void ScalarRegionLoweringMatchesOriginal(string body, long expected)
+    {
+        var source = SourceCompiler.Compile(ExportedMain(body), emitProcessEntryPoint: false);
+        byte[] bytes = EncodeIndexed(source);
+        var original = PortableX64Backend.Compile(bytes);
+        var optimized = PortableX64Backend.Compile(bytes, optimizeScalarRegions: true);
+        Assert.Equal(expected, RunNoArguments(original.Assembly, original.GetFunctionLabel(0)));
+        Assert.Equal(expected, RunNoArguments(optimized.Assembly, optimized.GetFunctionLabel(0)));
+        if (body.StartsWith("push 10\npush 3\nsub", StringComparison.Ordinal))
+        {
+            Assert.Contains("sub rax, rcx", optimized.Assembly);
+            Assert.True(optimized.Assembly.Split("push ").Length < original.Assembly.Split("push ").Length);
+        }
+    }
+
+    [Fact]
+    public void ScalarRegionsDoNotLowerFunctionsWithCalls()
+    {
+        var source = SourceCompiler.Compile(LocalCallSource, emitProcessEntryPoint: false);
+        byte[] bytes = EncodeIndexed(source);
+        var original = PortableX64Backend.Compile(bytes);
+        var optimized = PortableX64Backend.Compile(bytes, optimizeScalarRegions: true);
+        Assert.Equal(83L, RunOneArgument(optimized.Assembly, optimized.GetFunctionLabel(1), 41));
+        string originalCaller = original.Assembly[original.Assembly.IndexOf(original.GetFunctionLabel(1) + ":", StringComparison.Ordinal)..];
+        string optimizedCaller = optimized.Assembly[optimized.Assembly.IndexOf(optimized.GetFunctionLabel(1) + ":", StringComparison.Ordinal)..];
+        Assert.Equal(originalCaller, optimizedCaller);
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(1L)]
+    [InlineData(17L)]
+    [InlineData(1000L)]
+    public void ScalarRegionLoweringAdmitsNormalizedWhileAndIncrement(long count)
+    {
+        const string sourceText = """
+            export Main as Execute (t_uint64) -> t_uint64
+            module (name:"scalar-loop",version:"0.1",author:"Ubytec")
+            {
+                func Main(t_uint64 count) -> t_uint64
+                {
+                    local
+                    {
+                        t_uint64 i 0
+                        t_uint64 x 0
+                    }
+                    x = 123
+                    while @i < @count
+                        x = (@x * 33 + @i) & 1048575
+                        ++i
+                    end
+                    return @x
+                }
+            }
+            """;
+        var source = SourceCompiler.Compile(sourceText, emitProcessEntryPoint: false);
+        byte[] bytes = EncodeIndexed(source);
+        var original = PortableX64Backend.Compile(bytes);
+        var optimized = PortableX64Backend.Compile(bytes, optimizeScalarRegions: true);
+        long expected = 123;
+        for (long i = 0; i < count; i++) expected = (expected * 33 + i) & 1048575;
+        Assert.Equal(expected, RunOneArgument(original.Assembly, original.GetFunctionLabel(0), count));
+        Assert.Equal(expected, RunOneArgument(optimized.Assembly, optimized.GetFunctionLabel(0), count));
+        Assert.Contains("; scalar-region f0 ", optimized.Assembly);
+        Assert.True(optimized.Assembly.Split("push ").Length < original.Assembly.Split("push ").Length);
+    }
+
+    [Fact]
+    public void ScalarRegionLoweringKeepsPermutationBoundariesAndUsesThirdRegister()
+    {
+        const string body = "push 10\npush 20\npush 30\nadd\nadd\ndup\nadd\nreturn";
+        var source = SourceCompiler.Compile(ExportedMain(body), emitProcessEntryPoint: false);
+        byte[] bytes = EncodeIndexed(source);
+        var original = PortableX64Backend.Compile(bytes);
+        var optimized = PortableX64Backend.Compile(bytes, optimizeScalarRegions: true);
+        Assert.Equal(120L, RunNoArguments(original.Assembly, original.GetFunctionLabel(0)));
+        Assert.Equal(120L, RunNoArguments(optimized.Assembly, optimized.GetFunctionLabel(0)));
+        Assert.Contains("mov rdx,", optimized.Assembly);
+        Assert.Contains("; scalar-region f0 ", optimized.Assembly);
+        Assert.True(optimized.Assembly.Split("push ").Length < original.Assembly.Split("push ").Length);
     }
 
     private static string ExportedMain(string body) => $$"""

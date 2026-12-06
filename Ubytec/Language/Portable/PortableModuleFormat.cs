@@ -1,11 +1,15 @@
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using Ubytec.Language.Syntax.Model;
+using Ubytec.Language.Syntax.Interfaces;
 using Ubytec.Language.HighLevel;
 
 namespace Ubytec.Language.Portable;
 
 /// <summary>Standard section identifiers in Portable Module Format v0.</summary>
+[CLSCompliant(false)]
 public enum PortableModuleSectionKind : ushort
 {
     /// <summary>Canonical normalized semantic AST.</summary>
@@ -42,11 +46,21 @@ public enum PortableModuleSectionKind : ushort
     IndexedFunctionContexts = 0x0018,
 
     /// <summary>Critical activation-local callable slot signatures.</summary>
-    IndexedCallableSlots = 0x0019
+    IndexedCallableSlots = 0x0019,
+
+    /// <summary>Critical registry and extension package link bindings.</summary>
+    IndexedExtensionBindings = 0x001A,
+
+    /// <summary>Critical typed-designation executable candidate, version 5.</summary>
+    TypedDesignationExecutable = 0x001B,
+
+    /// <summary>Critical typed nominal authority requests, never grants.</summary>
+    NominalAuthorityDescriptor = 0x001C
 }
 
 /// <summary>Section behavior flags in Portable Module Format v0.</summary>
 [Flags]
+[CLSCompliant(false)]
 public enum PortableModuleSectionFlags : ushort
 {
     /// <summary>No special handling is required.</summary>
@@ -60,6 +74,7 @@ public enum PortableModuleSectionFlags : ushort
 /// <param name="Kind">Numeric section kind.</param>
 /// <param name="Flags">Validated section flags.</param>
 /// <param name="Payload">Exact canonical payload bytes.</param>
+[CLSCompliant(false)]
 public sealed record PortableModuleSection(
     ushort Kind,
     PortableModuleSectionFlags Flags,
@@ -69,6 +84,7 @@ public sealed record PortableModuleSection(
 /// <param name="MajorVersion">Container major version.</param>
 /// <param name="MinorVersion">Container minor version.</param>
 /// <param name="Sections">Verified sections in canonical order.</param>
+[CLSCompliant(false)]
 public sealed record PortableModuleImage(
     ushort MajorVersion,
     ushort MinorVersion,
@@ -85,6 +101,7 @@ public sealed record PortableModuleImage(
 }
 
 /// <summary>Encoder and bounded structural verifier for Portable Module Format v0.</summary>
+[CLSCompliant(false)]
 public static class PortableModuleFormat
 {
     private static ReadOnlySpan<byte> Magic => "UBCM"u8;
@@ -106,6 +123,30 @@ public static class PortableModuleFormat
     private const int SectionHeaderSize = 12;
     private const ushort KnownFlagMask = (ushort)PortableModuleSectionFlags.Critical;
 
+    // An execution-only artifact retains semantic entities, instruction
+    // operands and expression trees, but not repeated lexical token arrays.
+    // The full diagnostic AST remains the default producer representation.
+    private static readonly JsonSerializerOptions CompactExecutableAstOptions = CreateCompactExecutableAstOptions();
+
+    private static JsonSerializerOptions CreateCompactExecutableAstOptions()
+    {
+        var resolver = new DefaultJsonTypeInfoResolver();
+        resolver.Modifiers.Add(info =>
+        {
+            if (info.Kind != JsonTypeInfoKind.Object ||
+                info.Type != typeof(SyntaxNode) && !typeof(IUbytecExpressionFragment).IsAssignableFrom(info.Type))
+                return;
+            foreach (var property in info.Properties)
+                if (property.Name == "Tokens")
+                    property.ShouldSerialize = static (_, _) => false;
+        });
+        return new JsonSerializerOptions(global::SerializerOptionsHelper.Options)
+        {
+            WriteIndented = false,
+            TypeInfoResolver = resolver
+        };
+    }
+
     /// <summary>
     /// Encodes a normalized semantic module using deterministic PMF v0 framing.
     /// Contract metadata is included when non-empty; capabilities are sorted and deduplicated.
@@ -113,6 +154,8 @@ public static class PortableModuleFormat
     /// into architecture-neutral indexed tables and opcode streams. When supplied,
     /// <paramref name="portableContracts"/> provides the semantic module-boundary identities and
     /// signatures used to populate indexed import/export tables.
+    /// <paramref name="omitSyntaxTokens"/> produces an execution-only AST without lexical
+    /// token arrays; it is not intended for source reconstruction or editor diagnostics.
     /// </summary>
     public static byte[] Encode(
         Module module,
@@ -120,11 +163,22 @@ public static class PortableModuleFormat
         IEnumerable<string>? capabilities = null,
         bool includeIndexedExecutable = false,
         PortableModuleContracts? portableContracts = null,
-        PortableExecutionProfile executionProfile = PortableExecutionProfile.UnsafeCells)
+        PortableExecutionProfile executionProfile = PortableExecutionProfile.UnsafeCells,
+        bool includeExtensionBindings = false,
+        bool omitSyntaxTokens = false)
     {
+        if (includeExtensionBindings && !includeIndexedExecutable)
+            throw new InvalidDataException("Extension bindings require indexed executable sections.");
         if (!includeIndexedExecutable && executionProfile != PortableExecutionProfile.UnsafeCells)
             throw new InvalidDataException("Execution profile requires indexed executable sections.");
-        byte[] serializedAst = JsonSerializer.SerializeToUtf8Bytes(module, global::SerializerOptionsHelper.Options);
+        if (omitSyntaxTokens && !includeIndexedExecutable)
+            throw new InvalidDataException("Execution-only AST requires indexed executable sections.");
+        // Confidentiality is checked against the original semantic module,
+        // never inferred from the presence or absence of diagnostic tokens.
+        ConfidentialityGuard.RequireClearModule(module);
+        byte[] serializedAst = JsonSerializer.SerializeToUtf8Bytes(module,
+            omitSyntaxTokens ? CompactExecutableAstOptions : global::SerializerOptionsHelper.Options);
+        ConfidentialityGuard.RequireClearAst(serializedAst);
         byte[] canonicalAst = CanonicalizeJson(
             serializedAst,
             requireObject: true,
@@ -176,12 +230,18 @@ public static class PortableModuleFormat
             }
         }
 
+        if (includeExtensionBindings)
+            sections.Add(new((ushort)PortableModuleSectionKind.IndexedExtensionBindings,
+                PortableModuleSectionFlags.Critical, PortableExtensionBindings.EncodeBuiltIn()));
         sections.Sort(static (left, right) => left.Kind.CompareTo(right.Kind));
         return EncodeSections(sections);
     }
 
     /// <summary>Decodes and verifies PMF v0 framing and canonical standard-section payloads.</summary>
-    public static PortableModuleImage Decode(ReadOnlySpan<byte> bytes)
+    public static PortableModuleImage Decode(ReadOnlySpan<byte> bytes) => Decode(bytes, null);
+
+    internal static PortableModuleImage Decode(ReadOnlySpan<byte> bytes,
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates)
     {
         if (bytes.Length > MaxModuleBytes)
             throw new InvalidDataException($"Portable module exceeds the {MaxModuleBytes}-byte runtime limit.");
@@ -228,7 +288,7 @@ public static class PortableModuleFormat
             byte[] payload = bytes.Slice(offset, length).ToArray();
             offset += length;
 
-            ValidateSection(kind, flags, payload);
+            ValidateSection(kind, flags, payload, trustedAggregates);
             sections.Add(new PortableModuleSection(kind, flags, payload));
         }
 
@@ -243,7 +303,19 @@ public static class PortableModuleFormat
             throw new InvalidDataException("Semantic AST section must be critical.");
 
         var image = new PortableModuleImage(major, minor, sections);
-        IndexedExecutableFormat.Verify(image);
+        var typed = image.GetSection(PortableModuleSectionKind.TypedDesignationExecutable);
+        var authority = image.GetSection(PortableModuleSectionKind.NominalAuthorityDescriptor);
+        if (typed is not null)
+        {
+            if (sections.Count != (authority is null ? 2 : 3))
+                throw new InvalidDataException("Typed designation executable cannot coexist with other profiles or manifests.");
+            PortableTypedBinary.VerifyAuthoritySection(typed.Payload.Span, authority?.Payload, trustedAggregates);
+        }
+        else
+        {
+            if (authority is not null) throw new InvalidDataException("Authority descriptor requires typed executable.");
+            IndexedExecutableFormat.Verify(image);
+        }
         return image;
     }
 
@@ -281,7 +353,7 @@ public static class PortableModuleFormat
     private static void ValidateSection(
         ushort kind,
         PortableModuleSectionFlags flags,
-        ReadOnlySpan<byte> payload)
+        ReadOnlySpan<byte> payload, IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         bool critical = (flags & PortableModuleSectionFlags.Critical) != 0;
         switch ((PortableModuleSectionKind)kind)
@@ -294,6 +366,7 @@ public static class PortableModuleFormat
                     requireObject: true,
                     "Semantic AST",
                     stripVolatileSyntaxMetadata: true);
+                ConfidentialityGuard.RequireClearAst(payload);
                 break;
 
             case PortableModuleSectionKind.ContractManifest:
@@ -306,6 +379,23 @@ public static class PortableModuleFormat
                 if (!critical)
                     throw new InvalidDataException("Capability manifest section must be critical.");
                 VerifyCapabilityManifest(payload);
+                break;
+
+            case PortableModuleSectionKind.TypedDesignationExecutable:
+                if (flags != PortableModuleSectionFlags.Critical)
+                    throw new InvalidDataException("Typed designation executable must be critical.");
+                _ = PortableTypedBinary.DecodePayload(payload, trustedAggregates);
+                break;
+
+            case PortableModuleSectionKind.NominalAuthorityDescriptor:
+                if (!critical) throw new InvalidDataException("Nominal authority descriptor must be critical.");
+                _ = PortableNominalAuthorityDescriptor.Decode(payload);
+                break;
+
+            case PortableModuleSectionKind.IndexedExtensionBindings:
+                if (flags != PortableModuleSectionFlags.Critical)
+                    throw new InvalidDataException("Extension bindings must be critical.");
+                PortableExtensionBindings.VerifyBuiltIn(payload);
                 break;
 
             case PortableModuleSectionKind.IndexedStringTable:

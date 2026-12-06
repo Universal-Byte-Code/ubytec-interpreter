@@ -90,10 +90,19 @@ public class TypedMemoryTests
         }
     }
 
+    [Theory]
+    [InlineData("load @x")]
+    [InlineData("store @x")]
+    public void EvaluatedNamedMemoryOperandsAreRejected(string instruction)
+    {
+        string source = $"module (name:\"typed\",version:\"0.1\",author:\"Ubytec\")\n{{\nfunc Main() -> t_int64\n{{\nt_int64 x 42\npush 1\n{instruction}\nreturn @x\n}}\n}}";
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() => SourceCompiler.Compile(source));
+    }
+
     [Fact]
     public void TypedMemorySyntaxParsesAndExecutes()
     {
-        string source = "module (name:\"typed\",version:\"0.1\",author:\"Ubytec\")\n{\nfunc Read(t_uint64 address) -> t_int32\n{\nload @address\nload t_sbyte\nreturn\n}\n}";
+        string source = "module (name:\"typed\",version:\"0.1\",author:\"Ubytec\")\n{\nfunc Read(t_uint64 address) -> t_int32\n{\nload address\nload t_sbyte\nreturn\n}\n}";
         var compiled = SourceCompiler.Compile(source);
         using var guarded = new GuardedCString([255, 0]);
         string body = $"mov rax, 0x{unchecked((ulong)guarded.Pointer):X16}\n push rax\n call {compiled.GetFunctionLabel("Read")}\n add rsp, 8\n push rax";
@@ -103,7 +112,7 @@ public class TypedMemoryTests
     [Fact]
     public void TypedStoreSyntaxWritesExactlyOneByte()
     {
-        string source = "module (name:\"typed\",version:\"0.1\",author:\"Ubytec\")\n{\nfunc Write(t_uint64 address, t_int64 value) -> t_void\n{\nload @address\nload @value\nstore t_byte\nreturn\n}\n}";
+        string source = "module (name:\"typed\",version:\"0.1\",author:\"Ubytec\")\n{\nfunc Write(t_uint64 address, t_int64 value) -> t_void\n{\nload address\nload value\nstore t_byte\nreturn\n}\n}";
         var compiled = SourceCompiler.Compile(source);
         using var buffer = new GuardedCString([0, 0]);
         string body = $"mov rax, 0x{unchecked((ulong)buffer.Pointer):X16}\n push rax\n push 65\n call {compiled.GetFunctionLabel("Write")}\n add rsp, 16";

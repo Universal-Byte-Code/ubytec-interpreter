@@ -1,0 +1,78 @@
+name: Experimental regional receipt ablation
+permissions:
+  contents: read
+concurrency:
+  group: region-receipts-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+on:
+  pull_request:
+    branches: [ "main", "integration/**" ]
+    paths:
+      - 'benchmarks/performance/region-research/**'
+      - '.github/workflows/region-receipts.yml'
+      - 'Ubytec/Language/Portable/PortableTypedTemporal.cs'
+  workflow_dispatch:
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 9.0.x
+      - name: Build unmodified baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet build benchmarks/performance/RuntimeProfile/RuntimeProfile.csproj -c Release -p:EnableDocFxOnBuild=false -o "$RUNNER_TEMP/receipt-base"
+      - name: Apply exact receipt experiment in disposable checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/receipt-candidate" HEAD
+          cd "$RUNNER_TEMP/receipt-candidate"
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("Ubytec/Language/Portable/PortableTypedTemporal.cs")
+          source = p.read_bytes()
+          newline = b"\r\n" if b"\r\n" in source else b"\n"
+          changes = [
+              (
+                  "ulong generation = localTurns.Begin();\n            ordinaryTurn = null;",
+                  "ulong generation = localTurns.Begin();\n            if (ordinaryTurn.HasValue) ordinaryTurn = null;",
+              ),
+              (
+                  'throw new InvalidOperationException("Foreign local turn.");\n            localTurns.Consume(prepared.Generation);\n            ordinaryTurn = null;',
+                  'throw new InvalidOperationException("Foreign local turn.");\n            localTurns.Consume(prepared.Generation);\n            // Prepare cleared the prior slot before issuing this generation.\n            // A local workspace and an ordinary binding receipt are exclusive.',
+              ),
+          ]
+          for old, new in changes:
+              old = old.encode().replace(b"\n", newline)
+              new = new.encode().replace(b"\n", newline)
+              if source.count(old) != 1:
+                  raise RuntimeError("Receipt ablation anchor no longer unique")
+              source = source.replace(old, new)
+          p.write_bytes(source)
+          PY
+          git diff --check
+          git diff -- Ubytec/Language/Portable/PortableTypedTemporal.cs
+          dotnet build benchmarks/performance/RuntimeProfile/RuntimeProfile.csproj -c Release -p:EnableDocFxOnBuild=false -o "$RUNNER_TEMP/receipt-experiment"
+      - name: Validate experimental candidate
+        working-directory: ${{ runner.temp }}/receipt-candidate
+        run: |
+          dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false --filter "FullyQualifiedName~PortableTypedReferenceTests|FullyQualifiedName~PortableTypedProcessSourceTests|FullyQualifiedName~PortableTypedFlowTests|FullyQualifiedName~PortableCausalBoundaryTopologyMemoTests|FullyQualifiedName~RuntimeActivationsTests|FullyQualifiedName~PortablePublicationShapeBenchmarkTests" --logger "console;verbosity=normal"
+          dotnet "$RUNNER_TEMP/receipt-experiment/Ubytec.RuntimeProfile.dll" region-prefix
+      - name: Alternate baseline and candidate processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/receipt-ablation
+          for tiered in 0 1; do
+            python benchmarks/performance/region-research/paired.py "$RUNNER_TEMP/receipt-base/Ubytec.RuntimeProfile.dll" "$RUNNER_TEMP/receipt-experiment/Ubytec.RuntimeProfile.dll" --pairs 8 --tiered "$tiered" | tee "artifacts/receipt-ablation/tiered-$tiered.csv"
+          done
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: regional-receipt-ablation
+          path: artifacts/receipt-ablation

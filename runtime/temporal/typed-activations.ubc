@@ -1,0 +1,275 @@
+module (name:"temporal_typed_activations",version:"0.1",author:"Ubytec")
+{
+    // Private activation stack: initialized, context, capacity, depth,
+    // last ordinal; rows: activation ordinal, function, saved PC,
+    // saved evaluation height. Root is at depth 1. No guest addresses.
+    func TemporalTypedActivationCells(t_uint64 capacity) -> t_uint64
+    {
+        if @capacity == 0 || @capacity > 128
+            return 0
+        end
+        return 5 + @capacity * 4
+    }
+
+    func TemporalTypedActivationRow(t_uint64 frames,t_uint64 index) -> t_uint64 => TemporalCellAddress(@frames, 5 + @index * 4)
+
+    func TemporalTypedActivationInit(t_uint64 frames,t_uint64 extent,t_uint64 context,t_uint64 capacity) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedActivationCells(@capacity)
+        t_uint64 i = 0
+        if @context == 0 || @needed == 0 || @needed > @extent
+            return 0
+        end
+        while @i < @needed
+            call TemporalCellSet(@frames, @i, 0)
+            ++i
+        end
+        call TemporalCellSet(@frames, 1, @context)
+        call TemporalCellSet(@frames, 2, @capacity)
+        call TemporalCellSet(@frames, 0, 1)
+        return 1
+    }
+
+    func TemporalTypedActivationTop(t_uint64 frames) -> t_uint64
+    {
+        t_uint64 depth = TemporalCellGet(@frames, 3)
+        if TemporalCellGet(@frames, 0) != 1 || @depth == 0
+            return 0
+        end
+        return TemporalTypedActivationRow(@frames, @depth - 1)
+    }
+
+    // Roll back only provisional child state. Monotonic identity/token
+    // counters are intentionally NOT rewound; no issued identity is reused.
+    func TemporalTypedActivationCleanup(t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 context,t_uint64 activation) -> t_void
+    {
+        call TemporalTypedLoanClose(@ledger, @context, @activation)
+        drop 0
+        call TemporalTypedIndividualRetire(@arena, @context, @activation, 0, 1)
+        drop 0
+        if @bank != 0
+            call TemporalAuthorityClose(@bank, @context, @activation)
+            drop 0
+        end
+        return
+    }
+
+    // Common private preflight: count only free physical rows, never
+    // reuse identities. Counter overflow dominates ordinary quota denial.
+    func TemporalTypedActivationCapacityStatus(t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 arguments,t_uint64 loans) -> t_uint64
+    {
+        if @frames == 0 || @arena == 0 || @ledger == 0 || TemporalCellGet(@frames, 0) != 1 || TemporalCellGet(@frames, 1) != @context || !TemporalTypedIndividualContext(@arena, @context) || !TemporalTypedLoanContext(@ledger, @context) || @arguments > 64 || @loans > @arguments
+            return 0
+        end
+        t_uint64 capacity = TemporalCellGet(@frames, 2)
+        t_uint64 depth = TemporalCellGet(@frames, 3)
+        if TemporalTypedActivationCells(@capacity) == 0 || @depth > @capacity || TemporalTypedIndividualCells(TemporalCellGet(@arena, 2)) == 0 || TemporalTypedLoanCells(TemporalCellGet(@ledger, 2)) == 0
+            return 0
+        end
+        if TemporalCellGet(@frames, 4) == 0xFFFF_FFFF_FFFF_FFFF || @arguments > 0xFFFF_FFFF_FFFF_FFFF - TemporalCellGet(@arena, 3) || @loans > 0xFFFF_FFFF_FFFF_FFFF - TemporalCellGet(@ledger, 3)
+            return 0
+        end
+        t_uint64 i 0
+        t_uint64 freeCount 0
+        t_uint64 loanFree 0
+        while @i < TemporalCellGet(@arena, 2)
+            if TemporalCellGet(TemporalTypedIndividualRow(@arena, @i), 0) == 0
+                ++freeCount
+            end
+            ++i
+        end
+        i = 0
+        while @i < TemporalCellGet(@ledger, 2)
+            if TemporalCellGet(TemporalTypedLoanRow(@ledger, @i), 0) == 0
+                ++loanFree
+            end
+            ++i
+        end
+        if @depth == @capacity || @arguments > @freeCount || @loans > @loanFree
+            return 2
+        end
+        return 1
+    }
+
+    // Trusted committed transition. Argument rows contain exact type key,
+    // content bits, inferred access mask, host ceiling, and optional
+    // already-selected site capability token. The dispatcher must derive
+    // these rows from the admitted call site and actual operand stack.
+    // No guest-supplied descriptor or row is trusted here. All memory is
+    // private; no scheduler interleaving is allowed during the transition.
+    // The parent PC and evaluation stack are untouched on failure.
+    func TemporalTypedActivationCall(t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 edges,t_uint64 edgeCount,t_uint64 target,t_uint64 site,t_uint64 arguments,t_uint64 argumentCount,t_uint64 resumePc,t_uint64 resumeHeight) -> t_uint64
+    {
+        if TemporalTypedActivationCallStatus(@frames, @arena, @ledger, @bank, @edges, @edgeCount, @target, @site, @arguments, @argumentCount, @resumePc, @resumeHeight) != 1
+            return 0
+        end
+        return TemporalCellGet(@frames, 4)
+    }
+
+    // Status 0 structural, 1 committed, 2 admitted resource limit,
+    // 6 proven authority denial. No child is reserved on preflight failure.
+    func TemporalTypedActivationCallStatus(t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 edges,t_uint64 edgeCount,t_uint64 target,t_uint64 site,t_uint64 arguments,t_uint64 argumentCount,t_uint64 resumePc,t_uint64 resumeHeight) -> t_uint64
+    {
+        local
+        {
+            t_uint64 context 0 t_uint64 depth 0 t_uint64 parent 0 t_uint64 caller 0
+            t_uint64 callerFn 4294967295 t_uint64 child 0 t_uint64 frame 0
+            t_uint64 i 0 t_uint64 row 0 t_uint64 key 0 t_uint64 bits 0
+            t_uint64 mask 0 t_uint64 ceiling 0 t_uint64 capabilityToken 0 t_uint64 checkBank 0
+            t_uint64 loanCount 0 t_uint64 status 0
+        }
+        if TemporalCellGet(@frames, 0) != 1 || @argumentCount > 64 || @resumeHeight > 64
+            return 0
+        end
+        context = TemporalCellGet(@frames, 1)
+        depth = TemporalCellGet(@frames, 3)
+        t_uint64 capacity = TemporalCellGet(@frames, 2)
+        if TemporalTypedActivationCells(@capacity) == 0 || @depth > @capacity || !TemporalTypedIndividualContext(@arena, @context) || !TemporalTypedLoanContext(@ledger, @context)
+            return 0
+        end
+        if TemporalCellGet(@frames, 4) == 0xFFFF_FFFF_FFFF_FFFF
+            return 0
+        end
+        child = TemporalCellGet(@frames, 4) + 1
+        parent = TemporalTypedActivationTop(@frames)
+        if @parent != 0
+            caller = TemporalCellGet(@parent, 0)
+            callerFn = TemporalCellGet(@parent, 1)
+        else
+            if @argumentCount != 0 || @site != 4294967295
+                return 0
+            end
+        end
+        // Check every argument and count available rows before publication.
+        while @i < @argumentCount
+            row = TemporalCellAddress(@arguments, @i * 5)
+            key = TemporalCellGet(@row, 0)
+            bits = TemporalCellGet(@row, 1)
+            mask = TemporalCellGet(@row, 2)
+            ceiling = TemporalCellGet(@row, 3)
+            capabilityToken = TemporalCellGet(@row, 4)
+            if !TemporalTypedIndividualKey(@key) || @mask > 3 || @ceiling > 3 || !TemporalAuthoritySubset(@mask, @ceiling)
+                return 0
+            end
+            if @key >= 65536
+                if @key >= 131072
+                    return 0
+                end
+                status = TemporalTypedAccessAuthorityStatus(@arena, @ledger, @context, @caller, @bits, @key - 65536, @mask, 0)
+                if @status != 1
+                    return @status
+                end
+                if @capabilityToken != 0
+                    if @bank == 0
+                        return 0
+                    end
+                    if !TemporalAuthorityActive(@bank, @context, @caller, @capabilityToken)
+                        return 6
+                    end
+                end
+                ++loanCount
+            else
+                if @mask != 0 || @ceiling != 0 || @capabilityToken != 0
+                    return 0
+                end
+            end
+            ++i
+        end
+        status = TemporalTypedActivationCapacityStatus(@frames, @arena, @ledger, @context, @argumentCount, @loanCount)
+        if @status != 1
+            return @status
+        end
+        // Reserve the ordinal before issuing any provisional identities.
+        call TemporalCellSet(@frames, 4, @child)
+        if @bank != 0
+            if !TemporalAuthorityBindActivation(@bank, @edges, @edgeCount, @context, @child, @caller, @callerFn, @site, @target)
+                return 0
+            end
+        end
+        i = 0
+        while @i < @argumentCount
+            row = TemporalCellAddress(@arguments, @i * 5)
+            key = TemporalCellGet(@row, 0)
+            bits = TemporalCellGet(@row, 1)
+            if @key >= 65536
+                capabilityToken = TemporalCellGet(@row, 4)
+                checkBank = 0
+                if @capabilityToken != 0
+                    checkBank = @bank
+                end
+                if !TemporalTypedLoanEnter(@arena, @ledger, @context, @caller, @child, @bits, @key - 65536, TemporalCellGet(@row, 2), @checkBank, @capabilityToken, TemporalCellGet(@row, 3))
+                    call TemporalTypedActivationCleanup(@arena, @ledger, @bank, @context, @child)
+                    return 0
+                end
+            end
+            if !TemporalTypedAccessCreate(@arena, @ledger, @context, @child, 0, @i, @key, @bits)
+                call TemporalTypedActivationCleanup(@arena, @ledger, @bank, @context, @child)
+                return 0
+            end
+            ++i
+        end
+        if @parent != 0
+            call TemporalCellSet(@parent, 2, @resumePc)
+            call TemporalCellSet(@parent, 3, @resumeHeight)
+        end
+        frame = TemporalTypedActivationRow(@frames, @depth)
+        call TemporalCellSet(@frame, 0, @child)
+        call TemporalCellSet(@frame, 1, @target)
+        call TemporalCellSet(@frame, 2, 0)
+        call TemporalCellSet(@frame, 3, 0)
+        call TemporalCellSet(@frames, 3, @depth + 1)
+        return 1
+    }
+
+    // Return only an exact ordinary value or a live scalar designation
+    // already accessible to the caller. It must also be an incoming loan
+    // of the child, never a child-owned local. The verified dispatcher
+    // supplies the exact result key and checks nominal exposure policy.
+    // Result row (key,bits) is published only after closing the child.
+    func TemporalTypedActivationReturn(t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 key,t_uint64 bits,t_uint64 output) -> t_uint64
+    {
+        local
+        {
+            t_uint64 frame 0 t_uint64 parent 0 t_uint64 depth 0 t_uint64 context 0
+            t_uint64 child 0 t_uint64 caller 0 t_uint64 i 0
+        }
+        frame = TemporalTypedActivationTop(@frames)
+        if @frame == 0
+            return 0
+        end
+        depth = TemporalCellGet(@frames, 3)
+        context = TemporalCellGet(@frames, 1)
+        child = TemporalCellGet(@frame, 0)
+        if !TemporalTypedIndividualContext(@arena, @context) || !TemporalTypedLoanContext(@ledger, @context)
+            return 0
+        end
+        if @key != 0 && !TemporalTypedIndividualKey(@key)
+            return 0
+        end
+        if @key >= 65536
+            if @key >= 131072 || @depth < 2
+                return 0
+            end
+            parent = TemporalTypedActivationRow(@frames, @depth - 2)
+            caller = TemporalCellGet(@parent, 0)
+            if TemporalTypedLoanSelect(@arena, @ledger, @context, @child, @bits, @key - 65536, 0) == 0 || TemporalTypedAccessRow(@arena, @ledger, @context, @caller, @bits, @key - 65536, 0) == 0
+                return 0
+            end
+        else
+            if @key == 0
+                bits = 0
+            else
+                bits = TemporalTypedCanonical(@key & 255, @bits)
+            end
+        end
+        call TemporalTypedActivationCleanup(@arena, @ledger, @bank, @context, @child)
+        while @i < 4
+            call TemporalCellSet(@frame, @i, 0)
+            ++i
+        end
+        call TemporalCellSet(@frames, 3, @depth - 1)
+        call TemporalCellSet(@output, 0, @key)
+        call TemporalCellSet(@output, 1, @bits)
+        return 1
+    }
+}

@@ -64,10 +64,10 @@ separated by TextMate are joined before operand parsing.
 LOAD 0x50 and STORE 0x51 retain their existing numbers. An optional scalar type
 selects the storage width:
 
-    load @text
+    load text
     load t_byte
 
-    load @destination
+    load destination
     push 65
     store t_byte
 

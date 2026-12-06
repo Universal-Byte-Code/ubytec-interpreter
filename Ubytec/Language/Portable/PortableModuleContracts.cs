@@ -62,7 +62,6 @@ public sealed record PortableModuleContracts(
     internal static PortableModuleContracts From(ModuleContracts contracts, Module module)
     {
         ArgumentNullException.ThrowIfNull(contracts);
-        ArgumentNullException.ThrowIfNull(module);
 
         PortableImportContract[] imports = contracts.Imports
             .Select(import =>

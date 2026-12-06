@@ -17,20 +17,20 @@ module (name:"pair_receiver",version:"0.1",author:"Ubytec")
             t_uint64 i 0
         }
         while @i < @count
-            load @dst
-            load @i
+            load dst
+            load i
             add
-            load @src
-            load @i
+            load src
+            load i
             add
             load t_byte
             store t_byte
-            load @i
+            load i
             push 1
             add
-            store @i
+            store i
         end
-        load @count
+        load count
         return
     }
     func Partial(t_uint64 dst,t_uint64 src,t_uint64 count) -> t_int64
@@ -39,13 +39,13 @@ module (name:"pair_receiver",version:"0.1",author:"Ubytec")
         {
             t_uint64 i 0
         }
-        load @dst
+        load dst
         push 255
         store t_byte
-        load @src
+        load src
         push 255
         store t_byte
-        load @count
+        load count
         return
     }
     func Spin(t_uint64 dst,t_uint64 src,t_uint64 count) -> t_int64
@@ -54,7 +54,7 @@ module (name:"pair_receiver",version:"0.1",author:"Ubytec")
         {
             t_uint64 i 0
         }
-        load @dst
+        load dst
         push 255
         store t_byte
         loop
@@ -67,57 +67,57 @@ module (name:"pair_receiver",version:"0.1",author:"Ubytec")
             t_uint64 i 0
         }
         while @i < @count
-            load @dst
-            load @i
+            load dst
+            load i
             add
-            load @src
-            load @i
+            load src
+            load i
             add
             load t_byte
             store t_byte
-            load @i
+            load i
             push 1
             add
-            store @i
+            store i
         end
         push -77
         return
     }
     func DualWrite(t_uint64 dst,t_uint64 src,t_uint64 count) -> t_int64
     {
-        load @dst
+        load dst
         push 204
         store t_byte
-        load @src
+        load src
         push 221
         store t_byte
-        load @count
+        load count
         return
     }
     func Reverse(t_uint64 dst,t_uint64 src,t_uint64 count) -> t_int64
     {
-        load @src
-        load @dst
+        load src
+        load dst
         load t_byte
         store t_byte
-        load @count
+        load count
         return
     }
     func Mixed(t_int64 first,t_uint64 src,t_uint64 second,t_uint64 dst) -> t_int64
     {
-        load @dst
-        load @src
+        load dst
+        load src
         load t_byte
         store t_byte
-        load @first
-        load @second
+        load first
+        load second
         add
         return
     }
     func Scalar(t_int64 first,t_uint64 second) -> t_int64
     {
-        load @first
-        load @second
+        load first
+        load second
         add
         return
     }
@@ -128,12 +128,12 @@ module (name:"pair_receiver",version:"0.1",author:"Ubytec")
     }
     func Six(t_int64 first,t_uint64 dst,t_uint64 second,t_uint64 src,t_uint64 third,t_int64 fourth) -> t_int64
     {
-        load @first
-        load @second
+        load first
+        load second
         add
-        load @third
+        load third
         add
-        load @fourth
+        load fourth
         add
         return
     }

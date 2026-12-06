@@ -18,9 +18,13 @@ namespace Ubytec.Language.Syntax.Scopes.Contexts
         internal bool ReloadRegistersAfterEffects { get; set; }
         /// <summary>Incoming argument-cell capacity of the current function.</summary>
         public int ArgumentCount { get; set; }
+        /// <summary>Optional source label identifier for control transfers.</summary>
         public int? LabelIndex { get; set; }
+        /// <summary>Queued native frame slots reserved for switch selectors.</summary>
         public Queue<int> SwitchSlots { get; } = new();
+        /// <summary>Native frame offset of the active switch selector.</summary>
         public int? SwitchOffset { get; set; }
+        /// <summary>Whether this switch has already admitted a default arm.</summary>
         public bool HasDefault { get; set; }
         internal bool IsContractBlock { get; set; }
         internal bool CheckedBlockResult { get; set; }
@@ -84,6 +88,8 @@ namespace Ubytec.Language.Syntax.Scopes.Contexts
         /// Gets or sets the keyword that declared this scope block, if any (e.g., "if", "while").
         /// </summary>
         public string? DeclaredByKeyword { get; set; }
+        /// <summary>Whether this lexical scope owns an activation and frame slots.</summary>
+        public bool IsCallableFrame => DeclaredByKeyword is "func" or "action";
 
         /// <summary>
         /// Gets a value indicating whether this scope represents a loop construct.

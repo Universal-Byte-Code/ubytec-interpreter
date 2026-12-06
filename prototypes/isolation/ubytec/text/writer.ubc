@@ -9,19 +9,19 @@ module (name:"text_writer", version:"0.1", author:"Ubytec")
             t_uint64 index 0
         }
         while @index < @count
-            load @destination
-            load @index
+            load destination
+            load index
             add
-            load @source
-            load @index
+            load source
+            load index
             add
             load t_byte
             store t_byte
-            load @index
+            load index
             inc
-            store @index
+            store index
         end
-        load @destination
+        load destination
         return
     }
     func BuildText(t_uint64 destination,t_uint64 workspace,t_uint64 workspace_length,t_uint64 output_capacity) -> t_int64
@@ -34,24 +34,24 @@ module (name:"text_writer", version:"0.1", author:"Ubytec")
             push -13
             return
         end
-        load @workspace
+        load workspace
         load t_uint64
-        store @count
-        load @workspace
+        store count
+        load workspace
         push 8
         add
         load t_uint64
-        store @capacity
-        load @workspace
+        store capacity
+        load workspace
         push 16
         add
         load t_uint64
-        store @length
-        load @workspace
+        store length
+        load workspace
         push 24
         add
         load t_uint64
-        store @bytes
+        store bytes
         if @capacity > 256
             push -13
             return
@@ -68,28 +68,28 @@ module (name:"text_writer", version:"0.1", author:"Ubytec")
             push -13
             return
         end
-        load @capacity
+        load capacity
         push 16
         mul
         push 32
         add
-        store @table
+        store table
         if @table > @workspace_length
             push -13
             return
         end
-        load @workspace_length
-        load @table
+        load workspace_length
+        load table
         sub
-        store @text
+        store text
         if @bytes > @text
             push -13
             return
         end
-        load @workspace
-        load @table
+        load workspace
+        load table
         add
-        store @text
+        store text
         if @output_capacity == 0
             push -12
             return
@@ -99,117 +99,117 @@ module (name:"text_writer", version:"0.1", author:"Ubytec")
             return
         end
         if @count != 0
-            load @count
+            load count
             dec
-            store @needed
+            store needed
         end
         while @index < @count
-            load @workspace
+            load workspace
             push 32
             add
-            load @index
+            load index
             push 16
             mul
             add
             load t_uint64
-            store @offset
-            load @workspace
+            store offset
+            load workspace
             push 40
             add
-            load @index
+            load index
             push 16
             mul
             add
             load t_uint64
-            store @size
+            store size
             if @offset > @length
                 push -13
                 return
             end
-            load @length
-            load @offset
+            load length
+            load offset
             sub
-            store @position
+            store position
             if @size > @position
                 push -13
                 return
             end
-            load @needed
-            load @size
+            load needed
+            load size
             add
-            store @needed
-            load @index
+            store needed
+            load index
             inc
-            store @index
+            store index
         end
         if @needed >= @output_capacity
             push -12
             return
         end
         push 0
-        store @index
+        store index
         push 0
-        store @position
+        store position
         while @index < @count
             if @index != 0
-                load @destination
-                load @position
+                load destination
+                load position
                 add
                 push 124
                 store t_byte
-                load @position
+                load position
                 inc
-                store @position
+                store position
             end
-            load @workspace
+            load workspace
             push 32
             add
-            load @index
+            load index
             push 16
             mul
             add
             load t_uint64
-            store @offset
-            load @workspace
+            store offset
+            load workspace
             push 40
             add
-            load @index
+            load index
             push 16
             mul
             add
             load t_uint64
-            store @size
-            load @destination
-            load @position
+            store size
+            load destination
+            load position
             add
-            load @text
-            load @offset
+            load text
+            load offset
             add
-            load @size
+            load size
             call ft_memcpy
             drop 0
-            load @position
-            load @size
+            load position
+            load size
             add
-            store @position
-            load @index
+            store position
+            load index
             inc
-            store @index
+            store index
         end
-        load @destination
-        load @position
+        load destination
+        load position
         add
         push 0
         store t_byte
-        load @needed
+        load needed
         return
     }
     func PartialBuild(t_uint64 destination,t_uint64 workspace,t_uint64 workspace_length,t_uint64 output_capacity) -> t_int64
     {
-        load @destination
+        load destination
         push 255
         store t_byte
-        load @workspace
+        load workspace
         push 255
         store t_byte
         push 0

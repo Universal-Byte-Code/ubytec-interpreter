@@ -174,6 +174,12 @@ public static class SourceCompiler
         }
     }
 
+    /// <summary>Parse and normalize declarations for the managed reference frontend.
+    /// This is syntax-only, not executable admission or semantic validation.</summary>
+    internal static Module ParseReferenceDeclarations(string source, string? grammarJson = null) =>
+        InInvariantContext(() => ParseModuleSyntax(source.ReplaceLineEndings("\n"),
+            grammarJson?.ReplaceLineEndings("\n"), allowDesignations: true));
+
     private static ParsedSource ParseSource(
         string source,
         string? grammarJson,
@@ -191,19 +197,26 @@ public static class SourceCompiler
         if (contracts.Exports.Count != 0 && processImage)
             throw new ArgumentException("Exports require library compilation.");
 
-        LexicalAnalyst.InitializeGrammar(grammarJson);
-        var tokens = LexicalAnalyst.Tokenize(source);
+        Module module = ParseModuleSyntax(source, grammarJson, allowDesignations: false);
+        ConfidentialityGuard.RequireClearModule(module);
+        ValidateReservedNames(module, contracts, enableModuleCalls, enableHostIO);
+        PortableModuleContracts portableContracts = PortableModuleContracts.From(contracts, module);
+        return new ParsedSource(module, contracts, portableContracts);
+    }
+
+    private static Module ParseModuleSyntax(string source, string? grammarJson, bool allowDesignations)
+    {
+        var tokens = LexicalAnalyst.TokenizeWithGrammar(source, grammarJson);
+        // No executable backend may silently project a designation type onto its base primitive.
+        if (!allowDesignations && tokens.Any(token => token.Scopes.Helper.IsStorageType && token.Source.EndsWith('&')))
+            throw new SyntaxException(0xBAD06A, "Designation declarations require a reference-capable execution profile; the cell ABI cannot represent them.");
         var (module, errors) = HighLevelParser.ParseModule([.. tokens]);
         if (errors.Length != 0)
         {
             throw new SyntaxException(0xBAD076, string.Join("\n",
                 errors.Select(e => $"line {e.Line + 1}: {e.Where}: {e.Message}")));
         }
-
-        module = SemanticIdentity.Normalize(module);
-        ValidateReservedNames(module, contracts, enableModuleCalls, enableHostIO);
-        PortableModuleContracts portableContracts = PortableModuleContracts.From(contracts, module);
-        return new ParsedSource(module, contracts, portableContracts);
+        return SemanticIdentity.Normalize(module);
     }
 
     private static void ValidateReservedNames(

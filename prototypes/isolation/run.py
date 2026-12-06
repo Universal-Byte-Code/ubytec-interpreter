@@ -49,7 +49,7 @@ def require_cases(rows, expected):
         if row.get("case") in {"read", "write", "copy"} and row.get("signal", 0):
             raise RuntimeError("Authorized operation failed")
 
-def run_arm(qemu, elf, timeout=30):
+def run_arm(qemu, elf, timeout=30, failure_log=None):
     args = [qemu, "-M", "mps2-an385", "-cpu", "cortex-m3", "-nographic",
             "-monitor", "none", "-serial", "stdio", "-kernel", str(elf)]
     # Do NOT add -semihosting. Native bkpt must not obtain host services.
@@ -74,6 +74,8 @@ def run_arm(qemu, elf, timeout=30):
             if line is None:
                 break
             lines.append(line)
+            if line.startswith("FATAL "):
+                raise RuntimeError("ARM fatal exception:\n" + "".join(lines))
             if line.startswith("{") and json.loads(line).get("event") == "arm-await-input":
                 row = json.loads(line)
                 if row["ticks"] < 12:
@@ -93,6 +95,8 @@ def run_arm(qemu, elf, timeout=30):
         if done is None or done or events_sent != 4:
             raise RuntimeError("ARM did not complete successfully:\n" + "".join(lines))
     finally:
+        if failure_log is not None:
+            failure_log.write_text("".join(lines))
         if process.poll() is None:
             process.terminate()
             try:
@@ -157,8 +161,7 @@ def main():
         (output/"linux-tests.jsonl").write_text(linux_text)
         report["linux_tests"] = records(linux_text)
         require_cases(report["linux_tests"], COMMON | LINUX_EXTRA)
-        arm_text = run_arm("qemu-system-arm", arm)
-        (output/"arm-tests.log").write_text(arm_text)
+        arm_text = run_arm("qemu-system-arm", arm, failure_log=output/"arm-tests.log")
         report["arm_tests"] = records(arm_text)
         require_cases(report["arm_tests"], COMMON | ARM_EXTRA | ARM_EXECUTION)
         execution_rows = [r for r in report["arm_tests"] if r.get("case") in ARM_EXECUTION]

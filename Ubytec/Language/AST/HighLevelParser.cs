@@ -1,3 +1,4 @@
+using Ubytec.Language.Syntax.Scopes;
 using Ubytec.Language.HighLevel;
 using Ubytec.Language.Syntax.Model;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
@@ -7,10 +8,10 @@ using Enum = Ubytec.Language.HighLevel.Enum;
 namespace Ubytec.Language.AST;
 using static Ubytec.Language.Tools.SyntaxTokenScopeHelper;
 
+/// <summary>Parse high-level Ubytec token sequences into declaration models.</summary>
 public static partial class HighLevelParser
 {
     // ──────────────────────────  private state  ──────────────────────────
-    private static List<ParseError> _errors = [];
 
     /*──────────────────────────  PUBLIC  ──────────────────────────*/
     /// <summary>
@@ -20,13 +21,86 @@ public static partial class HighLevelParser
     /// <returns></returns>
     public static (Module module, ParseError[] errors) ParseModule(SyntaxToken[] tokens)
     {
-        _errors = [];
+        return new Parser().Parse(tokens);
+    }
+
+    private sealed class Parser
+    {
+    private readonly List<ParseError> _errors = [];
+    private readonly Stack<TypeScope> _types = new();
+
+    internal (Module module, ParseError[] errors) Parse(SyntaxToken[] tokens)
+    {
         var idx = 0;
         var mod = ParseModuleInternal(tokens, ref idx);
         return (mod, [.. _errors]);
     }
 
-    private static Module ParseModuleInternal(SyntaxToken[] toks, ref int i)
+    private sealed class TypeScope(string path, Dictionary<string, (string Kind, Guid Id)> declarations)
+    {
+        internal string Path { get; } = path;
+        internal Dictionary<string, (string Kind, Guid Id)> Declarations { get; } = declarations;
+    }
+
+    private sealed class ScopeLease(Stack<TypeScope> scopes) : IDisposable
+    {
+        public void Dispose() => scopes.Pop();
+    }
+
+    // Predeclare only immediate members of this module/class body. Declarations
+    // in child bodies never enter the parent namespace. Use lexical token scopes,
+    // not a regex over arbitrary source text.
+    private IDisposable EnterTypeScope(SyntaxToken[] tokens, int start, string path)
+    {
+        var declarations = new Dictionary<string, (string Kind, Guid Id)>(StringComparer.Ordinal);
+        int depth = 0;
+        for (int index = start; index < tokens.Length; index++)
+        {
+            var token = tokens[index];
+            if (token.Scopes.DataSource.Any(s => s.StartsWith("comment.", StringComparison.Ordinal) ||
+                s.StartsWith("string.", StringComparison.Ordinal))) continue;
+            if (token.Source == "{" && token.Scopes.DataSource.Contains(MetaBlock)) { depth++; continue; }
+            if (token.Source == "}" && token.Scopes.DataSource.Contains(MetaBlock))
+            {
+                if (depth == 0) break;
+                depth--;
+                continue;
+            }
+            if (depth != 0) continue;
+            string? kind = token.Scopes.DataSource.Contains(EntityNameTypeClass) ? "class" :
+                token.Scopes.DataSource.Contains(EntityNameTypeStruct) ? "struct" :
+                token.Scopes.DataSource.Contains(EntityNameTypeRecord) ? "record" :
+                token.Scopes.DataSource.Contains(EntityNameTypeInterface) ? "interface" :
+                token.Scopes.DataSource.Contains(EntityNameTypeEnum) ? "enum" : null;
+            if (kind is null) continue;
+            var id = SemanticIdentity.DeriveId(SemanticIdentity.Key(path, kind, token.Source));
+            if (!declarations.TryAdd(token.Source, (kind, id)))
+                throw new FormatException($"Duplicate nominal declaration '{token.Source}'.");
+        }
+        _types.Push(new(path, declarations));
+        return new ScopeLease(_types);
+    }
+
+    private Guid ResolveType(string name)
+    {
+        if (LexicalLookup.TryResolveOwned(_types,
+            scope => (IReadOnlyDictionary<string, (string Kind, Guid Id)>)scope.Declarations,
+            name, out var resolved) &&
+            ContextualAccess.Allows(ContextAccessRule.LexicalDeclaration,
+                new(InLexicalOwner: _types.Contains(resolved.Owner))))
+            return resolved.Target.Id;
+        throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD06A, $"Unknown nominal type '{name}' in the current lexical context.");
+    }
+
+    private Guid DeclarationId(string name, string kind)
+    {
+        if (!LexicalLookup.TryResolveExact(_types.Peek().Declarations, name, out var declaration) || declaration.Kind != kind)
+            throw new FormatException($"Nominal declaration '{name}' was not indexed in its lexical context.");
+        return declaration.Id;
+    }
+
+
+    private Module ParseModuleInternal(SyntaxToken[] toks, ref int i)
     {
         /* 0 .  read optional modifiers (only “global” is legal) */
         var mods = ParseModifierFlags(toks, ref i);
@@ -47,6 +121,9 @@ public static partial class HighLevelParser
                      : [];
 
         Consume(toks, ref i, MetaBlock, "{");
+        string path = _types.Count == 0 ? SemanticIdentity.Key("module", name, version) :
+            SemanticIdentity.Key(_types.Peek().Path, "module", name, version);
+        using var typeScope = EnterTypeScope(toks, i, path);
 
         /* containers */
         var fields = new List<Field>();
@@ -63,35 +140,10 @@ public static partial class HighLevelParser
         LocalContext? localCtx = null;
         GlobalContext? globalCtx = null;
 
-        /* duplicate-context flags */
-        bool seenLocal = false;
-        bool seenGlobal = false;
-
-        /* scan until matching '}' */
         while (!LookAhead(toks, i, MetaBlock, "}"))
         {
             if (toks.Length <= i) throw new FormatException("Module body is missing its closing brace.");
-            /* global { … } (max 1) */
-            if (IsContextBlock(toks, i, "global"))
-            {
-                if (seenGlobal)
-                    _errors.Add(new ParseError(toks[i].Line, "global",
-                        "Only one global-context block is allowed per module."));
-                globalCtx  = ParseGlobal(toks, ref i);
-                seenGlobal = true;
-                continue;
-            }
-
-            /* local { … } (max 1) */
-            if (IsContextBlock(toks, i, "local"))
-            {
-                if (seenLocal)
-                    _errors.Add(new ParseError(toks[i].Line, "local",
-                        "Only one local-context block is allowed per module."));
-                localCtx  = ParseLocal(toks, ref i);
-                seenLocal = true;
-                continue;
-            }
+            if (TryReadContext(toks, ref i, ref localCtx, ref globalCtx)) continue;
 
             if (TryConsumeDeclarationPrefix(toks, ref i, "func", out var funcMods))
             { funcs.Add(ParseFunc(toks, ref i, funcMods)); continue; }
@@ -117,8 +169,13 @@ public static partial class HighLevelParser
             if (TryConsumeDeclarationPrefix(toks, ref i, "field", out var fieldMods))
             { fields.Add(ParseField(toks, ref i, fieldMods)); continue; }
 
-            if (LookAhead(toks, i, KeywordControl, "module"))
+            int modulePrefix = i;
+            _ = ParseModifierFlags(toks, ref modulePrefix);
+            if (LookAhead(toks, modulePrefix, KeywordControl, "module"))
             { subMods.Add(ParseModuleInternal(toks, ref i)); continue; }
+
+            if (TryBeginTypedDeclaration(toks, ref i, out var propertyMods))
+            { props.Add(ParseProperty(toks, ref i, propertyMods)); continue; }
 
             i++;   // skip comments / whitespace / unknown
         }
@@ -141,99 +198,156 @@ public static partial class HighLevelParser
 
     /*──────────────────────  GLOBAL / LOCAL  ─────────────────────*/
 
-    private static GlobalContext ParseGlobal(SyntaxToken[] t, ref int i)
+    // Context cardinality is syntax, not a different declaration grammar.
+    private sealed class ContextMembers
     {
-        Consume(t, ref i, StorageModifier, "global");
-        Consume(t, ref i, MetaBlock, "{");
-
-        var fields = new List<Field>();
-        var props = new List<Property>();
-        var funcs = new List<Func>();
-        var actions = new List<Action>();
-
-        while (!LookAhead(t, i, MetaBlock, "}"))
-        {
-            if (TryConsumeDeclarationPrefix(t, ref i, "field", out var fieldMods))
-            { fields.Add(ParseField(t, ref i, fieldMods)); continue; }
-
-            if (TryConsumeDeclarationPrefix(t, ref i, "func", out var funcMods))
-            { funcs.Add(ParseFunc(t, ref i, funcMods)); continue; }
-
-            if (TryConsumeDeclarationPrefix(t, ref i, "action", out var actionMods))
-            { actions.Add(ParseAction(t, ref i, actionMods)); continue; }
-
-            if (TryBeginTypedDeclaration(t, ref i, out var propertyMods))
-            { props.Add(ParseProperty(t, ref i, propertyMods)); continue; }
-
-            i++;
-        }
-        Consume(t, ref i, MetaBlock, "}");
-        return new GlobalContext([.. fields], [.. props], [.. funcs], [.. actions], Guid.NewGuid());
+        internal List<Field> Fields { get; } = [];
+        internal List<Property> Properties { get; } = [];
+        internal List<Variable> Variables { get; } = [];
+        internal List<Func> Functions { get; } = [];
+        internal List<Action> Actions { get; } = [];
     }
 
-    private static LocalContext ParseLocal(SyntaxToken[] t, ref int i)
+    private ContextMembers ParseContext(SyntaxToken[] t, ref int i, string keyword)
     {
-        Consume(t, ref i, StorageModifier, "local");
-        Consume(t, ref i, MetaBlock, "{");
-
-        var vars = new List<Variable>();
-        var funcs = new List<Func>();
-        var acts = new List<Action>();
-
-        while (!LookAhead(t, i, MetaBlock, "}"))
+        bool local = keyword == "local";
+        if (local && IsLocalCallableDeclaration(t, i))
         {
-            if (i >= t.Length) throw new FormatException("Local context has no closing brace.");
-
-            if (TryConsumeDeclarationPrefix(t, ref i, "func", out var funcMods))
-            { funcs.Add(ParseFunc(t, ref i, funcMods)); continue; }
-
-            if (TryConsumeDeclarationPrefix(t, ref i, "action", out var actionMods))
-            { acts.Add(ParseAction(t, ref i, actionMods)); continue; }
-
-            if (TryBeginTypedDeclaration(t, ref i, out var variableMods))
-            { vars.Add(ParseVariable(t, ref i, variableMods)); continue; }
-
-            i++;
+            var nested = new ContextMembers();
+            if (TryConsumeDeclarationPrefix(t, ref i, "func", out var functionFlags))
+                nested.Functions.Add(ParseFunc(t, ref i, functionFlags));
+            else if (TryConsumeDeclarationPrefix(t, ref i, "action", out var actionFlags))
+                nested.Actions.Add(ParseAction(t, ref i, actionFlags));
+            return nested;
         }
-        Consume(t, ref i, MetaBlock, "}");
-        return new LocalContext([.. vars], [.. funcs], [.. acts], Guid.NewGuid());
+        int probe = i;
+        if (local && TryBeginTypedDeclaration(t, ref probe, out var shorthandFlags) &&
+            shorthandFlags.HasFlag(TypeModifiers.Local))
+        {
+            DeclarationModifiers.ValidateExclusive(shorthandFlags, "Local variable");
+            var shorthand = new ContextMembers();
+            i = probe;
+            shorthand.Variables.Add(ParseVariable(t, ref i, shorthandFlags & ~TypeModifiers.Local));
+            if (LookAhead(t, i, PunctuationSemicolon, ";"))
+                Consume(t, ref i, PunctuationSemicolon, ";");
+            return shorthand;
+        }
+        Consume(t, ref i, StorageModifier, keyword);
+        bool grouped = LookAhead(t, i, MetaBlock, "{");
+        if (grouped) Consume(t, ref i, MetaBlock, "{");
+        var members = new ContextMembers();
+        while (true)
+        {
+            SkipTrivia(t, ref i);
+            if (grouped && LookAhead(t, i, MetaBlock, "}"))
+            {
+                Consume(t, ref i, MetaBlock, "}");
+                break;
+            }
+            if (i >= t.Length)
+                throw new FormatException($"Unclosed or missing {keyword} context declaration.");
+            if (grouped && LookAhead(t, i, PunctuationSemicolon, ";"))
+            {
+                Consume(t, ref i, PunctuationSemicolon, ";");
+                continue;
+            }
+
+            if (!local && TryConsumeDeclarationPrefix(t, ref i, "field", out var fieldMods))
+                members.Fields.Add(ParseField(t, ref i, fieldMods));
+            else if (TryConsumeDeclarationPrefix(t, ref i, "func", out var funcMods))
+                members.Functions.Add(ParseFunc(t, ref i, funcMods));
+            else if (TryConsumeDeclarationPrefix(t, ref i, "action", out var actionMods))
+                members.Actions.Add(ParseAction(t, ref i, actionMods));
+            else if (TryBeginTypedDeclaration(t, ref i, out var typedMods))
+            {
+                if (local) members.Variables.Add(ParseVariable(t, ref i, typedMods));
+                else members.Properties.Add(ParseProperty(t, ref i, typedMods));
+            }
+            else
+                throw new FormatException($"Invalid declaration '{t[i].Source}' in {keyword} context (line {t[i].Line + 1}).");
+            if (!grouped) break;
+        }
+        if (LookAhead(t, i, PunctuationSemicolon, ";"))
+            Consume(t, ref i, PunctuationSemicolon, ";");
+        return members;
+    }
+
+    private bool TryReadContext(SyntaxToken[] t, ref int i,
+        ref LocalContext? localContext, ref GlobalContext? globalContext, bool allowGlobal = true)
+    {
+        if (IsContextDeclaration(t, i, "local") ||
+            !allowGlobal && IsLocalCallableDeclaration(t, i))
+        {
+            var members = ParseContext(t, ref i, "local");
+            localContext = new LocalContext(
+                [.. (localContext?.Variables ?? []), .. members.Variables],
+                [.. (localContext?.Functions ?? []), .. members.Functions],
+                [.. (localContext?.Actions ?? []), .. members.Actions],
+                localContext?.ID ?? Guid.NewGuid());
+            return true;
+        }
+        if (allowGlobal && IsContextDeclaration(t, i, "global"))
+        {
+            var members = ParseContext(t, ref i, "global");
+            globalContext = new GlobalContext(
+                [.. (globalContext?.Fields ?? []), .. members.Fields],
+                [.. (globalContext?.Properties ?? []), .. members.Properties],
+                [.. (globalContext?.Functions ?? []), .. members.Functions],
+                [.. (globalContext?.Actions ?? []), .. members.Actions],
+                globalContext?.ID ?? Guid.NewGuid());
+            return true;
+        }
+        return false;
     }
 
     /*──────────────────────  SINGLE-LINE DECLS  ───────────────────*/
     /* ─────────── FIELD ───────────────────────────────────────────── */
     // Contract: the caller consumed modifiers + "field"; i points at the field type.
-    private static Field ParseField(SyntaxToken[] t, ref int i, TypeModifiers mods)
+    private (UType Type, SyntaxToken Name) ReadTypedName(SyntaxToken[] t, ref int i, System.Func<string, bool> nameScope)
     {
-        _ = ConsumeType(t, ref i, out var ut);
-        var nameTok = Consume(t, ref i, EntityNameField);
-        SkipTrivia(t, ref i);
-        var valTok = i < t.Length && t[i].Scopes.DataSource.Any(s => s.StartsWith("constant.")) ? t[i++] : default;
-
-        return new Field(nameTok.Source, ut, Guid.NewGuid(),
-                         valTok?.Source,
-                         mods);
+        ConsumeType(t, ref i, out var type);
+        return (type, Consume(t, ref i, nameScope));
     }
 
-    /* ─────────── VARIABLE (local) ───────────────────────────────── */
-    // Contract: the caller consumed modifiers; i points at the variable type.
-    private static Variable ParseVariable(SyntaxToken[] t, ref int i, TypeModifiers mods)
+    private string? ReadLiteralInitializer(SyntaxToken[] t, ref int i, SyntaxToken name)
     {
-        _ = ConsumeType(t, ref i, out var ut);
+        int cursor = i;
+        SkipTrivia(t, ref cursor);
+        if (cursor >= t.Length || t[cursor].Line != name.Line) return null;
+        string prefix = "";
+        if (t[cursor].Source is "+" or "-")
+        {
+            prefix = t[cursor++].Source;
+            SkipTrivia(t, ref cursor);
+        }
+        if (cursor >= t.Length || t[cursor].Line != name.Line ||
+            !t[cursor].Scopes.DataSource.Any(s => s.StartsWith("constant.") || s.StartsWith("string.quoted.single.")))
+        {
+            if (prefix.Length != 0) throw new FormatException("Expected a signed literal initializer.");
+            return null;
+        }
+        i = cursor + 1;
+        return prefix + t[cursor].Source;
+    }
 
-        var nameTok = Consume(t, ref i, EntityNameVarExplicit);
-        SkipTrivia(t, ref i);
-        var valTok = i < t.Length && t[i].Scopes.DataSource.Any(s => s.StartsWith("constant.")) ? t[i++] : default;
+    private Field ParseField(SyntaxToken[] t, ref int i, TypeModifiers mods)
+    {
+        var (type, name) = ReadTypedName(t, ref i, scope => scope == EntityNameField);
+        return new Field(name.Source, type, Guid.NewGuid(), ReadLiteralInitializer(t, ref i, name), mods);
+    }
 
-        return new Variable(nameTok.Source, ut, Guid.NewGuid(), mods, valTok?.Source);
+    private Variable ParseVariable(SyntaxToken[] t, ref int i, TypeModifiers mods)
+    {
+        var (type, name) = ReadTypedName(t, ref i, scope => scope == EntityNameVarExplicit);
+        return new Variable(name.Source, type, Guid.NewGuid(), mods, ReadLiteralInitializer(t, ref i, name));
     }
 
     /* ─────────── PROPERTY ─────────────────────────────────────── */
     // Contract: the caller consumed modifiers; i points at the property type.
-    private static Property ParseProperty(SyntaxToken[] t, ref int i, TypeModifiers mods)
+    private Property ParseProperty(SyntaxToken[] t, ref int i, TypeModifiers mods)
     {
         /* 1.  type  +  identifier */
-        _ = ConsumeType(t, ref i, out var ut);
-        var nameTok = Consume(t, ref i, EntityNameVarExplicit);
+        var (ut, nameTok) = ReadTypedName(t, ref i, scope => scope == EntityNameVarExplicit);
 
         /* 2.  check for an accessor body “{ … }”  */
         var accessorFuncs = new List<Func>();
@@ -244,6 +358,7 @@ public static partial class HighLevelParser
 
             while (!LookAhead(t, i, MetaBlock, "}"))
             {
+                if (i >= t.Length) throw new FormatException("Property body is missing its closing brace.");
                 /* only ‘func …’ is allowed inside a property body
                    and the function name must be get / set / init           */
                 if (TryConsumeDeclarationPrefix(t, ref i, "func", out var accessorMods))
@@ -285,7 +400,7 @@ public static partial class HighLevelParser
 
     /* ─────────── FUNC ──────────────────────────────────────────── */
     // Contract: the caller consumed modifiers + "func"; i points at the function name.
-    private static Func ParseFunc(SyntaxToken[] t, ref int i, TypeModifiers mods)
+    private Func ParseFunc(SyntaxToken[] t, ref int i, TypeModifiers mods)
     {
         var nameTok = Consume(t, ref i, EntityNameTypeFunc);
         ParseParamList(t, ref i, out var args);
@@ -311,7 +426,7 @@ public static partial class HighLevelParser
 
     /* ─────────── ACTION ───────────────────────────────────────── */
     // Contract: the caller consumed modifiers + "action"; i points at the action name.
-    private static Action ParseAction(SyntaxToken[] t, ref int i, TypeModifiers mods)
+    private Action ParseAction(SyntaxToken[] t, ref int i, TypeModifiers mods)
     {
         var nameTok = Consume(t, ref i, EntityNameTypeAction);
         ParseParamList(t, ref i, out var args);
@@ -327,12 +442,15 @@ public static partial class HighLevelParser
     }
     /*──────────────────────  ParseClass  ──────────────────────*/
     // Contract: the caller consumed modifiers + "class"; i points at the class name.
-    private static Class ParseClass(SyntaxToken[] t, ref int i, TypeModifiers mods)
+    private Class ParseClass(SyntaxToken[] t, ref int i, TypeModifiers mods)
     {
         var nameTok = Consume(t, ref i, EntityNameTypeClass);
+        Guid declarationId = DeclarationId(nameTok.Source, "class");
+        string path = SemanticIdentity.Key(_types.Peek().Path, "class", nameTok.Source);
 
         /* 2.  body “{ … }”                                                        */
         Consume(t, ref i, MetaBlock, "{");
+        using var typeScope = EnterTypeScope(t, i, path);
 
         var fields = new List<Field>();
         var props = new List<Property>();
@@ -348,14 +466,10 @@ public static partial class HighLevelParser
         LocalContext? localCtx = null;
         GlobalContext? globalCtx = null;
 
-        if (IsContextBlock(t, i, "local"))
-            localCtx = ParseLocal(t, ref i);
-        else if (IsContextBlock(t, i, "global"))
-            globalCtx = ParseGlobal(t, ref i);
-
-        /* scan until ‘}’                                                           */
         while (!LookAhead(t, i, MetaBlock, "}"))
         {
+            if (i >= t.Length) throw new FormatException("Class body is missing its closing brace.");
+            if (TryReadContext(t, ref i, ref localCtx, ref globalCtx)) continue;
             if (TryConsumeDeclarationPrefix(t, ref i, "field", out var fieldMods))
             { fields.Add(ParseField(t, ref i, fieldMods)); continue; }
 
@@ -393,14 +507,14 @@ public static partial class HighLevelParser
             nameTok.Source,
             [.. fields], [.. props], [.. funcs], [.. actions],
             [.. ifaces], [.. classes], [.. structs], [.. records], [.. enums],
-            Guid.NewGuid(),
+            declarationId,
             locals: localCtx,
             globals: globalCtx,
             modifiers: mods);
     }
     /*──────────────────────  ParseEnum  ──────────────────────*/
     // Contract: the caller consumed modifiers + "enum"; i points at the enum name.
-    private static Enum ParseEnum(SyntaxToken[] t, ref int i, TypeModifiers mods)
+    private Enum ParseEnum(SyntaxToken[] t, ref int i, TypeModifiers mods)
     {
         var nameTok = Consume(t, ref i, EntityNameTypeEnum);
 
@@ -410,6 +524,8 @@ public static partial class HighLevelParser
         {
             Consume(t, ref i, PunctuationScope, "::");
             ConsumeType(t, ref i, out var ut);                       // t_int32 / [t_int32]?
+            if (ut.DesignationDepth != 0)
+                throw new FormatException("Enum underlying type cannot be a designation.");
             underlying = ut.Type;                                    // only primitive part
         }
 
@@ -432,8 +548,16 @@ public static partial class HighLevelParser
                 SkipTrivia(t, ref i);
                 if (i >= t.Length)
                     throw new FormatException($"Enum member '{idTok.Source}' is missing its assigned value.");
-                var valTok = t[i++];
-                value      = ParseEnumConstant(valTok);
+                string literal = t[i++].Source;
+                if (literal is "+" or "-")
+                {
+                    SkipTrivia(t, ref i);
+                    if (i >= t.Length) throw new FormatException("Missing signed enum literal.");
+                    literal += t[i++].Source;
+                }
+                if (!Ubytec.Language.Operations.ScalarLiterals.IsInteger(literal))
+                    throw new FormatException($"Invalid enum integer '{literal}'.");
+                value = Ubytec.Language.Operations.ScalarLiterals.Cell(literal);
                 autoVal    = value + 1;             // next implicit value
             }
             else
@@ -460,14 +584,14 @@ public static partial class HighLevelParser
         return new Enum(
             nameTok.Source,
             [.. members],
-            Guid.NewGuid(),
+            DeclarationId(nameTok.Source, "enum"),
             typeSize: underlying,
             isBitField: isBitfield,
             modifiers: mods);
     }
     /*──────────────────────  ParseStruct  ──────────────────────*/
     // Contract: the caller consumed modifiers + "struct"; i points at the struct name.
-    private static Struct ParseStruct(SyntaxToken[] t, ref int i, TypeModifiers mods)
+    private Struct ParseStruct(SyntaxToken[] t, ref int i, TypeModifiers mods)
     {
         var nameTok = Consume(t, ref i, EntityNameTypeStruct);
 
@@ -480,26 +604,13 @@ public static partial class HighLevelParser
         var funcs = new List<Func>();
         var actions = new List<Action>();
 
-        /* optional leading local / global blocks (may appear in any order, once each) */
         LocalContext? locals = null;
         GlobalContext? globals = null;
 
-        bool doneLocals = false;
-        bool doneGlobals = false;
-        while (true)
-        {
-            if (!doneLocals && IsContextBlock(t, i, "local"))
-            { locals  = ParseLocal(t, ref i); doneLocals  = true; continue; }
-
-            if (!doneGlobals && IsContextBlock(t, i, "global"))
-            { globals = ParseGlobal(t, ref i); doneGlobals = true; continue; }
-
-            break;
-        }
-
-        /* 4.  scan members until ‘}’ */
         while (!LookAhead(t, i, MetaBlock, "}"))
         {
+            if (i >= t.Length) throw new FormatException("Struct body is missing its closing brace.");
+            if (TryReadContext(t, ref i, ref locals, ref globals)) continue;
             if (TryConsumeDeclarationPrefix(t, ref i, "field", out var fieldMods))
             { fields.Add(ParseField(t, ref i, fieldMods)); continue; }
 
@@ -522,14 +633,14 @@ public static partial class HighLevelParser
         return new Struct(
             nameTok.Source,
             [.. fields], [.. props], [.. funcs], [.. actions],
-            Guid.NewGuid(),
+            DeclarationId(nameTok.Source, "struct"),
             locals,
             globals,
             mods);
     }
     /*──────────────────────  ParseInterface  ──────────────────────*/
     // Contract: the caller consumed modifiers + "interface"; i points at the interface name.
-    private static Interface ParseInterface(SyntaxToken[] t, ref int i, TypeModifiers mods)
+    private Interface ParseInterface(SyntaxToken[] t, ref int i, TypeModifiers mods)
     {
         var nameTok = Consume(t, ref i, EntityNameTypeInterface);
 
@@ -542,6 +653,7 @@ public static partial class HighLevelParser
 
         while (!LookAhead(t, i, MetaBlock, "}"))
         {
+            if (i >= t.Length) throw new FormatException("Interface body is missing its closing brace.");
             /* ── function signature: must NOT have a body ───────────────────────── */
             if (TryConsumeDeclarationPrefix(t, ref i, "func", out var funcMods))
             {
@@ -596,12 +708,12 @@ public static partial class HighLevelParser
         return new Interface(
             nameTok.Source,
             [.. props], [.. methods], [.. actions],
-            Guid.NewGuid(),
+            DeclarationId(nameTok.Source, "interface"),
             modifiers: mods);
     }
     /*──────────────────────  ParseRecord  ──────────────────────*/
     // Contract: the caller consumed modifiers + optional "type" + "record"; i points at the record name.
-    private static Record ParseRecord(SyntaxToken[] t, ref int i, TypeModifiers mods)
+    private Record ParseRecord(SyntaxToken[] t, ref int i, TypeModifiers mods)
     {
         var nameTok = Consume(t, ref i, EntityNameTypeRecord);
 
@@ -612,13 +724,13 @@ public static partial class HighLevelParser
             Consume(t, ref i, MetaGrouping, "(");
             while (!LookAhead(t, i, MetaGrouping, ")"))
             {
-                _ = ConsumeType(t, ref i, out var ut);
-                var idTok = Consume(t, ref i, s => s == EntityNameArgument || s == EntityNameVarExplicit);
+                var positionalMods = ParseModifierFlags(t, ref i);
+                var (ut, idTok) = ReadTypedName(t, ref i, s => s == EntityNameArgument || s == EntityNameVarExplicit);
 
                 positionalProps.Add(
                     new Property(idTok.Source, ut,
                                  new AccessorContext([], Guid.NewGuid(), ut),
-                                 Guid.NewGuid(), TypeModifiers.None));
+                                 Guid.NewGuid(), positionalMods));
 
                 if (LookAhead(t, i, PunctuationComma, ",")) Consume(t, ref i, PunctuationComma, ",");
             }
@@ -636,18 +748,14 @@ public static partial class HighLevelParser
         {
             Consume(t, ref i, MetaBlock, "{");
 
-            /* optional leading local / global ctx inside the record */
-            if (IsContextBlock(t, i, "local"))
-                localCtx = ParseLocal(t, ref i);
-            else if (IsContextBlock(t, i, "global"))
-                globalCtx = ParseGlobal(t, ref i);
-
             var propsList = new List<Property>();
             var funcsList = new List<Func>();
             var actsList = new List<Action>();
 
             while (!LookAhead(t, i, MetaBlock, "}"))
             {
+                if (i >= t.Length) throw new FormatException("Record body is missing its closing brace.");
+                if (TryReadContext(t, ref i, ref localCtx, ref globalCtx)) continue;
                 if (TryConsumeDeclarationPrefix(t, ref i, "func", out var funcMods))
                 { funcsList.Add(ParseFunc(t, ref i, funcMods)); continue; }
 
@@ -685,7 +793,7 @@ public static partial class HighLevelParser
             allProps,
             funcs,
             acts,
-            id: Guid.NewGuid(),
+            id: DeclarationId(nameTok.Source, "record"),
             locals: localCtx,
             globals: globalCtx,
             modifiers: mods);
@@ -693,21 +801,29 @@ public static partial class HighLevelParser
     /*──────────────────────────  HELPERS  ─────────────────────────*/
 
     /// <summary>
-    /// Returns true only for a local/global context introducer followed by a block.
-    /// This keeps <c>global func ...</c> and <c>local field ...</c> available as
-    /// declaration modifiers instead of misclassifying them as context blocks.
+    /// A leading context keyword owns either a braced group or one admissible
+    /// declaration. Other uses of local/global remain declaration modifiers.
     /// </summary>
-    private static bool IsContextBlock(SyntaxToken[] t, int i, string keyword)
+    private bool IsLocalCallableDeclaration(SyntaxToken[] t, int i)
     {
-        var cursor = i;
-        SkipTrivia(t, ref cursor);
-        if (cursor >= t.Length ||
-            !t[cursor].Scopes.DataSource.Contains(StorageModifier) ||
-            !t[cursor].Source.Equals(keyword, StringComparison.OrdinalIgnoreCase))
-            return false;
+        int cursor = i;
+        if (TryConsumeDeclarationPrefix(t, ref cursor, "func", out var flags))
+            return flags.HasFlag(TypeModifiers.Local);
+        cursor = i;
+        return TryConsumeDeclarationPrefix(t, ref cursor, "action", out flags) &&
+            flags.HasFlag(TypeModifiers.Local);
+    }
 
-        cursor++;
-        return LookAhead(t, cursor, MetaBlock, "{");
+    private bool IsContextDeclaration(SyntaxToken[] t, int i, string keyword)
+    {
+        int cursor = i;
+        if (keyword == "local" && TryBeginTypedDeclaration(t, ref cursor, out var flags) &&
+            flags.HasFlag(TypeModifiers.Local)) return true;
+        SkipTrivia(t, ref i);
+        if (i >= t.Length || !t[i].Scopes.DataSource.Contains(StorageModifier) ||
+            !t[i].Source.Equals(keyword, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return LookAhead(t, i + 1, MetaBlock, "{");
     }
 
     /// <summary>
@@ -715,7 +831,7 @@ public static partial class HighLevelParser
     /// On success, modifiers and the declaration keyword are consumed and <paramref name="i"/>
     /// points at the first token owned by the declaration-specific parser.
     /// </summary>
-    private static bool TryConsumeDeclarationPrefix(
+    private bool TryConsumeDeclarationPrefix(
         SyntaxToken[] t,
         ref int i,
         string keyword,
@@ -748,7 +864,7 @@ public static partial class HighLevelParser
     /// Tries to consume declaration modifiers for a declaration that begins directly with a type.
     /// On success <paramref name="i"/> points at that type.
     /// </summary>
-    private static bool TryBeginTypedDeclaration(
+    private bool TryBeginTypedDeclaration(
         SyntaxToken[] t,
         ref int i,
         out TypeModifiers modifiers)
@@ -769,26 +885,41 @@ public static partial class HighLevelParser
     }
 
     /* numeric literal → long   (supports  decimal / 0xHEX / 0bBIN) */
-    private static long ParseEnumConstant(SyntaxToken tok)
-    {
-        if (tok.Scopes.Helper.IsNumericHex)
-            return Convert.ToInt64(tok.Source[2..], 16);
-
-        if (tok.Scopes.Helper.IsNumericBinary)
-            return Convert.ToInt64(tok.Source[2..], 2);
-
-        // decimal int literal
-        return long.Parse(tok.Source, System.Globalization.NumberStyles.Integer);
-    }
     /*──────────────────────  ParseOptionalBody  ──────────────────────*/
-    private static SyntaxSentence? ParseOptionalBody(SyntaxToken[] t, ref int i, out LocalContext? extractedLocals)
+    private SyntaxSentence? ParseOptionalBody(SyntaxToken[] t, ref int i, out LocalContext? extractedLocals)
     {
         extractedLocals = null;
 
         if (LookAhead(t, i, OperatorInlineReturn, "=>"))
         {
             Consume(t, ref i, OperatorInlineReturn, "=>");
-            SkipTrivia(t, ref i);                               // ← NEW
+            SkipTrivia(t, ref i);
+            if (!LookAhead(t, i, MetaBlock, "{"))
+            {
+                int line = i < t.Length ? t[i].Line : -1;
+                var expressionParts = new List<SyntaxToken>();
+                while (i < t.Length && t[i].Line == line && t[i].Source is not (";" or "}"))
+                {
+                    var token = t[i++];
+                    if (string.IsNullOrWhiteSpace(token.Source) ||
+                        token.Scopes.DataSource.Any(scope => scope.StartsWith("comment."))) continue;
+                    // TextMate can include a statement terminator in a reference token.
+                    int separator = token.Source.IndexOf(';');
+                    if (separator < 0) { expressionParts.Add(token); continue; }
+                    if (!string.IsNullOrWhiteSpace(token.Source[(separator + 1)..]))
+                        throw new FormatException("Unexpected text after inline return terminator.");
+                    if (separator != 0)
+                        expressionParts.Add(new SyntaxToken(token.Source[..separator], token.Line,
+                            token.StartColumn, token.StartColumn + separator, [.. token.Scopes.DataSource]));
+                    break;
+                }
+                var expressionTokens = expressionParts.ToArray();
+                var expression = Ubytec.Language.Operations.ScalarExpressions.Parse(expressionTokens);
+                var (inlineTree, _) = ASTCompiler.CompileSyntax(
+                    [new Ubytec.Language.Operations.CoreOperations.RETURN { Expression = expression }], expressionTokens);
+                if (i < t.Length && t[i].Source == ";") i++;
+                return inlineTree.RootSentence;
+            }
         }
         else if (!LookAhead(t, i, MetaBlock, "{")) /* 0. body absent → declaration‑only */
             return null;
@@ -799,18 +930,12 @@ public static partial class HighLevelParser
 
         int bodyStart = i;
 
-        /* ── optional  local { … }  right after the opening brace ───────── */
-        if (IsContextBlock(t, i, "local"))
-        {
-            extractedLocals = ParseLocal(t, ref i);
-
-            /* optional semicolon after the local block                       */
-            if (LookAhead(t, i, PunctuationSemicolon, ";"))
-                Consume(t, ref i, PunctuationSemicolon, ";");
-
-            SkipTrivia(t, ref i);                           // skip EOL / spaces
-            bodyStart = i;                                  // real body starts here
-        }
+        // Callable frames accept the same local context syntax, with no global
+        // storage context. All leading declarations form one logical context.
+        GlobalContext? unusedGlobal = null;
+        while (TryReadContext(t, ref i, ref extractedLocals, ref unusedGlobal, allowGlobal: false))
+            SkipTrivia(t, ref i);
+        bodyStart = i;
 
         /* 2. seek the matching ‘}’ of the outer body                         */
         int depth = 1;
@@ -825,7 +950,7 @@ public static partial class HighLevelParser
         var bodyTokens = t[bodyStart..(i - 1)];
 
         /* 3. statement layer → SyntaxSentence                               */
-        var opCodes = ASTCompiler.Parse(bodyTokens);
+        var opCodes = ASTCompiler.Parse(bodyTokens, ResolveType);
         var (tree, compileErrors) = ASTCompiler.CompileSyntax(opCodes, bodyTokens);
         if (compileErrors.Count > 0)
             _errors.Add(new ParseError(compileErrors[0].Row, "body", $"Body contains {compileErrors.Count} statement-level error(s)."));
@@ -836,7 +961,7 @@ public static partial class HighLevelParser
     }
 
     /*──────────────────────────  TOKEN UTILS  ─────────────────────*/
-    private static void SkipTrivia(SyntaxToken[] t, ref int i)
+    private void SkipTrivia(SyntaxToken[] t, ref int i)
     {
         while (i < t.Length &&
                (string.IsNullOrWhiteSpace(t[i].Source) ||
@@ -847,17 +972,17 @@ public static partial class HighLevelParser
             i++;
     }
 
-    private static SyntaxToken ConsumeType(SyntaxToken[] t, ref int i, out UType ut)
+    private SyntaxToken ConsumeType(SyntaxToken[] t, ref int i, out UType ut)
     {
         var tk = Consume(t, ref i, s => s.StartsWith(StorageTypePrefix), src: null);
         ut = ParseUType(tk);
         return tk;
     }
 
-    private static SyntaxToken Consume(SyntaxToken[] t, ref int i, string scope, string? src = null)
+    private SyntaxToken Consume(SyntaxToken[] t, ref int i, string scope, string? src = null)
         => Consume(t, ref i, s => s == scope, src);
 
-    private static SyntaxToken Consume(SyntaxToken[] t, ref int i, Func<string, bool> scopePred, string? src = null)
+    private SyntaxToken Consume(SyntaxToken[] t, ref int i, Func<string, bool> scopePred, string? src = null)
     {
         var cursor = i;
         SkipTrivia(t, ref cursor);
@@ -886,7 +1011,7 @@ public static partial class HighLevelParser
     /// True if a non-trivia token is found after i that matches both the scope and the exact source text;
     /// otherwise, false.
     /// </returns>
-    private static bool LookAhead(SyntaxToken[] t, int i, string scope, string src)
+    private bool LookAhead(SyntaxToken[] t, int i, string scope, string src)
     {
         var j = i; // Start from the given index
 
@@ -900,7 +1025,7 @@ public static partial class HighLevelParser
                t[j].Source == src;
     }
 
-    private static Dictionary<string, string> ParseHeaderArguments(SyntaxToken[] t, ref int i)
+    private Dictionary<string, string> ParseHeaderArguments(SyntaxToken[] t, ref int i)
     {
         var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         Consume(t, ref i, MetaGrouping, "(");
@@ -918,7 +1043,7 @@ public static partial class HighLevelParser
         return dict;
     }
 
-    private static SyntaxToken[] ParseParamList(SyntaxToken[] t, ref int i, out List<Argument> argObjs)
+    private SyntaxToken[] ParseParamList(SyntaxToken[] t, ref int i, out List<Argument> argObjs)
     {
         argObjs = [];
         if (!LookAhead(t, i, MetaGrouping, "(")) return [];
@@ -927,78 +1052,22 @@ public static partial class HighLevelParser
         Consume(t, ref i, MetaGrouping, "(");
         while (!LookAhead(t, i, MetaGrouping, ")"))
         {
-            SkipTrivia(t, ref i);
-            _ = ConsumeType(t, ref i, out var ut);
-            var nameTok = Consume(t, ref i, s => s == EntityNameArgument || s == EntityNameVarExplicit);
-            argObjs.Add(new Argument(nameTok.Source, ut, Guid.NewGuid()));
+            var mods = ParseModifierFlags(t, ref i);
+            var (ut, nameTok) = ReadTypedName(t, ref i, s => s == EntityNameArgument || s == EntityNameVarExplicit);
+            argObjs.Add(new Argument(nameTok.Source, ut, Guid.NewGuid(), mods));
             if (LookAhead(t, i, PunctuationComma, ",")) Consume(t, ref i, PunctuationComma, ",");
         }
         Consume(t, ref i, MetaGrouping, ")");
         return t[start..i];
     }
 
-    private static UType ParseUType(SyntaxToken tk)
-    {
-        /* ───────────────────────────── 1.  base primitive ────────────────────────── */
-        // Quitamos los adornos [, ], ?, t_  para intentar resolver un PrimitiveType nativo
-        string raw = tk.Source
-                    .TrimEnd('?')
-                    .TrimStart('[', ' ')          // posible '[' al inicio
-                    .TrimEnd(']', ' ')            //   y ']' al final
-                    .TrimStart('t', '_')          // prefijo   t_
-                    .TrimEnd('?');                // nullable  ?
-
-        bool ok = System.Enum.TryParse(raw, ignoreCase: true, out PrimitiveType prim);
-
-        if (!ok) prim = PrimitiveType.CustomType;   // todo lo no-nativo ⇒ custom
-
-        /* ───────────────────────────── 2.  modifiers  ────────────────────────────── */
-        TypeModifiers mods = TypeModifiers.None;
-        var s = tk.Scopes;
-
-        if (s.Helper.IsArray) mods |= TypeModifiers.IsArray;
-        if (s.Helper.IsArrayNullableArray || s.Helper.IsArrayNullableBoth) mods |= TypeModifiers.NullableArray;
-        if (s.Helper.IsArrayNullableItems || s.Helper.IsArrayNullableBoth) mods |= TypeModifiers.NullableItems;
-        if (s.Helper.IsSingleNullable) mods |= TypeModifiers.Nullable;
-
-        if (prim == PrimitiveType.CustomType)
-        {
-            string customName = raw;
-            return new UType(
-                PrimitiveType.CustomType,
-                mods,
-                id: UType.TypeIDLUT[customName],
-                name: customName
-            );
-        }
-
-        return new UType(prim, mods, FromPrimitive(prim), prim.ToString());
-    }
-
-    private static readonly Dictionary<string, TypeModifiers> _modMap = new(StringComparer.OrdinalIgnoreCase)
-    {
-        [nameof(TypeModifiers.Public)]    = TypeModifiers.Public,
-        [nameof(TypeModifiers.Private)]   = TypeModifiers.Private,
-        [nameof(TypeModifiers.Protected)] = TypeModifiers.Protected,
-        [nameof(TypeModifiers.Internal)]  = TypeModifiers.Internal,
-        [nameof(TypeModifiers.Secret)]    = TypeModifiers.Secret,
-
-        [nameof(TypeModifiers.Abstract)]  = TypeModifiers.Abstract,
-        [nameof(TypeModifiers.Virtual)]   = TypeModifiers.Virtual,
-        [nameof(TypeModifiers.Override)]  = TypeModifiers.Override,
-        [nameof(TypeModifiers.Sealed)]    = TypeModifiers.Sealed,
-        [nameof(TypeModifiers.ReadOnly)]  = TypeModifiers.ReadOnly,
-        [nameof(TypeModifiers.Const)]     = TypeModifiers.Const,
-
-        [nameof(TypeModifiers.Local)]     = TypeModifiers.Local,
-        [nameof(TypeModifiers.Global)]    = TypeModifiers.Global
-    };
+    private UType ParseUType(SyntaxToken tk) => SourceTypeSyntax.Resolve(tk, nominalResolver: ResolveType);
 
     /// <summary>
     /// Reads every consecutive <c>storage.modifier.ubytec</c> token that starts at
     /// <paramref name="i"/> and converts them to flags.
     /// </summary>
-    private static TypeModifiers ParseModifierFlags(SyntaxToken[] t, ref int i)
+    private TypeModifiers ParseModifierFlags(SyntaxToken[] t, ref int i)
     {
         TypeModifiers mods = TypeModifiers.None;
 
@@ -1008,9 +1077,10 @@ public static partial class HighLevelParser
             if (i >= t.Length || !t[i].Scopes.Helper.IsModifier)
                 break;
 
-            if (_modMap.TryGetValue(t[i].Source, out var m)) mods |= m;
+            mods |= SourceTypeSyntax.ReadModifier(t[i]);
             i++; // consume the modifier token
         }
         return mods;
     }
+}
 }

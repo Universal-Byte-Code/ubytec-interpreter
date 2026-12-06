@@ -122,8 +122,8 @@ integer behavior, and the existing signed opcodes retain their numbers and meani
 To compare a length without a signed interpretation, use explicit stack instructions:
 
 ```text
-load @index
-load @count
+load index
+load count
 uge
 if
     break

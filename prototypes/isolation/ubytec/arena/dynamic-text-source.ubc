@@ -10,96 +10,96 @@ module (name:"dynamic_text",version:"0.1",author:"Ubytec")
         {
             t_int64 status 0 t_int64 result 0
         }
-        load @arena
-        load @state
+        load arena
+        load state
         push 0
-        load @table
-        load @arena
-        load @inputbuf
+        load table
+        load arena
+        load inputbuf
         push 0
-        load @count
-        load @count
-        load @fields
+        load count
+        load count
+        load fields
         push 1000
-        load @buffer
+        load buffer
         push 48
         add
         call Arena_Tokenize
-        store @status
+        store status
         if @status != 0
-            load @buffer
+            load buffer
             push 56
             add
-            load @status
+            load status
             store t_uint64
             push -100
-            load @status
+            load status
             sub
             return
         end
-        load @buffer
+        load buffer
         push 48
         add
         load t_uint64
-        store @result
+        store result
         if @result < 0
-            load @result
+            load result
             return
         end
-        load @arena
-        load @state
-        load @table
-        load @count
-        load @arena
-        load @inputbuf
+        load arena
+        load state
+        load table
+        load count
+        load arena
+        load inputbuf
         push 0
-        load @count
-        load @count
+        load count
+        load count
         push 1000
-        load @buffer
+        load buffer
         push 48
         add
         call Arena_Normalize
-        store @status
+        store status
         if @status != 0
-            load @buffer
+            load buffer
             push 56
             add
-            load @status
+            load status
             store t_uint64
             push -100
-            load @status
+            load status
             sub
             return
         end
-        load @arena
-        load @output
+        load arena
+        load output
         push 0
-        load @outcap
-        load @arena
-        load @state
+        load outcap
+        load arena
+        load state
         push 0
-        load @workspace
-        load @workspace
-        load @outcap
+        load workspace
+        load workspace
+        load outcap
         push 1000
-        load @buffer
+        load buffer
         push 48
         add
         call Arena_Render
-        store @status
+        store status
         if @status != 0
-            load @buffer
+            load buffer
             push 56
             add
-            load @status
+            load status
             store t_uint64
             push -100
-            load @status
+            load status
             sub
             return
         end
-        load @buffer
+        load buffer
         push 48
         add
         load t_uint64
@@ -115,24 +115,24 @@ module (name:"dynamic_text",version:"0.1",author:"Ubytec")
             push -10
             return
         end
-        load @buffer
+        load buffer
         load t_uint64
-        store @count
-        load @buffer
+        store count
+        load buffer
         push 8
         add
         load t_uint64
-        store @capacity
-        load @buffer
+        store capacity
+        load buffer
         push 16
         add
         load t_uint64
-        store @fields
-        load @buffer
+        store fields
+        load buffer
         push 24
         add
         load t_uint64
-        store @outcap
+        store outcap
         if @count > 8192
             push -10
             return
@@ -149,177 +149,177 @@ module (name:"dynamic_text",version:"0.1",author:"Ubytec")
             push -10
             return
         end
-        load @count
-        load @capacity
+        load count
+        load capacity
         add
         push 96
         add
-        load @outcap
+        load outcap
         add
-        load @length
+        load length
         sub
         if
             push -10
             return
         end
-        load @buffer
+        load buffer
         push 64
         add
-        store @source
-        load @source
-        load @count
+        store source
+        load source
+        load count
         add
-        store @arena
-        load @arena
-        load @capacity
+        store arena
+        load arena
+        load capacity
         call ArenaInit
-        store @ignored
-        load @arena
+        store ignored
+        load arena
         push 16
         add
-        load @capacity
+        load capacity
         add
-        store @published
-        load @count
-        store @reserve
+        store published
+        load count
+        store reserve
         if @reserve == 0
             push 1
-            store @reserve
+            store reserve
         end
-        load @fields
+        load fields
         push 16
         mul
         push 32
         add
-        store @table
-        load @table
-        load @reserve
+        store table
+        load table
+        load reserve
         add
-        store @workspace
-        load @arena
-        load @reserve
+        store workspace
+        load arena
+        load reserve
         call ArenaAlloc
-        store @inputbuf
-        load @arena
-        load @workspace
+        store inputbuf
+        load arena
+        load workspace
         call ArenaAlloc
-        store @state
-        load @outcap
-        store @reserve
+        store state
+        load outcap
+        store reserve
         if @reserve == 0
             push 1
-            store @reserve
+            store reserve
         end
-        load @arena
-        load @reserve
+        load arena
+        load reserve
         call ArenaAlloc
-        store @output
+        store output
         push -20
-        store @result
+        store result
         if @inputbuf != 0
             if @state != 0
                 if @output != 0
                     while @i < @count
-                        load @inputbuf
-                        load @i
+                        load inputbuf
+                        load i
                         add
-                        load @source
-                        load @i
+                        load source
+                        load i
                         add
                         load t_byte
                         store t_byte
-                        load @i
+                        load i
                         push 1
                         add
-                        store @i
+                        store i
                     end
-                    load @state
+                    load state
                     push 8
                     add
-                    load @fields
+                    load fields
                     store t_uint64
-                    load @state
+                    load state
                     push 16
                     add
-                    load @count
+                    load count
                     store t_uint64
-                    load @workspace
-                    load @table
+                    load workspace
+                    load table
                     sub
-                    store @reserve
-                    load @state
+                    store reserve
+                    load state
                     push 24
                     add
-                    load @reserve
+                    load reserve
                     store t_uint64
-                    load @buffer
-                    load @arena
-                    load @inputbuf
-                    load @state
-                    load @output
-                    load @count
-                    load @table
-                    load @workspace
-                    load @outcap
-                    load @fields
+                    load buffer
+                    load arena
+                    load inputbuf
+                    load state
+                    load output
+                    load count
+                    load table
+                    load workspace
+                    load outcap
+                    load fields
                     call TextPipeline
-                    store @result
+                    store result
                     if @result >= 0
-                        load @buffer
+                        load buffer
                         push 32
                         add
-                        load @result
+                        load result
                         store t_uint64
-                        load @buffer
+                        load buffer
                         push 40
                         add
-                        load @state
+                        load state
                         load t_uint64
                         store t_uint64
                         push 0
-                        store @i
+                        store i
                         while @i < @outcap
-                            load @published
-                            load @i
+                            load published
+                            load i
                             add
-                            load @output
-                            load @i
+                            load output
+                            load i
                             add
                             load t_byte
                             store t_byte
-                            load @i
+                            load i
                             push 1
                             add
-                            store @i
+                            store i
                         end
                     end
                 end
             end
         end
         if @output != 0
-            load @arena
-            load @output
+            load arena
+            load output
             call ArenaFree
-            store @ignored
+            store ignored
         end
         if @state != 0
-            load @arena
-            load @state
+            load arena
+            load state
             call ArenaFree
-            store @ignored
+            store ignored
         end
         if @inputbuf != 0
-            load @arena
-            load @inputbuf
+            load arena
+            load inputbuf
             call ArenaFree
-            store @ignored
+            store ignored
         end
-        load @buffer
+        load buffer
         push 48
         add
-        load @result
+        load result
         store t_uint64
-        load @result
+        load result
         return
     }
 }

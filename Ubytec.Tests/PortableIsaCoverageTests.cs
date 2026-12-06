@@ -120,7 +120,7 @@ public sealed class PortableIsaCoverageTests
         yield return "push 0\nwhile\npush 0\nend\npush 42\nreturn";
         yield return "push 2\nswitch\nbranch 1\npush 7\nend\ndefault\npush 42\nend\nreturn";
         yield return "push 1\nclear\nnull\npop\ndefault\nreturn";
-        yield return "t_int64 value 0\npush 42\nstore @value\nload @value\nreturn";
+        yield return "t_int64 value 0\npush 42\nstore value\nload value\nreturn";
         yield return "call Target\nreturn";
         yield return "fnaddr Target\ncalli 0 t_int64\nreturn";
         foreach (string op in new[] { "dup", "swap", "rot", "over", "nip", "drop 0",

@@ -5,6 +5,12 @@ namespace Ubytec.Language.Syntax.TypeSystem
     
     public static partial class Types
     {
+        /// <summary>One outer-to-inner declaration layer; a null binder is contextual.
+        /// This is nominal type information, not an individual or authority.</summary>
+        /// <param name="Binder">Common-medium binder, or null for a contextual layer.</param>
+        /// <param name="Inner">Next inner domain layer, if present.</param>
+        public sealed record DesignationDomainLayer(Guid? Binder, DesignationDomainLayer? Inner);
+
         /// <summary>
         /// Represents a type descriptor in the Ubytec type system, including primitive category,
         /// modifiers such as array or nullability, and optional identifier and name.
@@ -15,9 +21,11 @@ namespace Ubytec.Language.Syntax.TypeSystem
         /// <param name="name">Optional custom name; defaults to the <paramref name="type"/> name.</param>
         /// <param name="fixedArraySize">If <paramref name="modifiers"/> includes <c>TypeModifiers.IsArray</c>, this
         /// specifies the fixed size of the array; defaults to 1 for non-array types.</param>
+        /// <param name="designationDepth">Number of outer designation constructors.</param>
+        /// <param name="designationDomains">Optional explicit outer-to-inner domain layers.</param>
         /// <remarks>
         /// <para>
-        /// Use <see cref="FromOperands(byte, int)"/> to reconstruct a <see cref="UType"/> from
+        /// Use <see cref="UType.FromOperands(byte, int)"/> to reconstruct a <see cref="UType"/> from
         /// low-level operand bytes.</para>
         /// </remarks>
         /// <example>
@@ -47,13 +55,10 @@ namespace Ubytec.Language.Syntax.TypeSystem
             TypeModifiers modifiers = TypeModifiers.None,
             Guid? id = null,
             string? name = null,
-            nuint fixedArraySize = 1)
+            nuint fixedArraySize = 1,
+            int designationDepth = 0,
+            DesignationDomainLayer? designationDomains = null)
         {
-            /// <summary>
-            /// Lookup table mapping custom type names to GUID identifiers.
-            /// </summary>
-            public static readonly Dictionary<string, Guid> TypeIDLUT = [];
-
             /// <summary>
             /// Gets the base primitive category of this type.
             /// </summary>
@@ -80,6 +85,40 @@ namespace Ubytec.Language.Syntax.TypeSystem
             /// </summary>
             [CLSCompliant(false)]
             public ulong FixedArraySize { get; } = fixedArraySize;
+
+            /// <summary>Number of outer designation constructors around the ordinary value type.</summary>
+            [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+            public int DesignationDepth { get; } = designationDepth is >= 0 and <= 128
+                ? designationDepth : throw new ArgumentOutOfRangeException(nameof(designationDepth));
+
+            /// <summary>Explicit domain layers. Null retains the canonical contextual-only form.</summary>
+            [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+            public DesignationDomainLayer? DesignationDomains { get; } = NormalizeDomains(designationDepth, designationDomains);
+
+            private static DesignationDomainLayer? NormalizeDomains(int depth, DesignationDomainLayer? domains)
+            {
+                if (domains is null) return null;
+                int count = 0;
+                bool common = false;
+                for (var layer = domains; layer is not null; layer = layer.Inner)
+                {
+                    if (++count > 128 || layer.Binder == Guid.Empty)
+                        throw new ArgumentException("Invalid declaration domain layer.");
+                    common |= layer.Binder.HasValue;
+                }
+                if (count != depth) throw new ArgumentException("Designation depth/domain mismatch.");
+                return common ? domains : null;
+            }
+
+            // Type spelling order is inner-to-outer; stored layers are outer-to-inner.
+            internal string DesignationSuffix()
+            {
+                if (DesignationDomains is null) return new string('&', DesignationDepth);
+                var parts = new Stack<string>();
+                for (var layer = DesignationDomains; layer is not null; layer = layer.Inner)
+                    parts.Push(layer.Binder is Guid binder ? "&[" + binder.ToString("N") + "]" : "&");
+                return string.Concat(parts);
+            }
 
             /// <summary>True if this type represents an array.</summary>
             public bool IsArray => Modifiers.HasFlag(TypeModifiers.IsArray);
@@ -124,7 +163,7 @@ namespace Ubytec.Language.Syntax.TypeSystem
                     suffix = "?";
                 }
 
-                return $"{Type}{suffix}";
+                return $"{Type}{suffix}{DesignationSuffix()}";
             }
         }
     }

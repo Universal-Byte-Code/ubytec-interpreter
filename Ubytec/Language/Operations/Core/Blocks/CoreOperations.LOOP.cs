@@ -10,11 +10,17 @@ namespace Ubytec.Language.Operations
 {
     public static partial class CoreOperations
     {
+        /// <summary>Open a repeating block with no implicit exit condition.</summary>
+        /// <param name="BlockType">Optional block type.</param>
+        /// <param name="Variables">Variables declared in the loop.</param>
         public readonly record struct LOOP(UType? BlockType = null, SyntaxExpression? Variables = null) : IBlockOpCode, IOpVariableScope, IOpCodeFactory, IEquatable<LOOP>
         {
+            /// <summary>Assigned core opcode byte.</summary>
             public const byte OP = 0x03;
+            /// <summary>Core opcode byte of this instruction.</summary>
             public readonly byte OpCode => OP;
 
+            /// <summary>Construct the instruction from source operands, rejecting unsupported forms.</summary>
             public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
             {
                 if (operands.Length == 0) return new LOOP { Variables = new([.. variables]) };
@@ -25,15 +31,13 @@ namespace Ubytec.Language.Operations
                     var typeWithFlags = new UType(primitive, flags, Types.FromPrimitive(primitive), primitive.ToString());
                     return new LOOP { BlockType = typeWithFlags, Variables = new([.. variables]) };
                 }
-                if (operands.Length >= 2 && operands[^1] is TypeModifiers customFlags && operands[..^1].All(c => c is char))
-                {
-                    var typeName = new string(operands[..^1].Cast<char>().ToArray());
-                    var typeWithFlags = new UType(PrimitiveType.CustomType, customFlags, UType.TypeIDLUT[typeName], typeName);
-                    return new LOOP { BlockType = typeWithFlags, Variables = new([.. variables]) };
-                }
+                if (operands.Length == 1 && operands[0] is UType nominal &&
+                    nominal.Type == PrimitiveType.CustomType && nominal.ID.HasValue && nominal.ID.Value != Guid.Empty)
+                    return new LOOP { BlockType = nominal, Variables = new([.. variables]) };
                 throw new SyntaxException(0x03BADBEEF, $"LOOP opcode received unexpected number of operands: {operands.Length}");
             }
 
+            /// <summary>Emit this instruction through the native compilation path.</summary>
             public string Compile(CompilationScopes scopes) => ((IOpCode)this).Compile(scopes);
 
             string IUbytecEntity.Compile(CompilationScopes scopes)

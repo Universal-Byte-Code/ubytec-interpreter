@@ -6,10 +6,10 @@ module (name:"arena",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @arena
-        load @capacity
+        load arena
+        load capacity
         store t_uint64
-        load @arena
+        load arena
         push 8
         add
         push 0
@@ -23,45 +23,45 @@ module (name:"arena",version:"0.1",author:"Ubytec")
         {
             t_uint64 used 0 t_uint64 cursor 0 t_uint64 nodeptr 0 t_uint64 size 0
         }
-        load @arena
+        load arena
         push 8
         add
         load t_uint64
-        store @used
+        store used
         while @cursor < @used
-            load @arena
+            load arena
             push 16
             add
-            load @cursor
+            load cursor
             add
-            store @nodeptr
-            load @nodeptr
+            store nodeptr
+            load nodeptr
             load t_uint64
-            store @size
-            load @nodeptr
+            store size
+            load nodeptr
             push 32
             add
-            load @pointer
+            load pointer
             sub
             if
             else
-                load @nodeptr
+                load nodeptr
                 push 16
                 add
                 load t_uint64
                 if
-                    load @nodeptr
+                    load nodeptr
                     return
                 end
                 push 0
                 return
             end
-            load @cursor
+            load cursor
             push 32
             add
-            load @size
+            load size
             add
-            store @cursor
+            store cursor
         end
         push 0
         return
@@ -80,33 +80,33 @@ module (name:"arena",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @length
+        load length
         push 7
         add
         push 8
         div
         push 8
         mul
-        store @aligned
-        load @arena
+        store aligned
+        load arena
         load t_uint64
-        store @capacity
-        load @arena
+        store capacity
+        load arena
         push 8
         add
         load t_uint64
-        store @used
+        store used
         while @cursor < @used
-            load @arena
+            load arena
             push 16
             add
-            load @cursor
+            load cursor
             add
-            store @nodeptr
-            load @nodeptr
+            store nodeptr
+            load nodeptr
             load t_uint64
-            store @size
-            load @nodeptr
+            store size
+            load nodeptr
             push 16
             add
             load t_uint64
@@ -116,116 +116,116 @@ module (name:"arena",version:"0.1",author:"Ubytec")
                     break
                 end
             end
-            load @cursor
+            load cursor
             push 32
             add
-            load @size
+            load size
             add
-            store @cursor
+            store cursor
         end
         if @cursor == @used
-            load @aligned
+            load aligned
             push 32
             add
-            store @size
-            load @capacity
-            load @used
+            store size
+            load capacity
+            load used
             sub
-            store @capacity
+            store capacity
             if @size > @capacity
                 push 0
                 return
             end
-            load @arena
+            load arena
             push 16
             add
-            load @used
+            load used
             add
-            store @nodeptr
-            load @nodeptr
-            load @aligned
+            store nodeptr
+            load nodeptr
+            load aligned
             store t_uint64
-            load @arena
+            load arena
             push 8
             add
-            load @used
-            load @size
+            load used
+            load size
             add
             store t_uint64
-            load @aligned
-            store @size
+            load aligned
+            store size
         else
-            load @aligned
+            load aligned
             push 40
             add
-            store @minimum
+            store minimum
             if @size >= @minimum
-                load @size
-                load @aligned
+                load size
+                load aligned
                 sub
                 push 32
                 sub
-                store @remainder
-                load @nodeptr
+                store remainder
+                load nodeptr
                 push 32
                 add
-                load @aligned
+                load aligned
                 add
-                store @nextptr
-                load @nextptr
-                load @remainder
+                store nextptr
+                load nextptr
+                load remainder
                 store t_uint64
-                load @nextptr
+                load nextptr
                 push 8
                 add
                 push 0
                 store t_uint64
-                load @nextptr
+                load nextptr
                 push 16
                 add
                 push 0
                 store t_uint64
-                load @nextptr
+                load nextptr
                 push 24
                 add
                 push 0
                 store t_uint64
-                load @nodeptr
-                load @aligned
+                load nodeptr
+                load aligned
                 store t_uint64
-                load @aligned
-                store @size
+                load aligned
+                store size
             end
         end
-        load @nodeptr
+        load nodeptr
         push 8
         add
-        load @length
+        load length
         store t_uint64
-        load @nodeptr
+        load nodeptr
         push 16
         add
         push 1
         store t_uint64
-        load @nodeptr
+        load nodeptr
         push 24
         add
         push 0
         store t_uint64
         while @i < @size
-            load @nodeptr
+            load nodeptr
             push 32
             add
-            load @i
+            load i
             add
             push 0
             store t_byte
-            load @i
+            load i
             push 1
             add
-            store @i
+            store i
         end
-        load @nodeptr
+        load nodeptr
         push 32
         add
         return
@@ -236,27 +236,27 @@ module (name:"arena",version:"0.1",author:"Ubytec")
         {
             t_uint64 nodeptr 0 t_uint64 pins 0
         }
-        load @arena
-        load @pointer
+        load arena
+        load pointer
         call ArenaFind
-        store @nodeptr
+        store nodeptr
         if @nodeptr == 0
             push 0
             return
         end
-        load @nodeptr
+        load nodeptr
         push 24
         add
         load t_uint64
-        store @pins
+        store pins
         if @pins >= 65536
             push 0
             return
         end
-        load @nodeptr
+        load nodeptr
         push 24
         add
-        load @pins
+        load pins
         push 1
         add
         store t_uint64
@@ -269,27 +269,27 @@ module (name:"arena",version:"0.1",author:"Ubytec")
         {
             t_uint64 nodeptr 0 t_uint64 pins 0
         }
-        load @arena
-        load @pointer
+        load arena
+        load pointer
         call ArenaFind
-        store @nodeptr
+        store nodeptr
         if @nodeptr == 0
             push 0
             return
         end
-        load @nodeptr
+        load nodeptr
         push 24
         add
         load t_uint64
-        store @pins
+        store pins
         if @pins == 0
             push 0
             return
         end
-        load @nodeptr
+        load nodeptr
         push 24
         add
-        load @pins
+        load pins
         push 1
         sub
         store t_uint64
@@ -302,15 +302,15 @@ module (name:"arena",version:"0.1",author:"Ubytec")
         {
             t_uint64 nodeptr 0 t_uint64 used 0 t_uint64 cursor 0 t_uint64 last 0 t_uint64 size 0 t_uint64 nextpos 0 t_uint64 nextptr 0 t_uint64 nextsize 0
         }
-        load @arena
-        load @pointer
+        load arena
+        load pointer
         call ArenaFind
-        store @nodeptr
+        store nodeptr
         if @nodeptr == 0
             push 0
             return
         end
-        load @nodeptr
+        load nodeptr
         push 24
         add
         load t_uint64
@@ -318,96 +318,96 @@ module (name:"arena",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @nodeptr
+        load nodeptr
         push 16
         add
         push 0
         store t_uint64
-        load @nodeptr
+        load nodeptr
         push 8
         add
         push 0
         store t_uint64
-        load @arena
+        load arena
         push 8
         add
         load t_uint64
-        store @used
+        store used
         while @cursor < @used
-            load @arena
+            load arena
             push 16
             add
-            load @cursor
+            load cursor
             add
-            store @nodeptr
-            load @nodeptr
+            store nodeptr
+            load nodeptr
             load t_uint64
-            store @size
-            load @cursor
+            store size
+            load cursor
             push 32
             add
-            load @size
+            load size
             add
-            store @nextpos
-            load @nodeptr
+            store nextpos
+            load nodeptr
             push 16
             add
             load t_uint64
             if
-                load @nextpos
-                store @last
+                load nextpos
+                store last
             else
                 while @nextpos < @used
-                    load @arena
+                    load arena
                     push 16
                     add
-                    load @nextpos
+                    load nextpos
                     add
-                    store @nextptr
-                    load @nextptr
+                    store nextptr
+                    load nextptr
                     push 16
                     add
                     load t_uint64
                     if
                         break
                     end
-                    load @nextptr
+                    load nextptr
                     load t_uint64
-                    store @nextsize
-                    load @size
+                    store nextsize
+                    load size
                     push 32
                     add
-                    load @nextsize
+                    load nextsize
                     add
-                    store @size
-                    load @nextpos
+                    store size
+                    load nextpos
                     push 32
                     add
-                    load @nextsize
+                    load nextsize
                     add
-                    store @nextpos
+                    store nextpos
                 end
-                load @nodeptr
-                load @size
+                load nodeptr
+                load size
                 store t_uint64
-                load @nodeptr
+                load nodeptr
                 push 8
                 add
                 push 0
                 store t_uint64
-                load @nodeptr
+                load nodeptr
                 push 24
                 add
                 push 0
                 store t_uint64
             end
-            load @nextpos
-            store @cursor
+            load nextpos
+            store cursor
         end
-        load @arena
+        load arena
         push 8
         add
-        load @last
+        load last
         store t_uint64
         push 1
         return
@@ -418,15 +418,15 @@ module (name:"arena",version:"0.1",author:"Ubytec")
         {
             t_uint64 nodeptr 0 t_uint64 size 0 t_uint64 old 0 t_uint64 fresh 0 t_uint64 i 0 t_uint64 ignored 0 t_uint64 aligned 0 t_uint64 used 0 t_uint64 endpos 0 t_uint64 delta 0 t_uint64 available 0
         }
-        load @arena
-        load @pointer
+        load arena
+        load pointer
         call ArenaFind
-        store @nodeptr
+        store nodeptr
         if @nodeptr == 0
             push 0
             return
         end
-        load @nodeptr
+        load nodeptr
         push 24
         add
         load t_uint64
@@ -442,129 +442,129 @@ module (name:"arena",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @nodeptr
+        load nodeptr
         load t_uint64
-        store @size
-        load @nodeptr
+        store size
+        load nodeptr
         push 8
         add
         load t_uint64
-        store @old
+        store old
         if @length <= @size
-            load @old
-            store @i
+            load old
+            store i
             while @i < @length
-                load @pointer
-                load @i
+                load pointer
+                load i
                 add
                 push 0
                 store t_byte
-                load @i
+                load i
                 push 1
                 add
-                store @i
+                store i
             end
-            load @nodeptr
+            load nodeptr
             push 8
             add
-            load @length
+            load length
             store t_uint64
-            load @pointer
+            load pointer
             return
         end
-        load @length
+        load length
         push 7
         add
         push 8
         div
         push 8
         mul
-        store @aligned
-        load @arena
+        store aligned
+        load arena
         push 8
         add
         load t_uint64
-        store @used
-        load @nodeptr
-        load @arena
+        store used
+        load nodeptr
+        load arena
         sub
         push 16
         sub
         push 32
         add
-        load @size
+        load size
         add
-        store @endpos
+        store endpos
         if @endpos == @used
-            load @aligned
-            load @size
+            load aligned
+            load size
             sub
-            store @delta
-            load @arena
+            store delta
+            load arena
             load t_uint64
-            load @used
+            load used
             sub
-            store @available
+            store available
             if @delta <= @available
-                load @old
-                store @i
+                load old
+                store i
                 while @i < @aligned
-                    load @pointer
-                    load @i
+                    load pointer
+                    load i
                     add
                     push 0
                     store t_byte
-                    load @i
+                    load i
                     push 1
                     add
-                    store @i
+                    store i
                 end
-                load @nodeptr
-                load @aligned
+                load nodeptr
+                load aligned
                 store t_uint64
-                load @nodeptr
+                load nodeptr
                 push 8
                 add
-                load @length
+                load length
                 store t_uint64
-                load @arena
+                load arena
                 push 8
                 add
-                load @used
-                load @delta
+                load used
+                load delta
                 add
                 store t_uint64
-                load @pointer
+                load pointer
                 return
             end
         end
-        load @arena
-        load @length
+        load arena
+        load length
         call ArenaAlloc
-        store @fresh
+        store fresh
         if @fresh == 0
             push 0
             return
         end
         while @i < @old
-            load @fresh
-            load @i
+            load fresh
+            load i
             add
-            load @pointer
-            load @i
+            load pointer
+            load i
             add
             load t_byte
             store t_byte
-            load @i
+            load i
             push 1
             add
-            store @i
+            store i
         end
-        load @arena
-        load @pointer
+        load arena
+        load pointer
         call ArenaFree
-        store @ignored
-        load @fresh
+        store ignored
+        load fresh
         return
     }
     func ArenaAppendUpper(t_uint64 arena,t_uint64 pointer,t_uint64 used,t_uint64 source,t_uint64 count) -> t_uint64
@@ -581,12 +581,12 @@ module (name:"arena",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @used
-        load @count
+        load used
+        load count
         add
         push 1
         add
-        store @need
+        store need
         if @need > 65536
             push 0
             return
@@ -597,17 +597,17 @@ module (name:"arena",version:"0.1",author:"Ubytec")
                 return
             end
             push 8
-            store @size
+            store size
         else
-            load @arena
-            load @pointer
+            load arena
+            load pointer
             call ArenaFind
-            store @nodeptr
+            store nodeptr
             if @nodeptr == 0
                 push 0
                 return
             end
-            load @nodeptr
+            load nodeptr
             push 24
             add
             load t_uint64
@@ -615,75 +615,75 @@ module (name:"arena",version:"0.1",author:"Ubytec")
                 push 0
                 return
             end
-            load @nodeptr
+            load nodeptr
             load t_uint64
-            store @size
-            load @nodeptr
+            store size
+            load nodeptr
             push 8
             add
             load t_uint64
-            store @c
+            store c
             if @used >= @c
                 push 0
                 return
             end
         end
         while @size < @need
-            load @size
+            load size
             push 2
             mul
-            store @size
+            store size
         end
         if @pointer == 0
-            load @arena
-            load @size
+            load arena
+            load size
             call ArenaAlloc
-            store @fresh
+            store fresh
         else
-            load @arena
-            load @pointer
-            load @size
+            load arena
+            load pointer
+            load size
             call ArenaResize
-            store @fresh
+            store fresh
         end
         if @fresh == 0
             push 0
             return
         end
         while @i < @count
-            load @source
-            load @i
+            load source
+            load i
             add
             load t_byte
-            store @c
+            store c
             if @c >= 97
                 if @c <= 122
-                    load @c
+                    load c
                     push 32
                     sub
-                    store @c
+                    store c
                 end
             end
-            load @fresh
-            load @used
+            load fresh
+            load used
             add
-            load @i
+            load i
             add
-            load @c
+            load c
             store t_byte
-            load @i
+            load i
             push 1
             add
-            store @i
+            store i
         end
-        load @fresh
-        load @used
+        load fresh
+        load used
         add
-        load @count
+        load count
         add
         push 0
         store t_byte
-        load @fresh
+        load fresh
         return
     }
 }

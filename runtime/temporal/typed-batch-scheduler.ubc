@@ -1,0 +1,436 @@
+module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
+{
+    // Private batch state: phase, fuel, sequence, clock, result key/bits,
+    // waiting peer, wait commit, round frontier disposition.
+    // Phases: 1 runnable,2 done,3 trap,5 exhausted,6 waiting,7 cancelled.
+    // Frontier: 0 excluded,1 runnable,2 source retired,3 deadlocked.
+    func TemporalTypedBatchState(t_uint64 states,t_uint64 index) -> t_uint64 => TemporalCellAddress(@states, @index * 9)
+
+    // Event row: original twelve fields followed by peer, primitive,
+    // payload, causal send or peer-terminal commit, causal wait commit.
+    // Kinds 1..8 retain their previous meanings; 9 send,10 receive,
+    // 6 includes an admitted queue quota fault; 11 try-empty,
+    // 12 wait,13 closed source,14 closed-batch deadlock,
+    // 15 closed destination. Private, not wire journal.
+    func TemporalTypedBatchEvent(t_uint64 events,t_uint64 index) -> t_uint64 => TemporalCellAddress(@events, @index * 17)
+
+    func TemporalTypedBatchWrite(t_uint64 events,t_uint64 commit,t_uint64 round,t_uint64 context,t_uint64 state,t_uint64 kind,t_uint64 activation,t_uint64 fn,t_uint64 pc,t_uint64 clock,t_uint64 peer,t_uint64 primitive,t_uint64 bits,t_uint64 sendCommit,t_uint64 waitCommit) -> t_void
+    {
+        t_uint64 row = TemporalTypedBatchEvent(@events, @commit)
+        t_uint64 seq = TemporalCellGet(@state, 2) + 1
+        call TemporalCellSet(@state, 2, @seq)
+        call TemporalCellSet(@state, 3, @clock)
+        call TemporalCellSet(@row, 0, @round)
+        call TemporalCellSet(@row, 1, @context)
+        call TemporalCellSet(@row, 2, @seq)
+        call TemporalCellSet(@row, 3, @clock)
+        call TemporalCellSet(@row, 4, @commit + 1)
+        call TemporalCellSet(@row, 5, @kind)
+        call TemporalCellSet(@row, 6, @activation)
+        call TemporalCellSet(@row, 7, @fn)
+        call TemporalCellSet(@row, 8, @pc)
+        call TemporalCellSet(@row, 9, TemporalCellGet(@state, 1))
+        call TemporalCellSet(@row, 10, 0)
+        call TemporalCellSet(@row, 11, 0)
+        if @kind == 4
+            call TemporalCellSet(@row, 10, TemporalCellGet(@state, 4))
+            call TemporalCellSet(@row, 11, TemporalCellGet(@state, 5))
+        end
+        call TemporalCellSet(@row, 12, @peer)
+        call TemporalCellSet(@row, 13, @primitive)
+        call TemporalCellSet(@row, 14, @bits)
+        call TemporalCellSet(@row, 15, @sendCommit)
+        call TemporalCellSet(@row, 16, @waitCommit)
+        return
+    }
+
+    // A terminal peer is already absent from the runnable frontier.
+    // Its last event is the terminal event, which supplies the causal
+    // edge for a subsequent denied send or closed-source receive.
+    func TemporalTypedBatchPeerTerminal(t_uint64 events,t_uint64 count,t_uint64 peer) -> t_uint64
+    {
+        t_uint64 row = 0
+        while @count != 0
+            row = TemporalTypedBatchEvent(@events, @count - 1)
+            if TemporalCellGet(@row, 1) == @peer
+                return @count
+            end
+            --count
+        end
+        return 0
+    }
+
+    // Only the scheduler observes the immutable relation's pending
+    // message state. No dequeue, clock observation or guest callback.
+    func TemporalTypedBatchPending(t_uint64 queue,t_uint64 source,t_uint64 destination) -> t_uint64
+    {
+        t_uint64 i = 0
+        t_uint64 row = 0
+        while @i < TemporalCellGet(@queue, 3)
+            row = TemporalTypedPipeRow(@queue, @i)
+            if TemporalCellGet(@row, 0) == 1 && TemporalCellGet(@row, 1) == @source && TemporalCellGet(@row, 2) == @destination
+                return 1
+            end
+            ++i
+        end
+        return 0
+    }
+
+    // Freeze the runnable frontier before committing the round.
+    // A send to an already waiting process cannot wake it in the same
+    // round. A retired sender's queued messages remain receivable.
+    func TemporalTypedBatchFrontier(t_uint64 states,t_uint64 contexts,t_uint64 queue) -> t_uint64
+    {
+        t_uint64 i = 0
+        t_uint64 ready = 0
+        t_uint64 state = 0
+        t_uint64 peer = 0
+        t_uint64 phase = 0
+        t_uint64 disposition = 0
+        while @i < @contexts
+            state = TemporalTypedBatchState(@states, @i)
+            phase = TemporalCellGet(@state, 0)
+            disposition = 0
+            if @phase == 1
+                disposition = 1
+            end
+            if @phase == 6
+                peer = TemporalCellGet(@state, 6)
+                if @peer == 0 || @peer > @contexts
+                    return 0
+                end
+                if TemporalTypedBatchPending(@queue, @peer, @i + 1)
+                    disposition = 1
+                else
+                    phase = TemporalCellGet(TemporalTypedBatchState(@states, @peer - 1), 0)
+                    if @phase != 1 && @phase != 6
+                        disposition = 2
+                    end
+                end
+            end
+            call TemporalCellSet(@state, 8, @disposition)
+            if @disposition != 0
+                ++ready
+            end
+            ++i
+        end
+        if @ready != 0
+            return @ready
+        end
+        // No runnable or closed-source frontier in a closed batch:
+        // cancel every remaining waiter in ascending context order.
+        i = 0
+        while @i < @contexts
+            state = TemporalTypedBatchState(@states, @i)
+            if TemporalCellGet(@state, 0) == 6
+                call TemporalCellSet(@state, 8, 3)
+                ++ready
+            end
+            ++i
+        end
+        return @ready
+    }
+
+    // Autonomous committed batch runner. All buffers are private,
+    // disjoint and correctly paired with the immutable admission.
+    // Extents in cells; queue is reinitialized for each run. No host turns.
+    // A zero return invalidates the entire run (including partial effects).
+    func TemporalTypedScheduleBatch(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 topology,t_uint64 relations,t_uint64 relationExtent,t_uint64 effects,t_uint64 fuel,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 states,t_uint64 stateExtent,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 pipeOutput,t_uint64 pipeOutputExtent,t_uint64 events,t_uint64 eventExtent) -> t_uint64
+    {
+        return TemporalTypedScheduleBatchCore(@receipt, @bytes, @length, @types, @functions, @sites, @topology, @relations, @relationExtent, @effects, @fuel, @frameCapacity, @individualCapacity, @loanCapacity, @states, @stateExtent, @frames, @frameExtent, @arenas, @arenaExtent, @loans, @loanExtent, @operands, @operandExtent, @arguments, @argumentExtent, @queue, @queueExtent, @queueCapacity, @pipeOutput, @pipeOutputExtent, @events, @eventExtent, 0, 0)
+    }
+
+    // Compare one complete private row before advancing the frontier.
+    func TemporalTypedBatchReplayMatch(t_uint64 events,t_uint64 expected,t_uint64 count,t_uint64 index) -> t_uint64
+    {
+        if @expected == 0
+            return 1
+        end
+        if @index >= @count
+            return 0
+        end
+        t_uint64 actualRow = TemporalTypedBatchEvent(@events, @index)
+        t_uint64 expectedRow = TemporalTypedBatchEvent(@expected, @index)
+        t_uint64 i = 0
+        while @i < 17
+            if TemporalCellGet(@actualRow, @i) != TemporalCellGet(@expectedRow, @i)
+                return 0
+            end
+            ++i
+        end
+        return 1
+    }
+
+    func TemporalTypedScheduleBatchCore(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 topology,t_uint64 relations,t_uint64 relationExtent,t_uint64 effects,t_uint64 fuel,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 states,t_uint64 stateExtent,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 pipeOutput,t_uint64 pipeOutputExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedCount) -> t_uint64
+    {
+        local
+        {
+            t_uint64 contexts 0 t_uint64 frameCells 0 t_uint64 arenaCells 0 t_uint64 loanCells 0 t_uint64 operandCells 0
+            t_uint64 i 0 t_uint64 j 0 t_uint64 context 0 t_uint64 state 0 t_uint64 frameBase 0
+            t_uint64 arena 0 t_uint64 ledger 0 t_uint64 operandBase 0 t_uint64 frame 0 t_uint64 activation 0
+            t_uint64 fn 0 t_uint64 pc 0 t_uint64 commit 0 t_uint64 round 0 t_uint64 live 0
+            t_uint64 failed 0 t_uint64 kind 0 t_uint64 status 0 t_uint64 disposition 0 t_uint64 offset 0 t_uint64 op 0
+            t_uint64 clock 0 t_uint64 peer 0 t_uint64 primitive 0 t_uint64 bits 0 t_uint64 sendCommit 0 t_uint64 waitCommit 0
+        }
+        if @receipt == 0 || TemporalCellGet(@receipt, 0) != 2 || TemporalCellGet(@types, 0) != 20 || @fuel == 0 || @fuel > 1_000_000 || @events == 0
+            return 0
+        end
+        contexts = TemporalCellGet(@topology, 0)
+        frameCells = TemporalTypedActivationCells(@frameCapacity)
+        arenaCells = TemporalTypedIndividualCells(@individualCapacity)
+        loanCells = TemporalTypedLoanCells(@loanCapacity)
+        operandCells = TemporalTypedOperandCells(@frameCapacity)
+        if @contexts == 0 || @contexts > 128 || @frameCells == 0 || @arenaCells == 0 || @loanCells == 0 || @operandCells == 0 || @argumentExtent < 320 || @pipeOutputExtent < 6 || @contexts * 9 > @stateExtent || @contexts * @frameCells > @frameExtent || @contexts * @arenaCells > @arenaExtent || @contexts * @loanCells > @loanExtent || @contexts * @operandCells > @operandExtent
+            return 0
+        end
+        if @eventExtent / 17 < @contexts || @eventExtent / 17 > 1_000_000
+            return 0
+        end
+        if !TemporalTypedPipeInit(@queue, @queueExtent, @contexts, @queueCapacity, @relations, TemporalCellGet(@topology, 1), @relationExtent)
+            return 0
+        end
+        while @i < @contexts
+            context = @i + 1
+            state = TemporalTypedBatchState(@states, @i)
+            j = 0
+            while @j < 9
+                call TemporalCellSet(@state, @j, 0)
+                ++j
+            end
+            call TemporalCellSet(@state, 1, @fuel)
+            if !TemporalTypedActivationInit(TemporalCellAddress(@frames, @i * @frameCells), @frameCells, @context, @frameCapacity) || !TemporalTypedIndividualInit(TemporalCellAddress(@arenas, @i * @arenaCells), @arenaCells, @context, @individualCapacity) || !TemporalTypedLoanInit(TemporalCellAddress(@loans, @i * @loanCells), @loanCells, @context, @loanCapacity)
+                return 0
+            end
+            ++i
+        end
+        i = 0
+        while @i < @contexts
+            context = @i + 1
+            state = TemporalTypedBatchState(@states, @i)
+            activation = TemporalTypedStartBatchRoot(@receipt, @bytes, @types, @functions, @topology, TemporalCellAddress(@frames, @i * @frameCells), TemporalCellAddress(@arenas, @i * @arenaCells), TemporalCellAddress(@loans, @i * @loanCells), TemporalCellAddress(@operands, @i * @operandCells), @operandCells)
+            if @activation == 0
+                failed = 1
+                break
+            end
+            call TemporalCellSet(@state, 0, 1)
+            call TemporalTypedBatchWrite(@events, @commit, 0, @context, @state, 8, @activation, TemporalCellGet(TemporalTypedProcessRow(@topology, @i), 2), 4294967295, 1, 0, 0, 0, 0, 0)
+            if !TemporalTypedBatchReplayMatch(@events, @expected, @expectedCount, @commit)
+                failed = 1
+                break
+            end
+            ++commit
+            ++live
+            ++i
+        end
+        while @live != 0 && @failed == 0
+            ++round
+            if !TemporalTypedBatchFrontier(@states, @contexts, @queue)
+                failed = 1
+                break
+            end
+            i = 0
+            while @i < @contexts
+                context = @i + 1
+                state = TemporalTypedBatchState(@states, @i)
+                disposition = TemporalCellGet(@state, 8)
+                if @disposition == 0
+                    ++i
+                    continue
+                end
+                if @commit >= @eventExtent / 17
+                    failed = 1
+                    break
+                end
+                frameBase = TemporalCellAddress(@frames, @i * @frameCells)
+                arena = TemporalCellAddress(@arenas, @i * @arenaCells)
+                ledger = TemporalCellAddress(@loans, @i * @loanCells)
+                operandBase = TemporalCellAddress(@operands, @i * @operandCells)
+                frame = TemporalTypedActivationTop(@frameBase)
+                if @frame == 0
+                    failed = 1
+                    break
+                end
+                activation = TemporalCellGet(@frame, 0)
+                fn = TemporalCellGet(@frame, 1)
+                pc = TemporalCellGet(@frame, 2)
+                clock = TemporalCellGet(@state, 3) + 1
+                waitCommit = TemporalCellGet(@state, 7)
+                peer = TemporalCellGet(@state, 6)
+                primitive = 0
+                bits = 0
+                sendCommit = 0
+                kind = 1
+                if @disposition >= 2
+                    kind = 11 + @disposition
+                    call TemporalCellSet(@state, 0, 7)
+                    if @disposition == 2
+                        sendCommit = TemporalTypedBatchPeerTerminal(@events, @commit, @peer)
+                        if @sendCommit == 0
+                            failed = 1
+                            break
+                        end
+                    end
+                else
+                    if TemporalCellGet(@state, 1) == 0 && @waitCommit == 0
+                        kind = 7
+                        call TemporalCellSet(@state, 0, 5)
+                    else
+                        // A suspended receive retains the charge for its
+                        // exact admitted occurrence. Retrying is not new work.
+                        if @waitCommit == 0
+                            call TemporalCellSet(@state, 1, TemporalCellGet(@state, 1) - 1)
+                        end
+                        offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
+                        op = TemporalTypedIdentity(@bytes, @length, @offset, 20)
+                        if @op >= 512 && @op <= 514
+                            if @op == 512 || @op == 514
+                                peer = TemporalReadU32(@bytes, @offset + 3) + 1
+                                if @peer == 0 || @peer > @contexts
+                                    failed = 1
+                                    break
+                                end
+                                status = TemporalCellGet(TemporalTypedBatchState(@states, @peer - 1), 0)
+                                if @status != 1 && @status != 6
+                                    if @op == 512
+                                        kind = 15
+                                        call TemporalCellSet(@state, 0, 3)
+                                    else
+                                        if !TemporalTypedBatchPending(@queue, @peer, @context)
+                                            kind = 13
+                                            call TemporalCellSet(@state, 0, 7)
+                                        end
+                                    end
+                                    if @kind == 13 || @kind == 15
+                                        sendCommit = TemporalTypedBatchPeerTerminal(@events, @commit, @peer)
+                                        if @sendCommit == 0
+                                            failed = 1
+                                            break
+                                        end
+                                        primitive = TemporalAuthorityReadByte(@bytes, @offset + 7)
+                                    end
+                                end
+                            end
+                            if @kind != 13 && @kind != 15
+                                status = TemporalTypedDispatchPipe(@receipt, @bytes, @length, @types, @functions, @sites, @topology, @relations, @queue, @frameBase, @arena, @ledger, @operandBase, @operandCells, @clock - 1, @commit + 1, @pipeOutput, @pipeOutputExtent)
+                                if !TemporalTypedPipeOutcomeValid(@status)
+                                    failed = 1
+                                    break
+                                end
+                                if @status == 4
+                                    kind = 6
+                                    call TemporalCellSet(@state, 0, 3)
+                                else
+                                    if @status == 2
+                                        // Only an initially runnable receive can wait.
+                                        // A frozen ready waiter owns the sole incoming
+                                        // consumer for that endpoint pair.
+                                        if @waitCommit != 0
+                                            failed = 1
+                                            break
+                                        end
+                                        kind = 12
+                                        peer = TemporalReadU32(@bytes, @offset + 3) + 1
+                                        primitive = TemporalAuthorityReadByte(@bytes, @offset + 7)
+                                        call TemporalCellSet(@state, 0, 6)
+                                        call TemporalCellSet(@state, 6, @peer)
+                                        call TemporalCellSet(@state, 7, @commit + 1)
+                                    else
+                                        kind = 8 + TemporalCellGet(@pipeOutput, 0)
+                                        peer = TemporalCellGet(@pipeOutput, 1)
+                                        primitive = TemporalCellGet(@pipeOutput, 2)
+                                        bits = TemporalCellGet(@pipeOutput, 3)
+                                        clock = TemporalCellGet(@pipeOutput, 4)
+                                        sendCommit = TemporalCellGet(@pipeOutput, 5)
+                                        call TemporalCellSet(@state, 0, 1)
+                                        call TemporalCellSet(@state, 6, 0)
+                                        call TemporalCellSet(@state, 7, 0)
+                                    end
+                                end
+                            end
+                        else
+                            status = TemporalTypedCommitStep(@receipt, @bytes, @length, @types, @functions, @sites, 0, 0, @effects, @frameBase, @arena, @ledger, 0, @operandBase, @operandCells, @arguments, @argumentExtent, 0, 0, TemporalCellAddress(@state, 4))
+                            kind = TemporalTypedStepEventKind(@status, TemporalCellGet(@frameBase, 3))
+                            if @kind == 0
+                                failed = 1
+                                break
+                            end
+                            call TemporalCellSet(@state, 0, TemporalTypedStepPhase(@kind, 3))
+                        end
+                    end
+                end
+                if @kind == 13 || @kind == 15
+                    status = TemporalCellGet(TemporalTypedBatchEvent(@events, @sendCommit - 1), 3)
+                    if @status == 0xFFFF_FFFF_FFFF_FFFF
+                        failed = 1
+                        break
+                    end
+                    if @clock <= @status
+                        clock = @status + 1
+                    end
+                end
+                if TemporalCellGet(@state, 0) != 1 && TemporalCellGet(@state, 0) != 6
+                    --live
+                    call TemporalTypedPipeCloseDestination(@queue, @context)
+                    drop 0
+                    if @kind != 4
+                        call TemporalTypedScheduleAbort(@frameBase, @arena, @ledger, 0, @operandBase)
+                        call TemporalCellSet(@state, 4, 0)
+                        call TemporalCellSet(@state, 5, 0)
+                    end
+                    call TemporalCellSet(@state, 6, 0)
+                    call TemporalCellSet(@state, 7, 0)
+                end
+                call TemporalTypedBatchWrite(@events, @commit, @round, @context, @state, @kind, @activation, @fn, @pc, @clock, @peer, @primitive, @bits, @sendCommit, @waitCommit)
+                if !TemporalTypedBatchReplayMatch(@events, @expected, @expectedCount, @commit)
+                    failed = 1
+                    break
+                end
+                ++commit
+                ++i
+            end
+        end
+        if @expected != 0 && @commit != @expectedCount
+            failed = 1
+        end
+        if @failed != 0
+            i = 0
+            while @i < @contexts
+                call TemporalTypedPipeCloseDestination(@queue, @i + 1)
+                drop 0
+                call TemporalTypedScheduleAbort(TemporalCellAddress(@frames, @i * @frameCells), TemporalCellAddress(@arenas, @i * @arenaCells), TemporalCellAddress(@loans, @i * @loanCells), 0, TemporalCellAddress(@operands, @i * @operandCells))
+                state = TemporalTypedBatchState(@states, @i)
+                j = 0
+                while @j < 9
+                    call TemporalCellSet(@state, @j, 0)
+                    ++j
+                end
+                ++i
+            end
+            return 0
+        end
+        return @commit
+    }
+
+    // Exact replay of the private batch journal including all causal
+    // dependency fields. Replay rebuilds fresh frames and queue; no
+    // external effects or public trace are admitted. A mismatch aborts
+    // immediately, discarding private activations and inboxes. The divergent
+    // private effect is not rolled back; the immutable admission can be reused.
+    func TemporalTypedScheduleBatchReplay(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 topology,t_uint64 relations,t_uint64 relationExtent,t_uint64 effects,t_uint64 fuel,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 states,t_uint64 stateExtent,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 pipeOutput,t_uint64 pipeOutputExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedExtent,t_uint64 expectedCount) -> t_uint64
+    {
+        if @expected == 0 || @events == 0 || @expectedCount == 0 || @expectedCount > 1_000_000 || @expectedCount > @expectedExtent / 17 || @expectedCount > @eventExtent / 17
+            return 0
+        end
+        t_uint64 size = @expectedCount * 17 * 8
+        if @expected >= @events
+            if @expected - @events < @size
+                return 0
+            end
+        else
+            if @events - @expected < @size
+                return 0
+            end
+        end
+        return TemporalTypedScheduleBatchCore(@receipt, @bytes, @length, @types, @functions, @sites, @topology, @relations, @relationExtent, @effects, @fuel, @frameCapacity, @individualCapacity, @loanCapacity, @states, @stateExtent, @frames, @frameExtent, @arenas, @arenaExtent, @loans, @loanExtent, @operands, @operandExtent, @arguments, @argumentExtent, @queue, @queueExtent, @queueCapacity, @pipeOutput, @pipeOutputExtent, @events, @expectedCount * 17, @expected, @expectedCount)
+    }
+}

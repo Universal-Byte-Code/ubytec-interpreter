@@ -1,0 +1,313 @@
+module (name:"temporal_functions",version:"0.1",author:"Ubytec")
+{
+    // Bundle header: zero instruction count (discriminator), function count.
+    // Each 16-byte descriptor owns a disjoint function-local plan.
+    func TemporalFunctionRow(t_uint64 bundle,t_uint64 index) -> t_uint64 => @bundle + 8 + @index * 16
+
+    func TemporalFunctionPlan(t_uint64 bundle,t_uint64 index) -> t_uint64
+    {
+        load bundle
+        call TemporalFunctionRow(@bundle, @index)
+        load t_uint32
+        add
+        return
+    }
+
+    func TemporalPrepareFunctionBundle(t_uint64 code,t_uint64 length,t_uint64 capacity,t_uint64 bundle,t_uint64 types,t_uint64 functions,t_uint64 callableTable) -> t_uint64
+    {
+        local
+        {
+            t_uint64 count 0 t_uint64 i 0 t_uint64 functionRow 0 t_uint64 desc 0
+            t_uint64 args 0 t_uint64 localsCount 0 t_uint64 codeOffset 0 t_uint64 codeLength 0
+            t_uint64 cursor 0 t_uint64 codeCursor 0 t_uint64 primitive 0 t_uint64 plan 0
+        }
+        if @length == 0
+            push 0
+            return
+        end
+        if @length > 4096
+            push 0
+            return
+        end
+        load functions
+        load t_uint32
+        store count
+        call TemporalPlanSetCount(@bundle, 0)
+        call TemporalPlanSetBindingCount(@bundle, @count)
+        load count
+        push 16
+        mul
+        push 8
+        add
+        store cursor
+        push @functions + 4
+        store functionRow
+        // Pass 1: all signatures and plan extents before resolving forward CALLs.
+        while @i < @count
+            call TemporalFunctionRow(@bundle, @i)
+            store desc
+            load functionRow
+            push 4
+            call TemporalReadU32
+            store args
+            load functionRow
+            push 8
+            call TemporalReadU32
+            store localsCount
+            load functionRow
+            push 12
+            call TemporalReadU32
+            store codeOffset
+            load functionRow
+            push 16
+            call TemporalReadU32
+            store codeLength
+            if @codeOffset != @codeCursor
+                push 0
+                return
+            end
+            if @codeLength == 0
+                push 0
+                return
+            end
+            load codeLength
+            load length
+            load codeCursor
+            sub
+            ugt
+            if
+                push 0
+                return
+            end
+            load types
+            load functionRow
+            load t_uint32
+            push 0
+            call TemporalResolveBlockType
+            store primitive
+            if @primitive == 0
+                // This first slice admits nonvoid scalar functions only.
+                push 0
+                return
+            end
+            if @i == 0 && @primitive != 12
+                push 0
+                return
+            end
+            load desc
+            load cursor
+            store t_uint32
+            push @desc + 4
+            load codeOffset
+            store t_uint32
+            push @desc + 8
+            load codeLength
+            store t_uint16
+            push @desc + 10
+            load args
+            store t_uint16
+            push @desc + 12
+            load primitive
+            dec
+            store t_uint16
+            push @desc + 14
+            push 0
+            store t_uint16
+            load cursor
+            load codeLength
+            push 35
+            mul
+            push 8
+            add
+            add
+            store cursor
+            load codeCursor
+            load codeLength
+            add
+            store codeCursor
+            push @functionRow + 24
+            load args
+            load localsCount
+            add
+            push 4
+            mul
+            add
+            store functionRow
+            load i
+            inc
+            store i
+        end
+        if @codeCursor != @length
+            push 0
+            return
+        end
+        // Pass 2: decode and validate each function independently.
+        push 0
+        store i
+        push @functions + 4
+        store functionRow
+        while @i < @count
+            call TemporalFunctionRow(@bundle, @i)
+            store desc
+            call TemporalFunctionPlan(@bundle, @i)
+            store plan
+            load code
+            load desc
+            push 4
+            call TemporalReadU32
+            add
+            push @desc + 8
+            load t_uint16
+            load capacity
+            load plan
+            load types
+            load functionRow
+            push 4
+            sub
+            load bundle
+            call TemporalCallableBank(@callableTable, @i)
+            load functions
+            call TemporalPlanPrepare
+            if
+            else
+                push 0
+                return
+            end
+            call TemporalFrameDataCapacity(@plan)
+            store primitive
+            push @primitive + 9
+            load capacity
+            ugt
+            if
+                push 0
+                return
+            end
+            push @desc + 14
+            load primitive
+            store t_uint16
+            load functionRow
+            push 4
+            call TemporalReadU32
+            load functionRow
+            push 8
+            call TemporalReadU32
+            add
+            push 4
+            mul
+            push 24
+            add
+            load functionRow
+            add
+            store functionRow
+            load i
+            inc
+            store i
+        end
+        push 1
+        return
+    }
+
+    // The largest reachable entry depth is the exact evaluation reserve;
+    // a minimum of one cell also covers a trap-only function.
+    func TemporalFrameDataCapacity(t_uint64 plan) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 count 0 t_uint64 peak 1 t_uint64 mark 0
+        }
+        call TemporalPlanCount(@plan)
+        store count
+        while @i < @count
+            call TemporalPlanRow(@plan, @i)
+            call TemporalPlanDepthMark
+            store mark
+            if @mark != 0
+                load mark
+                dec
+                store mark
+                if @mark > @peak
+                    load mark
+                    store peak
+                end
+            end
+            load i
+            inc
+            store i
+        end
+        call TemporalPlanReservedCells(@plan)
+        load peak
+        add
+        return
+    }
+
+    func TemporalFunctionFrameCells(t_uint64 bundle,t_uint64 index) -> t_uint64
+    {
+        call TemporalFunctionRow(@bundle, @index)
+        push 14
+        add
+        load t_uint16
+        return
+    }
+
+    // Resolve all CALLs including dead code, and check explicit RETURN types.
+    // No function table or type pointer is needed by an executing plan.
+    func TemporalPrepareCallSites(t_uint64 plan,t_uint64 functions,t_uint64 bundle) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 count 0 t_uint64 rowAddr 0 t_uint64 op 0 t_uint64 operand 0
+        }
+        call TemporalPlanCount(@plan)
+        store count
+        while @i < @count
+            call TemporalPlanRow(@plan, @i)
+            store rowAddr
+            call TemporalPlanOpcode(@rowAddr)
+            store op
+            call TemporalPlanOperand(@rowAddr)
+            store operand
+            if @op == 96
+                if @bundle == 0
+                    push 0
+                    return
+                end
+                load operand
+                call TemporalPlanBindingCount(@bundle)
+                uge
+                if
+                    push 0
+                    return
+                end
+                load rowAddr
+                call TemporalFunctionRow(@bundle, @operand)
+                push 10
+                add
+                load t_uint16
+                call TemporalPlanSetInputs
+            end
+            if @op == 9
+                if @operand != 0
+                    if @functions == 0
+                        push 0
+                        return
+                    end
+                    load functions
+                    push 4
+                    call TemporalReadU32
+                    inc
+                    load operand
+                    neq
+                    if
+                        push 0
+                        return
+                    end
+                end
+            end
+            load i
+            inc
+            store i
+        end
+        push 1
+        return
+    }
+}

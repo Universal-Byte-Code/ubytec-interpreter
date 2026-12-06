@@ -9,19 +9,19 @@ module (name:"chain_memory", version:"0.1", author:"Ubytec")
             t_uint64 index 0
         }
         while @index < @count
-            load @destination
-            load @index
+            load destination
+            load index
             add
-            load @source
-            load @index
+            load source
+            load index
             add
             load t_byte
             store t_byte
-            load @index
+            load index
             inc
-            store @index
+            store index
         end
-        load @destination
+        load destination
         return
     }
 
@@ -31,9 +31,9 @@ module (name:"chain_memory", version:"0.1", author:"Ubytec")
         {
             t_uint64 capacity 0 t_uint64 count 0
         }
-        load @buffer
+        load buffer
         load t_uint64
-        store @capacity
+        store capacity
         if @capacity == 0
             push -1
             return
@@ -42,46 +42,46 @@ module (name:"chain_memory", version:"0.1", author:"Ubytec")
             push -1
             return
         end
-        load @capacity
+        load capacity
         push 2
         mul
         push 32
         add
-        load @length
+        load length
         le
         if
         else
             push -1
             return
         end
-        load @buffer
+        load buffer
         push 8
         add
         load t_uint64
         inc
-        store @count
+        store count
         if @count > @capacity
             push -1
             return
         end
-        load @buffer
+        load buffer
         push 16
         add
-        load @capacity
+        load capacity
         add
-        load @buffer
+        load buffer
         push 16
         add
-        load @count
+        load count
         call ft_memcpy
         drop 0
-        load @count
+        load count
         dec
         return
     }
     func Escape(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
-        load @buffer
+        load buffer
         push 65536
         add
         load t_byte

@@ -1,0 +1,26 @@
+module (name:"temporal_sha256",version:"0.1",author:"Ubytec")
+{
+    // Typed payload versions 21..23 carry the descriptor digest immediately
+    // after their u32 version. This is integrity, not publisher authentication.
+    func TemporalAuthorityVerifyDigest(t_uint64 descriptor,t_uint64 length,t_uint64 typedPayload,t_uint64 typedLength,t_uint64 scratch,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 wireVersion 0
+        }
+        if @typedLength < 36
+            return 0
+        end
+        wireVersion = TemporalReadU32(@typedPayload, 0)
+        if @wireVersion < 21 || @wireVersion > 23
+            return 0
+        end
+        if !TemporalAuthorityValidateDescriptor(@descriptor, @length)
+            return 0
+        end
+        if !Sha256(@descriptor, @length, @scratch, @extent)
+            return 0
+        end
+        return ShaMatches(@scratch, @typedPayload + 4)
+    }
+}

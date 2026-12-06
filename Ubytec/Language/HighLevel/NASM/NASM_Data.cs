@@ -6,8 +6,10 @@ using static Ubytec.Language.Tools.FormattingHelper;
 
 namespace Ubytec.Language.HighLevel.NASM
 {
+    /// <summary>Legacy NASM emission helper. Append initialized field data and the supplied global context.</summary>
     public struct NASM_Data<T> where T : IUbytecHighLevelEntity
     {
+        /// <summary>Append initialized field data and the supplied global context.</summary>
         public NASM_Data(
             CompilationScopes scopes,
             StringBuilder sb,

@@ -34,35 +34,35 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
         {
             t_uint64 a 0 t_uint64 b 0 t_uint64 alen 0 t_uint64 blen 0 t_uint64 size 0 t_int64 difference 0
         }
-        load @left
+        load left
         load t_uint64
-        store @a
-        load @right
+        store a
+        load right
         load t_uint64
-        store @b
-        load @left
+        store b
+        load left
         push 8
         add
         load t_uint64
-        store @alen
-        load @right
+        store alen
+        load right
         push 8
         add
         load t_uint64
-        store @blen
-        load @alen
-        store @size
+        store blen
+        load alen
+        store size
         if @blen < @size
-            load @blen
-            store @size
+            load blen
+            store size
         end
-        load @a
-        load @b
-        load @size
+        load a
+        load b
+        load size
         call ft_memcmp
-        store @difference
+        store difference
         if @difference != 0
-            load @difference
+            load difference
             return
         end
         if @alen < @blen
@@ -82,14 +82,14 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
         {
             t_uint64 i 0 t_uint64 j 0 t_uint64 count 0 t_uint64 left 0 t_int64 difference 0
         }
-        load @vec
+        load vec
         call VectorMutable
         if
         else
             push 0
             return
         end
-        load @vec
+        load vec
         push 32
         add
         load t_uint64
@@ -103,62 +103,62 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @vec
+        load vec
         call VectorLength
-        store @count
+        store count
         push 1
-        store @i
+        store i
         while @i < @count
-            load @vec
-            load @i
-            load @scratch
+            load vec
+            load i
+            load scratch
             call VectorGet
             if
             else
                 push 0
                 return
             end
-            load @i
-            store @j
+            load i
+            store j
             while @j > 0
-                load @vec
-                load @j
+                load vec
+                load j
                 dec
                 call VectorAt
-                store @left
-                load @left
-                load @scratch
-                load @compare
+                store left
+                load left
+                load scratch
+                load compare
                 calli 2 t_int64
-                store @difference
+                store difference
                 if @difference <= 0
                     break
                 end
-                load @vec
-                load @j
-                load @left
+                load vec
+                load j
+                load left
                 call VectorSet
                 if
                 else
                     push 0
                     return
                 end
-                load @j
+                load j
                 dec
-                store @j
+                store j
             end
-            load @vec
-            load @j
-            load @scratch
+            load vec
+            load j
+            load scratch
             call VectorSet
             if
             else
                 push 0
                 return
             end
-            load @i
+            load i
             inc
-            store @i
+            store i
         end
         push 1
         return
@@ -169,14 +169,14 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
         {
             t_uint64 size 0 t_uint64 data 0 t_uint64 count 0 t_uint64 i 0 t_uint64 entryptr 0 t_uint64 arena 0 t_uint64 name 0 t_uint64 frequency 0 t_uint64 status 0 t_uint64 records 0
         }
-        load @token
+        load token
         call VectorMutable
         if
         else
             push 0
             return
         end
-        load @token
+        load token
         push 32
         add
         load t_uint64
@@ -187,23 +187,23 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @token
+        load token
         push 16
         add
         load t_uint64
-        store @size
+        store size
         if @size == 0
             push 1
             return
         end
-        load @words
+        load words
         call VectorMutable
         if
         else
             push 0
             return
         end
-        load @words
+        load words
         push 32
         add
         load t_uint64
@@ -214,111 +214,111 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @token
+        load token
         push 8
         add
         load t_uint64
-        store @data
-        load @words
+        store data
+        load words
         push 8
         add
         load t_uint64
-        store @records
-        load @words
+        store records
+        load words
         push 16
         add
         load t_uint64
-        store @count
+        store count
         while @i < @count
-            load @records
-            load @i
+            load records
+            load i
             push 24
             mul
             add
-            store @entryptr
-            load @entryptr
+            store entryptr
+            load entryptr
             push 8
             add
             load t_uint64
-            load @size
+            load size
             eq
             if
-                load @entryptr
+                load entryptr
                 load t_uint64
-                load @data
-                load @size
+                load data
+                load size
                 call ft_memcmp
                 if
                 else
-                    load @entryptr
+                    load entryptr
                     push 16
                     add
                     load t_uint64
-                    store @frequency
-                    load @frequency
+                    store frequency
+                    load frequency
                     push 18446744073709551615
                     eq
                     if
                         push 0
                         return
                     end
-                    load @entryptr
+                    load entryptr
                     push 16
                     add
-                    load @frequency
+                    load frequency
                     inc
                     store t_uint64
-                    load @token
+                    load token
                     call VectorClear
                     return
                 end
             end
-            load @i
+            load i
             inc
-            store @i
+            store i
         end
-        load @words
+        load words
         load t_uint64
-        store @arena
-        load @arena
-        load @size
+        store arena
+        load arena
+        load size
         call ArenaAlloc
-        store @name
+        store name
         if @name == 0
             push 0
             return
         end
-        load @name
-        load @data
-        load @size
+        load name
+        load data
+        load size
         call ft_memcpy
         pop
-        load @scratch
-        load @name
+        load scratch
+        load name
         store t_uint64
-        load @scratch
+        load scratch
         push 8
         add
-        load @size
+        load size
         store t_uint64
-        load @scratch
+        load scratch
         push 16
         add
         push 1
         store t_uint64
-        load @words
-        load @scratch
+        load words
+        load scratch
         call VectorPush
-        store @status
+        store status
         if @status == 0
-            load @arena
-            load @name
+            load arena
+            load name
             call ArenaFree
             pop
             push 0
             return
         end
-        load @token
+        load token
         call VectorClear
         return
     }
@@ -329,20 +329,20 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
             t_uint64 i 0 t_uint64 bytevalue 0
         }
         while @i < @length
-            load @data
-            load @i
+            load data
+            load i
             add
             load t_byte
-            store @bytevalue
-            load @bytevalue
+            store bytevalue
+            load bytevalue
             call TextIsWord
             if
-                load @scratch
-                load @bytevalue
+                load scratch
+                load bytevalue
                 call ft_tolower
                 store t_byte
-                load @token
-                load @scratch
+                load token
+                load scratch
                 call VectorPush
                 if
                 else
@@ -350,9 +350,9 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
                     return
                 end
             else
-                load @words
-                load @token
-                load @scratch
+                load words
+                load token
+                load scratch
                 call TextFlush
                 if
                 else
@@ -360,9 +360,9 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
                     return
                 end
             end
-            load @i
+            load i
             inc
-            store @i
+            store i
         end
         push 1
         return
@@ -373,26 +373,26 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
         {
             t_uint64 i 0 t_uint64 count 0 t_uint64 entryptr 0 t_uint64 total 0
         }
-        load @words
+        load words
         call VectorLength
-        store @count
+        store count
         while @i < @count
-            load @words
-            load @i
+            load words
+            load i
             call VectorAt
-            store @entryptr
-            load @entryptr
+            store entryptr
+            load entryptr
             push 16
             add
             load t_uint64
-            load @total
+            load total
             add
-            store @total
-            load @i
+            store total
+            load i
             inc
-            store @i
+            store i
         end
-        load @total
+        load total
         return
     }
     func TextDecimal(t_uint64 number,t_uint64 destination) -> t_uint64
@@ -401,60 +401,60 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
         {
             t_uint64 value 0 t_uint64 count 0 t_uint64 i 0 t_uint64 left 0 t_uint64 right 0 t_uint64 a 0 t_uint64 b 0
         }
-        load @number
-        store @value
+        load number
+        store value
         loop
-            load @destination
-            load @count
+            load destination
+            load count
             add
-            load @value
+            load value
             push 10
             umod
             push 48
             add
             store t_byte
-            load @count
+            load count
             inc
-            store @count
-            load @value
+            store count
+            load value
             push 10
             udiv
-            store @value
+            store value
             if @value == 0
                 break
             end
         end
-        load @count
+        load count
         push 2
         udiv
-        store @right
+        store right
         while @i < @right
-            load @destination
-            load @i
+            load destination
+            load i
             add
-            store @left
-            load @destination
-            load @count
+            store left
+            load destination
+            load count
             dec
-            load @i
+            load i
             sub
             add
-            store @a
-            load @left
+            store a
+            load left
             load t_byte
-            store @b
-            load @left
-            load @a
+            store b
+            load left
+            load a
             load t_byte
             store t_byte
-            load @a
-            load @b
+            load a
+            load b
             store t_byte
-            load @i
+            load i
             inc
-            store @i
+            store i
         end
-        load @count
+        load count
         return
     }
     func TextWrite(t_uint64 resource,t_uint64 data,t_uint64 length,t_uint64 resultcell,t_uint64 offsetcell) -> t_uint64
@@ -464,53 +464,53 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
             t_uint64 cursor 0 t_uint64 size 0 t_uint64 offset 0 t_uint64 status 0 t_uint64 count 0
         }
         while @cursor < @length
-            load @length
-            load @cursor
+            load length
+            load cursor
             sub
-            store @size
+            store size
             if @size > 4096
                 push 4096
-                store @size
+                store size
             end
-            load @offsetcell
+            load offsetcell
             load t_uint64
-            store @offset
-            load @resource
-            load @offset
-            load @data
-            load @cursor
+            store offset
+            load resource
+            load offset
+            load data
+            load cursor
             add
-            load @size
-            load @resultcell
+            load size
+            load resultcell
             call HostWrite
-            store @status
+            store status
             if @status != 0
                 push 0
                 return
             end
-            load @resultcell
+            load resultcell
             load t_uint64
-            store @count
+            store count
             if @count == 0
                 push 0
                 return
             end
-            load @count
-            load @size
+            load count
+            load size
             ugt
             if
                 push 0
                 return
             end
-            load @offsetcell
-            load @offset
-            load @count
+            load offsetcell
+            load offset
+            load count
             add
             store t_uint64
-            load @cursor
-            load @count
+            load cursor
+            load count
             add
-            store @cursor
+            store cursor
         end
         push 1
         return
@@ -521,35 +521,35 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
         {
             t_uint64 i 0 t_uint64 count 0 t_uint64 entryptr 0 t_uint64 arena 0 t_uint64 status 0
         }
-        load @words
+        load words
         load t_uint64
-        store @arena
-        load @words
+        store arena
+        load words
         call VectorLength
-        store @count
+        store count
         while @i < @count
-            load @words
-            load @i
+            load words
+            load i
             call VectorAt
-            store @entryptr
-            load @arena
-            load @entryptr
+            store entryptr
+            load arena
+            load entryptr
             load t_uint64
             call ArenaFree
             pop
-            load @i
+            load i
             inc
-            store @i
+            store i
         end
-        load @words
+        load words
         call VectorDestroy
         pop
-        load @token
+        load token
         call VectorDestroy
         pop
         if @io != 0
-            load @arena
-            load @io
+            load arena
+            load io
             call ArenaFree
             pop
         end
@@ -566,16 +566,16 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
             push -1
             return
         end
-        load @buffer
+        load buffer
         push 40
         add
         load t_uint64
-        store @chunk
-        load @buffer
+        store chunk
+        load buffer
         push 48
         add
         load t_uint64
-        store @capacity
+        store capacity
         if @chunk == 0
             push -1
             return
@@ -588,253 +588,253 @@ module (name:"text_analyzer",version:"0.1",author:"Ubytec")
             push -1
             return
         end
-        load @buffer
+        load buffer
         push 256
         add
-        store @arena
-        load @buffer
+        store arena
+        load buffer
         push 80
         add
-        store @words
-        load @buffer
+        store words
+        load buffer
         push 120
         add
-        store @token
-        load @buffer
+        store token
+        load buffer
         push 160
         add
-        store @scratch
-        load @buffer
+        store scratch
+        load buffer
         push 208
         add
-        store @digits
-        load @buffer
+        store digits
+        load buffer
         push 72
         add
-        store @resultcell
-        load @buffer
+        store resultcell
+        load buffer
         push 24
         add
-        store @offsetcell
-        load @buffer
+        store offsetcell
+        load buffer
         push 56
         add
         load t_uint64
-        store @reader
-        load @buffer
+        store reader
+        load buffer
         push 64
         add
         load t_uint64
-        store @writer
-        load @arena
-        load @capacity
+        store writer
+        load arena
+        load capacity
         call ArenaInit
         pop
-        load @words
-        load @arena
+        load words
+        load arena
         push 24
         call VectorInit
-        store @status
+        store status
         if @status == 0
             push -1
             return
         end
-        load @token
-        load @arena
+        load token
+        load arena
         push 1
         call VectorInit
-        store @status
+        store status
         if @status == 0
-            load @words
+            load words
             call VectorDestroy
             pop
             push -1
             return
         end
         loop
-            load @arena
-            load @chunk
+            load arena
+            load chunk
             call ArenaAlloc
-            store @io
+            store io
             if @io == 0
                 push -2
-                store @outcome
+                store outcome
                 break
             end
             loop
-                load @reader
-                load @offset
-                load @io
-                load @chunk
-                load @resultcell
+                load reader
+                load offset
+                load io
+                load chunk
+                load resultcell
                 call HostRead
-                store @status
+                store status
                 if @status != 0
                     push -3
-                    store @outcome
+                    store outcome
                     break
                 end
-                load @resultcell
+                load resultcell
                 load t_uint64
-                store @count
+                store count
                 if @count == 0
                     break
                 end
-                load @buffer
-                load @offset
-                load @count
+                load buffer
+                load offset
+                load count
                 add
                 store t_uint64
-                load @words
-                load @token
-                load @io
-                load @count
-                load @scratch
+                load words
+                load token
+                load io
+                load count
+                load scratch
                 call TextFeed
-                store @status
+                store status
                 if @status == 0
                     push -2
-                    store @outcome
+                    store outcome
                     break
                 end
-                load @offset
-                load @count
+                load offset
+                load count
                 add
-                store @offset
+                store offset
             end
             if @outcome != 0
                 break
             end
-            load @words
-            load @token
-            load @scratch
+            load words
+            load token
+            load scratch
             call TextFlush
-            store @status
+            store status
             if @status == 0
                 push -2
-                store @outcome
+                store outcome
                 break
             end
-            load @words
+            load words
             fnaddr TextRecordCompare
-            load @scratch
+            load scratch
             call TextSort
-            store @status
+            store status
             if @status == 0
                 push -4
-                store @outcome
+                store outcome
                 break
             end
-            load @buffer
+            load buffer
             push 240
             add
             push 9
             store t_byte
-            load @buffer
+            load buffer
             push 241
             add
             push 10
             store t_byte
-            load @words
+            load words
             call VectorLength
-            store @unique
+            store unique
             while @i < @unique
-                load @words
-                load @i
+                load words
+                load i
                 call VectorAt
-                store @entryptr
-                load @writer
-                load @entryptr
+                store entryptr
+                load writer
+                load entryptr
                 load t_uint64
-                load @entryptr
+                load entryptr
                 push 8
                 add
                 load t_uint64
-                load @resultcell
-                load @offsetcell
+                load resultcell
+                load offsetcell
                 call TextWrite
-                store @status
+                store status
                 if @status == 0
                     push -5
-                    store @outcome
+                    store outcome
                     break
                 end
-                load @writer
-                load @buffer
+                load writer
+                load buffer
                 push 240
                 add
                 push 1
-                load @resultcell
-                load @offsetcell
+                load resultcell
+                load offsetcell
                 call TextWrite
-                store @status
+                store status
                 if @status == 0
                     push -5
-                    store @outcome
+                    store outcome
                     break
                 end
-                load @entryptr
+                load entryptr
                 push 16
                 add
                 load t_uint64
-                load @digits
+                load digits
                 call TextDecimal
-                store @count
-                load @writer
-                load @digits
-                load @count
-                load @resultcell
-                load @offsetcell
+                store count
+                load writer
+                load digits
+                load count
+                load resultcell
+                load offsetcell
                 call TextWrite
-                store @status
+                store status
                 if @status == 0
                     push -5
-                    store @outcome
+                    store outcome
                     break
                 end
-                load @writer
-                load @buffer
+                load writer
+                load buffer
                 push 241
                 add
                 push 1
-                load @resultcell
-                load @offsetcell
+                load resultcell
+                load offsetcell
                 call TextWrite
-                store @status
+                store status
                 if @status == 0
                     push -5
-                    store @outcome
+                    store outcome
                     break
                 end
-                load @i
+                load i
                 inc
-                store @i
+                store i
             end
             break
         end
-        load @buffer
+        load buffer
         push 8
         add
-        load @words
+        load words
         call TextTotal
         store t_uint64
-        load @buffer
+        load buffer
         push 16
         add
-        load @words
+        load words
         call VectorLength
         store t_uint64
-        load @buffer
+        load buffer
         push 32
         add
-        load @outcome
+        load outcome
         store t_uint64
-        load @words
-        load @token
-        load @io
+        load words
+        load token
+        load io
         call TextCleanup
         pop
-        load @outcome
+        load outcome
         return
     }
 }

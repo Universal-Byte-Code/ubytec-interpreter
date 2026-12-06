@@ -16,17 +16,17 @@ public class ObservableContractTests
         func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
         local { t_uint64 i 0 }
         while @i < 2
-        load @value
+        load value
         pop
-        load @pointer
-        load @value
+        load pointer
+        load value
         inc
         store t_uint64
-        load @i
+        load i
         inc
-        store @i
+        store i
         end
-        load @value
+        load value
         return
         }
         }
@@ -44,8 +44,8 @@ public class ObservableContractTests
         module (name:"observable_store",version:"0.1",author:"Ubytec") {
         func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
         push 99
-        store @value
-        load @pointer
+        store value
+        load pointer
         load t_uint64
         return
         }
@@ -65,17 +65,17 @@ public class ObservableContractTests
         string source = """
         module (name:"observable_call",version:"0.1",author:"Ubytec") {
         func Mutate(t_uint64 pointer) -> t_void {
-        load @pointer
+        load pointer
         push 99
         store t_uint64
         return
         }
         func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
-        load @value
+        load value
         pop
-        load @pointer
+        load pointer
         """ + "\n" + call + "\n" + """
-        load @value
+        load value
         return
         }
         }

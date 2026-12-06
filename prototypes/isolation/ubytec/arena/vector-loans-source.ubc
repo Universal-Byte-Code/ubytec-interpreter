@@ -14,479 +14,479 @@ module (name:"vector_loans",version:"0.1",author:"Ubytec")
             push -10
             return
         end
-        load @buffer
+        load buffer
         push 256
         add
-        store @arena
-        load @buffer
+        store arena
+        load buffer
         push 128
         add
-        store @dst
-        load @buffer
+        store dst
+        load buffer
         push 176
         add
-        store @src
-        load @buffer
+        store src
+        load buffer
         push 80
         add
-        store @scratch
-        load @arena
+        store scratch
+        load arena
         push 8192
         call ArenaInit
-        store @tmp
+        store tmp
         if @tmp != 1
             push -11
             return
         end
         while @round < 64
-            load @dst
-            load @arena
+            load dst
+            load arena
             push 1
             call VectorInit
-            store @tmp
+            store tmp
             if @tmp != 1
                 push -12
                 return
             end
-            load @src
-            load @arena
+            load src
+            load arena
             push 1
             call VectorInit
-            store @tmp
+            store tmp
             if @tmp != 1
                 push -12
                 return
             end
             push 0
-            store @i
+            store i
             while @i < 32
-                load @scratch
+                load scratch
                 push 17
                 store t_byte
-                load @dst
-                load @scratch
+                load dst
+                load scratch
                 call VectorPush
-                store @tmp
+                store tmp
                 if @tmp != 1
                     push -13
                     return
                 end
-                load @scratch
-                load @round
-                load @i
+                load scratch
+                load round
+                load i
                 add
                 push 251
                 umod
                 store t_byte
-                load @src
-                load @scratch
+                load src
+                load scratch
                 call VectorPush
-                store @tmp
+                store tmp
                 if @tmp != 1
                     push -14
                     return
                 end
-                load @i
+                load i
                 inc
-                store @i
+                store i
             end
-            load @dst
+            load dst
             push 8
             add
             load t_uint64
-            store @data0
-            load @src
+            store data0
+            load src
             push 8
             add
             load t_uint64
-            store @data1
-            load @dst
+            store data1
+            load dst
             call VectorPin
-            store @tmp
+            store tmp
             if @tmp != 1
                 push -15
                 return
             end
-            load @dst
+            load dst
             push 33
             call VectorReserve
-            store @tmp
+            store tmp
             if @tmp != 0
                 push -16
                 return
             end
-            load @dst
+            load dst
             push 0
             push 1
             call VectorErase
-            store @tmp
+            store tmp
             if @tmp != 0
                 push -16
                 return
             end
-            load @dst
+            load dst
             call VectorClear
-            store @tmp
+            store tmp
             if @tmp != 0
                 push -16
                 return
             end
-            load @dst
+            load dst
             call VectorDestroy
-            store @tmp
+            store tmp
             if @tmp != 0
                 push -16
                 return
             end
-            load @dst
+            load dst
             push 0
-            load @scratch
+            load scratch
             call VectorSet
-            store @tmp
+            store tmp
             if @tmp != 0
                 push -16
                 return
             end
-            load @round
+            load round
             push 8
             umod
-            store @tmp
+            store tmp
             if @tmp == 0
-                load @arena
-                load @data0
+                load arena
+                load data0
                 push 0
                 push 32
-                load @arena
-                load @data1
+                load arena
+                load data1
                 push 0
                 push 32
                 push 32
                 push 1000
-                load @buffer
+                load buffer
                 push 96
                 add
                 call Arena_Partial
-                store @status
+                store status
                 if @status != 2
                     push -17
                     return
                 end
-                load @arena
-                load @data0
+                load arena
+                load data0
                 call ArenaFind
-                store @node
-                load @node
+                store node
+                load node
                 push 24
                 add
                 load t_uint64
-                store @tmp
+                store tmp
                 if @tmp != 1
                     push -22
                     return
                 end
-                load @arena
-                load @data1
+                load arena
+                load data1
                 call ArenaFind
-                store @node
-                load @node
+                store node
+                load node
                 push 24
                 add
                 load t_uint64
-                store @tmp
+                store tmp
                 if @tmp != 0
                     push -23
                     return
                 end
                 push 0
-                store @i
+                store i
                 while @i < 32
-                    load @round
-                    load @i
+                    load round
+                    load i
                     add
                     push 251
                     umod
-                    store @byte
-                    load @data1
-                    load @i
+                    store byte
+                    load data1
+                    load i
                     add
                     load t_byte
-                    store @tmp
+                    store tmp
                     if @tmp != @byte
                         push -24
                         return
                     end
-                    load @data0
-                    load @i
+                    load data0
+                    load i
                     add
                     load t_byte
-                    store @tmp
+                    store tmp
                     if @tmp != 17
                         push -25
                         return
                     end
-                    load @i
+                    load i
                     inc
-                    store @i
+                    store i
                 end
-                load @faults
+                load faults
                 inc
-                store @faults
+                store faults
             end
-            load @round
+            load round
             push 32
             umod
-            store @tmp
+            store tmp
             if @tmp == 0
-                load @arena
-                load @data0
+                load arena
+                load data0
                 push 0
                 push 32
-                load @arena
-                load @data1
+                load arena
+                load data1
                 push 0
                 push 32
                 push 32
                 push 25
-                load @buffer
+                load buffer
                 push 96
                 add
                 call Arena_Spin
-                store @status
+                store status
                 if @status != 3
                     push -18
                     return
                 end
-                load @arena
-                load @data0
+                load arena
+                load data0
                 call ArenaFind
-                store @node
-                load @node
+                store node
+                load node
                 push 24
                 add
                 load t_uint64
-                store @tmp
+                store tmp
                 if @tmp != 1
                     push -22
                     return
                 end
-                load @arena
-                load @data1
+                load arena
+                load data1
                 call ArenaFind
-                store @node
-                load @node
+                store node
+                load node
                 push 24
                 add
                 load t_uint64
-                store @tmp
+                store tmp
                 if @tmp != 0
                     push -23
                     return
                 end
                 push 0
-                store @i
+                store i
                 while @i < 32
-                    load @round
-                    load @i
+                    load round
+                    load i
                     add
                     push 251
                     umod
-                    store @byte
-                    load @data1
-                    load @i
+                    store byte
+                    load data1
+                    load i
                     add
                     load t_byte
-                    store @tmp
+                    store tmp
                     if @tmp != @byte
                         push -24
                         return
                     end
-                    load @data0
-                    load @i
+                    load data0
+                    load i
                     add
                     load t_byte
-                    store @tmp
+                    store tmp
                     if @tmp != 17
                         push -25
                         return
                     end
-                    load @i
+                    load i
                     inc
-                    store @i
+                    store i
                 end
-                load @deadlines
+                load deadlines
                 inc
-                store @deadlines
+                store deadlines
             end
-            load @arena
-            load @data0
+            load arena
+            load data0
             push 0
             push 32
-            load @arena
-            load @data1
+            load arena
+            load data1
             push 0
             push 32
             push 32
             push 1000
-            load @buffer
+            load buffer
             push 96
             add
             call Arena_Copy
-            store @status
+            store status
             if @status != 0
                 push -19
                 return
             end
-            load @arena
-            load @data0
+            load arena
+            load data0
             call ArenaFind
-            store @node
-            load @node
+            store node
+            load node
             push 24
             add
             load t_uint64
-            store @tmp
+            store tmp
             if @tmp != 1
                 push -22
                 return
             end
-            load @arena
-            load @data1
+            load arena
+            load data1
             call ArenaFind
-            store @node
-            load @node
+            store node
+            load node
             push 24
             add
             load t_uint64
-            store @tmp
+            store tmp
             if @tmp != 0
                 push -23
                 return
             end
             push 0
-            store @i
+            store i
             while @i < 32
-                load @round
-                load @i
+                load round
+                load i
                 add
                 push 251
                 umod
-                store @byte
-                load @data1
-                load @i
+                store byte
+                load data1
+                load i
                 add
                 load t_byte
-                store @tmp
+                store tmp
                 if @tmp != @byte
                     push -24
                     return
                 end
-                load @data0
-                load @i
+                load data0
+                load i
                 add
                 load t_byte
-                store @tmp
+                store tmp
                 if @tmp != @byte
                     push -25
                     return
                 end
-                load @i
+                load i
                 inc
-                store @i
+                store i
             end
-            load @dst
+            load dst
             call VectorUnpin
-            store @tmp
+            store tmp
             if @tmp != 1
                 push -20
                 return
             end
-            load @dst
+            load dst
             push 33
             call VectorReserve
-            store @tmp
+            store tmp
             if @tmp != 1
                 push -21
                 return
             end
-            load @dst
+            load dst
             push 8
             add
             load t_uint64
-            store @data0
+            store data0
             push 0
-            store @i
+            store i
             while @i < 32
-                load @round
-                load @i
+                load round
+                load i
                 add
                 push 251
                 umod
-                store @byte
-                load @data1
-                load @i
+                store byte
+                load data1
+                load i
                 add
                 load t_byte
-                store @tmp
+                store tmp
                 if @tmp != @byte
                     push -24
                     return
                 end
-                load @data0
-                load @i
+                load data0
+                load i
                 add
                 load t_byte
-                store @tmp
+                store tmp
                 if @tmp != @byte
                     push -25
                     return
                 end
-                load @i
+                load i
                 inc
-                store @i
+                store i
             end
-            load @src
+            load src
             call VectorDestroy
-            store @tmp
+            store tmp
             if @tmp != 1
                 push -26
                 return
             end
-            load @dst
+            load dst
             call VectorDestroy
-            store @tmp
+            store tmp
             if @tmp != 1
                 push -26
                 return
             end
-            load @arena
+            load arena
             push 8
             add
             load t_uint64
-            store @tmp
+            store tmp
             if @tmp != 0
                 push -27
                 return
             end
-            load @round
+            load round
             inc
-            store @round
+            store round
         end
-        load @buffer
+        load buffer
         push 0
         add
-        load @round
+        load round
         store t_uint64
-        load @buffer
+        load buffer
         push 8
         add
-        load @faults
+        load faults
         store t_uint64
-        load @buffer
+        load buffer
         push 16
         add
-        load @deadlines
+        load deadlines
         store t_uint64
-        load @round
+        load round
         return
     }
 }

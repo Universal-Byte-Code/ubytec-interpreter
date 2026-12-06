@@ -6,7 +6,7 @@ using Xunit;
 namespace Ubytec.Tests;
 
 /// <summary>Assembles trusted compiler output and executes it with the host x64 ABI.</summary>
-internal static class NativeStack
+internal static partial class NativeStack
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void Entry(nint output);
@@ -84,12 +84,7 @@ internal static class NativeStack
                 CreateNoWindow = true
             };
             foreach (string arg in new[] { "-f", "bin", "-o", binary, source }) start.ArgumentList.Add(arg);
-            using (var process = Process.Start(start)!)
-            {
-                string error = process.StandardError.ReadToEnd();
-                Assert.True(process.WaitForExit(30000), "NASM did not finish.");
-                Assert.True(process.ExitCode == 0, error);
-            }
+            RunAssembler(start);
 
             byte[] code = File.ReadAllBytes(binary);
             nint executable = Allocate(code.Length);
@@ -213,12 +208,7 @@ internal static class NativeStack
                 CreateNoWindow = true
             };
             foreach (string arg in new[] { "-f", "bin", "-o", binary, source }) start.ArgumentList.Add(arg);
-            using (var process = Process.Start(start)!)
-            {
-                string error = process.StandardError.ReadToEnd();
-                Assert.True(process.WaitForExit(30000), "NASM did not finish.");
-                Assert.True(process.ExitCode == 0, error);
-            }
+            RunAssembler(start);
 
             byte[] code = File.ReadAllBytes(binary);
             nint executable = Allocate(code.Length);

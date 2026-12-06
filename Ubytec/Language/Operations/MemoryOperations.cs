@@ -13,19 +13,31 @@ public static class MemoryOperations
     /// <summary>Loads a raw address with optional storage type, or a named frame binding.</summary>
     public readonly record struct LOAD(string? VariableName = null, PrimitiveType? AccessType = null) : IOpCode, IOpCodeFactory
     {
+        /// <summary>Source-only computed designation operand.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public ScalarExpressionFragment? TargetExpression { get; init; }
+        /// <summary>Assigned core opcode byte for LOAD.</summary>
         public const byte OP = 0x50;
+        /// <summary>Opcode byte of the instruction.</summary>
         public byte OpCode => OP;
+        /// <summary>Construct the instruction from the supported source operand forms.</summary>
         public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
         {
             var type = ParseType(nameof(LOAD), variables, operands);
-            return new LOAD(type is null ? Symbol(tokens) : TypedTokens(tokens), type);
+            if (type is not null) return new LOAD(TypedTokens(tokens), type);
+            var (name, expression) = Target(tokens);
+            return new LOAD(name) { TargetExpression = expression };
         }
+        /// <summary>Emit the instruction through the native compilation path.</summary>
         public string Compile(CompilationScopes scopes)
         {
+            if (TargetExpression is not null)
+                throw new SyntaxException(0xBAD066, "Computed memory operands require a reference-capable execution profile.");
             if (VariableName is not null)
             {
                 if (AccessType is not null) throw new SyntaxException(0xBAD091, "Named LOAD already has a declared binding type.");
                 var binding = scopes.ResolveSymbol(VariableName);
+                _ = FunctionCode.BindingCellType(binding);
                 return binding.Register is { } register ? $"push {register}" : FunctionCode.Load(binding) + "\n  push rax";
             }
             var type = new UType(AccessType ?? PrimitiveType.UInt64);
@@ -48,15 +60,26 @@ public static class MemoryOperations
     /// <summary>Stores (address value --) with optional storage type, or a named binding.</summary>
     public readonly record struct STORE(string? VariableName = null, PrimitiveType? AccessType = null) : IOpCode, IOpCodeFactory
     {
+        /// <summary>Source-only computed designation operand.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public ScalarExpressionFragment? TargetExpression { get; init; }
+        /// <summary>Assigned core opcode byte for STORE.</summary>
         public const byte OP = 0x51;
+        /// <summary>Opcode byte of the instruction.</summary>
         public byte OpCode => OP;
+        /// <summary>Construct the instruction from the supported source operand forms.</summary>
         public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
         {
             var type = ParseType(nameof(STORE), variables, operands);
-            return new STORE(type is null ? Symbol(tokens) : TypedTokens(tokens), type);
+            if (type is not null) return new STORE(TypedTokens(tokens), type);
+            var (name, expression) = Target(tokens);
+            return new STORE(name) { TargetExpression = expression };
         }
+        /// <summary>Emit the instruction through the native compilation path.</summary>
         public string Compile(CompilationScopes scopes)
         {
+            if (TargetExpression is not null)
+                throw new SyntaxException(0xBAD066, "Computed memory operands require a reference-capable execution profile.");
             if (VariableName is not null)
             {
                 if (AccessType is not null) throw new SyntaxException(0xBAD092, "Named STORE already has a declared binding type.");
@@ -104,10 +127,21 @@ public static class MemoryOperations
         return null;
     }
 
-    private static string? Symbol(SyntaxToken[] tokens) => tokens.Length switch
+    private static (string? Name, ScalarExpressionFragment? Expression) Target(SyntaxToken[] tokens)
     {
-        0 or 1 => null,
-        2 => FunctionCode.Identifier(tokens[1].Source),
-        _ => throw new SyntaxException(0xBAD066, "LOAD/STORE expect at most one symbol name.")
-    };
+        if (tokens.Length <= 1) return (null, null);
+        var expression = ScalarExpressions.Parse(tokens[1..]);
+        if (expression is { Operator: "symbol", Value: { } name, Operands.Length: 0 })
+            return (FunctionCode.Identifier(name), null);
+        return (null, expression);
+    }
+
+    internal static ScalarExpressionFragment DesignationOperand(string? name,
+        PrimitiveType? accessType, ScalarExpressionFragment? expression)
+    {
+        if (accessType is not null || (name is null) == (expression is null))
+            throw new SyntaxException(0xBAD066, "Expected exactly one designation operand, not a raw address.");
+        return expression ?? new ScalarExpressionFragment("symbol", FunctionCode.Identifier(name!), [])
+            { Tokens = [] };
+    }
 }

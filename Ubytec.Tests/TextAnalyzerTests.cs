@@ -15,9 +15,9 @@ public class TextAnalyzerTests
         return
         }
         func TextSortDefault(t_uint64 words,t_uint64 scratch) -> t_uint64 {
-        load @words
+        load words
         fnaddr TextRecordCompare
-        load @scratch
+        load scratch
         call TextSort
         return
         }

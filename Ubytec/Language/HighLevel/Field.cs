@@ -5,14 +5,21 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.HighLevel
 {
-    public readonly struct Field : IUbytecHighLevelEntity
+    /// <summary>High-level field declaration with a declared type and optional initial value.</summary>
+    public readonly struct Field : IUbytecContextEntity
     {
+        /// <summary>Name of the declaration.</summary>
         public string Name { get; }
+        /// <summary>Optional declared initial value.</summary>
         public object? Value { get; }
+        /// <summary>Declared Ubytec type.</summary>
         public UType Type { get; }
+        /// <summary>Declared modifiers, subject to declaration validation.</summary>
         public TypeModifiers Modifiers { get; }
+        /// <summary>Identifier of the declaration or declaration context; not a dynamic runtime identity.</summary>
         public Guid ID { get; }
 
+        /// <summary>Construct and validate the field declaration.</summary>
         public Field(string name, UType type, Guid id, object? value, TypeModifiers modifiers = TypeModifiers.None)
         {
             Name = name;
@@ -23,6 +30,7 @@ namespace Ubytec.Language.HighLevel
             Validate();
         }
 
+        /// <summary>Validate field name and permitted declaration modifiers.</summary>
         public void Validate()
         {
             if (string.IsNullOrWhiteSpace(Name))
@@ -31,19 +39,17 @@ namespace Ubytec.Language.HighLevel
             if ((Modifiers & (TypeModifiers.Virtual | TypeModifiers.Override | TypeModifiers.Abstract | TypeModifiers.Sealed)) != 0)
                 throw new Exception($"Field '{Name}' cannot have modifiers: {Modifiers & (TypeModifiers.Virtual | TypeModifiers.Override | TypeModifiers.Abstract | TypeModifiers.Sealed)}");
 
-            if ((Modifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected |
-                              TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
-                throw new Exception($"Field '{Name}' cannot have more than one access modifier.");
+            DeclarationModifiers.ValidateExclusive(Modifiers, $"Field '{Name}'");
 
-            if ((Modifiers & (TypeModifiers.Global | TypeModifiers.Local)).CountSetBits() > 1)
-                throw new Exception($"Field '{Name}' cannot be both global and local.");
-
-            if (Modifiers.HasFlag(TypeModifiers.Const) && Modifiers.HasFlag(TypeModifiers.ReadOnly))
-                throw new Exception($"Field '{Name}' cannot be both const and readonly.");
+            DeclarationModifiers.ValidateMutability(Modifiers, $"Field '{Name}'");
         }
 
+        /// <summary>Emit the legacy NASM field storage declaration; rejects designation storage in this backend.</summary>
         public string Compile(CompilationScopes scopes)
         {
+            if (Type.DesignationDepth != 0)
+                throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD06A,
+                    "Designation field requires a reference-capable storage backend.");
             var label = $"{Name}_{ID}";
 
             if (Value is string s)

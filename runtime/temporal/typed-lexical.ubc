@@ -1,0 +1,231 @@
+module (name:"temporal_typed_lexical",version:"0.1",author:"Ubytec")
+{
+    // Private per-PC row: path offset, region end (exclusive, zero if
+    // not a region entry), iteration flag. Paths remain in immutable input.
+    func TemporalTypedLexicalRow(t_uint64 lexical,t_uint64 pc) -> t_uint64 => TemporalCellAddress(@lexical, @pc * 3)
+
+    func TemporalTypedPathContains(t_uint64 bytes,t_uint64 path,t_uint64 region) -> t_uint64
+    {
+        t_uint64 i = 0
+        while @i < TemporalAuthorityReadByte(@bytes, @path)
+            if TemporalReadU32(@bytes, @path + 1 + @i * 4) == @region
+                return 1
+            end
+            ++i
+        end
+        return 0
+    }
+
+    // Structural scan has already bounded all paths. Validate ancestry,
+    // contiguous region extent and binding/iteration owners independently.
+    func TemporalTypedLexicalBuild(t_uint64 bytes,t_uint64 row,t_uint64 lexical) -> t_uint64
+    {
+        local
+        {
+            t_uint64 count 0 t_uint64 cursor 0 t_uint64 iterations 0 t_uint64 iterationOffset 0
+            t_uint64 pc 0 t_uint64 i 0 t_uint64 j 0 t_uint64 depth 0 t_uint64 region 0
+            t_uint64 regionRow 0 t_uint64 regionPath 0 t_uint64 pathRow 0 t_uint64 owner 0
+        }
+        count = TemporalCellGet(@row, 4)
+        cursor = TemporalCellGet(@row, 6) + TemporalCellGet(@row, 1) * 4
+        iterations = TemporalReadU32(@bytes, @cursor)
+        iterationOffset = @cursor + 4
+        cursor = @iterationOffset + @iterations * 4
+        while @pc < @count
+            pathRow = TemporalTypedLexicalRow(@lexical, @pc)
+            call TemporalCellSet(@pathRow, 0, @cursor)
+            call TemporalCellSet(@pathRow, 1, 0)
+            call TemporalCellSet(@pathRow, 2, 0)
+            depth = TemporalAuthorityReadByte(@bytes, @cursor)
+            i = 0
+            while @i < @depth
+                region = TemporalReadU32(@bytes, @cursor + 1 + @i * 4)
+                regionRow = TemporalTypedLexicalRow(@lexical, @region)
+                if @region == @pc
+                    if @i + 1 != @depth
+                        return 0
+                    end
+                else
+                    if TemporalCellGet(@regionRow, 1) != @pc
+                        return 0
+                    end
+                    regionPath = TemporalCellGet(@regionRow, 0)
+                    if TemporalAuthorityReadByte(@bytes, @regionPath) != @i + 1
+                        return 0
+                    end
+                    j = 0
+                    while @j <= @i
+                        if TemporalReadU32(@bytes, @regionPath + 1 + @j * 4) != TemporalReadU32(@bytes, @cursor + 1 + @j * 4)
+                            return 0
+                        end
+                        ++j
+                    end
+                end
+                call TemporalCellSet(@regionRow, 1, @pc + 1)
+                ++i
+            end
+            cursor = @cursor + 1 + @depth * 4
+            ++pc
+        end
+        i = 0
+        while @i < @iterations
+            region = TemporalReadU32(@bytes, @iterationOffset + @i * 4)
+            regionRow = TemporalTypedLexicalRow(@lexical, @region)
+            if TemporalCellGet(@regionRow, 1) == 0
+                return 0
+            end
+            call TemporalCellSet(@regionRow, 2, 1)
+            ++i
+        end
+        i = 0
+        while @i < TemporalCellGet(@row, 1)
+            owner = TemporalReadU32(@bytes, TemporalCellGet(@row, 6) + @i * 4)
+            if @owner != 4294967295
+                if TemporalCellGet(TemporalTypedLexicalRow(@lexical, @owner), 1) == 0
+                    return 0
+                end
+            end
+            ++i
+        end
+        return 1
+    }
+
+    func TemporalTypedLexicalBlock(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 fn,t_uint64 region) -> t_uint64
+    {
+        if @region == 0
+            return 0
+        end
+        return TemporalTypedIdentity(@bytes, @length, TemporalTypedSite(@functions, @sites, @fn, @region - 1), TemporalCellGet(@types, 0)) == 2
+    }
+
+    // Retain common ancestry, except on iteration reentry. Enter only at
+    // the canonical region entry; BLOCK entry/exit must honor its contract.
+    func TemporalTypedLexicalEdge(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 fn,t_uint64 lexical,t_uint64 fromPc,t_uint64 toPc,t_uint64 completion) -> t_uint64
+    {
+        local
+        {
+            t_uint64 beforePath 0 t_uint64 afterPath 0 t_uint64 beforeDepth 0 t_uint64 afterDepth 0
+            t_uint64 retained 0 t_uint64 region 0 t_uint64 i 0 t_uint64 regionRow 0
+        }
+        beforePath = TemporalCellGet(TemporalTypedLexicalRow(@lexical, @fromPc), 0)
+        afterPath = TemporalCellGet(TemporalTypedLexicalRow(@lexical, @toPc), 0)
+        beforeDepth = TemporalAuthorityReadByte(@bytes, @beforePath)
+        afterDepth = TemporalAuthorityReadByte(@bytes, @afterPath)
+        while @retained < @beforeDepth && @retained < @afterDepth
+            region = TemporalReadU32(@bytes, @beforePath + 1 + @retained * 4)
+            if @region != TemporalReadU32(@bytes, @afterPath + 1 + @retained * 4)
+                break
+            end
+            if @region == @toPc && @toPc <= @fromPc && TemporalCellGet(TemporalTypedLexicalRow(@lexical, @region), 2) != 0
+                break
+            end
+            ++retained
+        end
+        i = @retained
+        while @i < @afterDepth
+            region = TemporalReadU32(@bytes, @afterPath + 1 + @i * 4)
+            if @region != @toPc
+                return 0
+            end
+            if TemporalTypedLexicalBlock(@bytes, @length, @types, @functions, @sites, @fn, @region) && @fromPc != @region - 1
+                return 0
+            end
+            ++i
+        end
+        i = @retained
+        while @i < @beforeDepth
+            region = TemporalReadU32(@bytes, @beforePath + 1 + @i * 4)
+            regionRow = TemporalTypedLexicalRow(@lexical, @region)
+            if TemporalTypedLexicalBlock(@bytes, @length, @types, @functions, @sites, @fn, @region) && @toPc == TemporalCellGet(@regionRow, 1) && @completion != @region - 1
+                return 0
+            end
+            ++i
+        end
+        return 1
+    }
+
+    func TemporalTypedLexicalVerify(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 fn,t_uint64 lexical) -> t_uint64
+    {
+        local
+        {
+            t_uint64 row 0 t_uint64 count 0 t_uint64 pc 0 t_uint64 offset 0 t_uint64 op 0
+            t_uint64 path 0 t_uint64 nextPath 0 t_uint64 depth 0 t_uint64 i 0 t_uint64 owner 0
+            t_uint64 target 0 t_uint64 completion 0 t_uint64 regionRow 0 t_uint64 cases 0
+        }
+        row = TemporalTypedFunctionRow(@functions, @fn)
+        count = TemporalCellGet(@row, 4)
+        if !TemporalTypedLexicalBuild(@bytes, @row, @lexical)
+            return 0
+        end
+        while @pc < @count
+            offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
+            op = TemporalTypedIdentity(@bytes, @length, @offset, TemporalCellGet(@types, 0))
+            path = TemporalCellGet(TemporalTypedLexicalRow(@lexical, @pc), 0)
+            if @op == 2
+                if @pc + 1 >= @count
+                    return 0
+                end
+                regionRow = TemporalTypedLexicalRow(@lexical, @pc + 1)
+                nextPath = TemporalCellGet(@regionRow, 0)
+                depth = TemporalAuthorityReadByte(@bytes, @path)
+                if TemporalCellGet(@regionRow, 1) == 0 || TemporalCellGet(@regionRow, 2) != 0 || TemporalAuthorityReadByte(@bytes, @nextPath) != @depth + 1
+                    return 0
+                end
+                i = 0
+                while @i < @depth
+                    if TemporalReadU32(@bytes, @path + 1 + @i * 4) != TemporalReadU32(@bytes, @nextPath + 1 + @i * 4)
+                        return 0
+                    end
+                    ++i
+                end
+                if TemporalReadU32(@bytes, @nextPath + 1 + @depth * 4) != @pc + 1
+                    return 0
+                end
+            end
+            completion = 4294967295
+            if @op == 262
+                completion = TemporalReadU32(@bytes, @offset + 7)
+                if @completion != 4294967295
+                    target = TemporalReadU32(@bytes, @offset + 3)
+                    if !TemporalTypedLexicalBlock(@bytes, @length, @types, @functions, @sites, @fn, @completion + 1) || !TemporalTypedPathContains(@bytes, @path, @completion + 1)
+                        return 0
+                    end
+                    if TemporalCellGet(TemporalTypedLexicalRow(@lexical, @completion + 1), 1) != @target
+                        return 0
+                    end
+                end
+            end
+            if @op == 261 || @op == 262
+                if !TemporalTypedLexicalEdge(@bytes, @length, @types, @functions, @sites, @fn, @lexical, @pc, TemporalReadU32(@bytes, @offset + 3), @completion)
+                    return 0
+                end
+            end
+            if @op == 11
+                if !TemporalTypedLexicalEdge(@bytes, @length, @types, @functions, @sites, @fn, @lexical, @pc, TemporalReadU32(@bytes, @offset + 1), @completion)
+                    return 0
+                end
+                cases = TemporalReadU32(@bytes, @offset + 5)
+                i = 0
+                while @i < @cases
+                    if !TemporalTypedLexicalEdge(@bytes, @length, @types, @functions, @sites, @fn, @lexical, @pc, TemporalReadU32(@bytes, @offset + 17 + @i * 12), @completion)
+                        return 0
+                    end
+                    ++i
+                end
+            end
+            if @op != 262 && @op != 9 && @op != 0 && @op != 11 && @pc + 1 < @count
+                if !TemporalTypedLexicalEdge(@bytes, @length, @types, @functions, @sites, @fn, @lexical, @pc, @pc + 1, 4294967295)
+                    return 0
+                end
+            end
+            if @op == 256 || @op == 258
+                owner = TemporalReadU32(@bytes, TemporalCellGet(@row, 6) + TemporalReadU32(@bytes, @offset + 3) * 4)
+                if @owner != 4294967295 && !TemporalTypedPathContains(@bytes, @path, @owner)
+                    return 0
+                end
+            end
+            ++pc
+        end
+        return 1
+    }
+}
