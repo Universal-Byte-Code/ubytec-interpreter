@@ -450,6 +450,60 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
         return 1
     }
 
+    // Exact persistent-prefix proof across binary carries. The forest
+    // lists newest blocks first; within a carry the older tree is left.
+    // Compare each prefix block with the aligned subtree of the longer
+    // forest. Only immutable node identity proves reuse, never a hash,
+    // a counter bound, or a guessed causal relation.
+    func TemporalTypedCausalHierarchyPrefix(t_uint64 arena,t_uint64 prefix,t_uint64 whole,t_uint64 prefixBlocks,t_uint64 wholeBlocks) -> t_uint64
+    {
+        local
+        {
+            t_uint64 target 0 t_uint64 tree 0 t_uint64 height 0
+            t_uint64 targetHeight 0 t_uint64 size 0 t_uint64 endBlock 0
+            t_uint64 middle 0 t_uint64 half 0 t_uint64 blockEnd 0
+        }
+        if @prefixBlocks > @wholeBlocks
+            return 0
+        end
+        endBlock = @wholeBlocks
+        while @prefix != 0
+            target = TemporalCellGet(@arena, @prefix + 1)
+            targetHeight = TemporalCellGet(@arena, @target + 1)
+            while @whole != 0
+                tree = TemporalCellGet(@arena, @whole + 1)
+                height = TemporalCellGet(@arena, @tree + 1)
+                size = 1UL << @height
+                if @prefixBlocks > @endBlock - @size
+                    break
+                end
+                endBlock = @endBlock - @size
+                whole = TemporalCellGet(@arena, @whole + 2)
+            end
+            if @whole == 0 || @height < @targetHeight
+                return 0
+            end
+            blockEnd = @endBlock
+            while @height > @targetHeight
+                half = 1UL << (@height - 1)
+                middle = @blockEnd - @half
+                if @prefixBlocks <= @middle
+                    tree = TemporalCellGet(@arena, @tree + 6)
+                    blockEnd = @middle
+                else
+                    tree = TemporalCellGet(@arena, @tree + 7)
+                end
+                --height
+            end
+            if @blockEnd != @prefixBlocks || @tree != @target
+                return 0
+            end
+            prefixBlocks = @prefixBlocks - (1UL << @targetHeight)
+            prefix = TemporalCellGet(@arena, @prefix + 2)
+        end
+        return @prefixBlocks == 0
+    }
+
     // Join same-arena histories. Returns root+1 (including empty), or
     // zero on rejection. No arena mutation on capacity/scratch failure.
     // Scratch contents are temporary even on failure. Shared suffixes
@@ -471,6 +525,17 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
         end
         if @rhs == @common
             return @lhs + 1
+        end
+        t_uint64 leftBlocks = TemporalTypedCausalHierarchyBlocks(@arena, @lhs)
+        t_uint64 rightBlocks = TemporalTypedCausalHierarchyBlocks(@arena, @rhs)
+        if @leftBlocks <= @rightBlocks
+            if TemporalTypedCausalHierarchyPrefix(@arena, @lhs, @rhs, @leftBlocks, @rightBlocks)
+                return @rhs + 1
+            end
+        else
+            if TemporalTypedCausalHierarchyPrefix(@arena, @rhs, @lhs, @rightBlocks, @leftBlocks)
+                return @lhs + 1
+            end
         end
         if @scratchExtent <= 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent)
             return 0

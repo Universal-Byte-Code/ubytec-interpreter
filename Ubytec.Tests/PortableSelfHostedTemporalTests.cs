@@ -9872,6 +9872,60 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalHierarchyProvesPersistentPrefixesAcrossCarries()
+    {
+        const int extent = 32768, count = 129, scratchCells = 1024;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), input = Marshal.AllocHGlobal(24),
+            scratch = Marshal.AllocHGlobal(scratchCells * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausalHierarchy" + name], args.AsSpan());
+            ulong Used() => Invoke("Used", Addr(arena), extent);
+            ulong Append(ulong root, ulong dimension, ulong tick)
+            {
+                Marshal.WriteInt64(input, unchecked((long)dimension));
+                Marshal.WriteInt64(input, 8, unchecked((long)dimension));
+                Marshal.WriteInt64(input, 16, unchecked((long)tick));
+                return Invoke("Append", Addr(arena), extent, root, Addr(input), 3, 1, 1, 0);
+            }
+            ulong Join(ulong lhs, ulong rhs, ulong cells = 0) =>
+                Invoke("Join", Addr(arena), extent, lhs, rhs, Addr(scratch), cells);
+            Assert.Equal(1UL, Invoke("Init", Addr(arena), extent));
+            var roots = new ulong[count + 1];
+            for (int i = 1; i <= count; i++)
+            {
+                roots[i] = Append(roots[i - 1], (ulong)(i % 7 + 1), (ulong)i);
+                Assert.NotEqual(0UL, roots[i]);
+            }
+            ulong used = Used();
+            for (int i = 0; i <= count; i++)
+            for (int j = i; j <= count; j++)
+            {
+                Assert.Equal(roots[j] + 1, Join(roots[i], roots[j]));
+                Assert.Equal(roots[j] + 1, Join(roots[j], roots[i]));
+            }
+            Assert.Equal(used, Used());
+            // Same length and identical counter geometry do not prove
+            // node identity. Different branch: fall back, never guess.
+            ulong fork = Append(roots[127], 3, 128);
+            Assert.NotEqual(roots[128], fork);
+            used = Used();
+            Assert.Equal(0UL, Join(fork, roots[129]));
+            Assert.Equal(used, Used());
+            ulong joined = Join(fork, roots[129], scratchCells);
+            Assert.NotEqual(0UL, joined);
+            ulong Counter(ulong root, ulong dimension) => Invoke("Counter",
+                Addr(arena), extent, root, dimension, Addr(scratch), 64);
+            for (ulong d = 1; d <= 7; d++)
+                Assert.Equal(Math.Max(Counter(fork, d), Counter(roots[129], d)), Counter(joined - 1, d));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeCausalHierarchyJoinsDivergentRootsWithoutCopyingSharedLeaves()
     {
         const int extent = 8192, scratchCells = 1024;
