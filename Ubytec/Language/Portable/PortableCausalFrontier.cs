@@ -53,6 +53,25 @@ internal sealed class PortableCausalFrontier(Guid session)
         maxima.Add(id);
     }
 
+    // The owner proves every intermediate occurrence is a fresh, contiguous
+    // local successor without any explicit incoming edge. Such a chain
+    // removes only its predecessor from the old frontier and contributes
+    // only its final event. The predecessor need not itself be maximal.
+    internal void AdvanceAdmittedLocalInterval(PortableRuntimeEventId first,
+        PortableRuntimeEventId previous, int count)
+    {
+        if (count <= 0 || session == Guid.Empty || first.Context.Session != session ||
+            first.Context != previous.Context || previous.Sequence == 0 ||
+            first.Sequence == 0 || previous.Sequence != first.Sequence - 1)
+            throw new InvalidDataException("Invalid local causal frontier interval.");
+        var last = new PortableRuntimeEventId(first.Context,
+            checked(first.Sequence + (ulong)(count - 1)));
+        if (maxima.Contains(first) || maxima.Contains(last))
+            throw new InvalidDataException("Duplicate local causal frontier interval.");
+        maxima.Remove(previous);
+        maxima.Add(last);
+    }
+
     // Hash iteration order is not a deterministic journal format.
     // Canonicalize only at the explicit observation boundary.
     internal PortableRuntimeEventId[] Snapshot() =>

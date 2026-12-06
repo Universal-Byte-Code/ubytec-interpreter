@@ -390,6 +390,34 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         LocalAdvanceHits++;
     }
 
+    // R4d: only Adaptive can skip the independent per-event oracle.
+    // The publication owner must prove an exact committed predecessor,
+    // a contiguous global and local interval, and canonical empty edges
+    // throughout. The local base after sequence two is already normalized.
+    internal bool TryPrepareLocalInterval(PortableRuntimeEventId first,
+        ulong firstCommit, PortableRuntimeEventId previous, ulong previousCommit, int count)
+    {
+        if (count <= 0) throw new ArgumentOutOfRangeException(nameof(count));
+        if (!TryPrepareLocalAdvance(first, firstCommit, previous, previousCommit))
+            return false;
+        _ = checked(committedCount + count);
+        _ = checked(first.Sequence + (ulong)(count - 1));
+        _ = checked(LocalAdvanceHits + count);
+        return true;
+    }
+
+    internal void AppendLocalInterval(PortableRuntimeEventId first,
+        ulong firstCommit, PortableRuntimeEventId previous, ulong previousCommit, int count)
+    {
+        if (!TryPrepareLocalInterval(first, firstCommit, previous, previousCommit, count))
+            throw new InvalidOperationException("Local causal interval requires the adaptive normalized base.");
+        int next = checked(committedCount + count);
+        long hits = checked(LocalAdvanceHits + count);
+        frontier.AdvanceAdmittedLocalInterval(first, previous, count);
+        committedCount = next;
+        LocalAdvanceHits = hits;
+    }
+
     internal Row Prepare(PortableAdmittedOrder order, PortableAdmittedOrder previous,
         PortableAdmittedOrder latest, Func<PortableRuntimeEventId, PortableAdmittedOrder> resolve)
     {
