@@ -642,6 +642,46 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         return @i
     }
 
+    // Private publication primitive for an already certified local extent.
+    // The exclusive coordinator must prove that every logical event has
+    // this context, a unit local predecessor/tick and no remote edges,
+    // and that execution, fuel, observation and journal policy permit it.
+    // This function checks the live causal tail, not that external proof.
+    // Never expose it as guest authority or as a journal acknowledgement.
+    func TemporalTypedMediumCausalAffinePublishExtent(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 expectedRoot,t_uint64 expectedContext,t_uint64 expectedTick,t_uint64 count) -> t_uint64
+    {
+        local
+        {
+            t_uint64 item 0 t_uint64 tickValue 0 t_uint64 delta 0
+            t_uint64 profile 0
+        }
+        if @count == 0 || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent)
+            return 0
+        end
+        profile = TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000
+        if (@profile != 0xC000_0000_0000_0000 && @profile != 0xE000_0000_0000_0000) || TemporalCellGet(@owner, 866) == 0 || @expectedOrdinal == 0 || TemporalCellGet(@owner, 2) != @expectedOrdinal || @count > 0xFFFF_FFFF_FFFF_FFFF - @expectedOrdinal
+            return 0
+        end
+        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1)
+        if @profile == 0xE000_0000_0000_0000 && TemporalCellGet(@item, 4) != 1
+            return 0
+        end
+        if @expectedContext == 0 || TemporalCellGet(@item, 0) != @expectedRoot || TemporalCellGet(@item, 1) != @expectedContext || TemporalCellGet(@item, 3) == 0 || TemporalCellGet(@item, 3) > @expectedOrdinal
+            return 0
+        end
+        tickValue = TemporalCellGet(@item, 2)
+        delta = @expectedOrdinal - TemporalCellGet(@item, 3)
+        if @tickValue == 0 || @delta > 0xFFFF_FFFF_FFFF_FFFF - @tickValue
+            return 0
+        end
+        tickValue = @tickValue + @delta
+        if @tickValue != @expectedTick || @count > 0xFFFF_FFFF_FFFF_FFFF - @tickValue
+            return 0
+        end
+        call TemporalCellSet(@owner, 2, @expectedOrdinal + @count)
+        return @count
+    }
+
     // Admit the longest exact unit-affine continuation of the current
     // tail. Every input row is authenticated by the private caller; this
     // proves the causal shape, not instruction execution or durability.
@@ -689,9 +729,9 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
             ++i
         end
         if @i != 0
-            call TemporalCellSet(@owner, 2, @published)
+            return TemporalTypedMediumCausalAffinePublishExtent(@owner, @ownerExtent, @arena, @extent, @published - @i, TemporalCellGet(@item, 0), @context, @sequence - @i, @i)
         end
-        return @i
+        return 0
     }
 
     // Continue an already admitted periodic segment without retraining.

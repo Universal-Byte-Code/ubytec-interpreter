@@ -267,6 +267,33 @@ public sealed partial class PortableSelfHostedTemporalTests
                             output(FormattableString.Invariant($"native-history-regional,{pattern},{events},{mode},{sample},{regionalNs:F1},{batchNs / regionalNs:F3}"));
                     }
 
+                    // Measure only publication of an already certified
+                    // local extent. Excludes certification, execution and
+                    // journal work; not a runtime throughput claim.
+                    if (mode == "affine" && pattern == "local")
+                    {
+                        Assert.Equal(1UL, runtime.Image.Invoke(Entry(initName), init.AsSpan()));
+                        project[4] = Addr(rows);
+                        Assert.NotEqual(0UL, runtime.Image.Invoke(projectEntry, project.AsSpan()));
+                        int publishEntry = Entry("MediumCausalAffinePublishExtent");
+                        ulong[] extentArgs = [Addr(owner), (ulong)ownerCells, Addr(arena), (ulong)arenaCells,
+                            1, 0, 1, 1, (ulong)(events - 1)];
+                        start = Stopwatch.GetTimestamp();
+                        ulong published = runtime.Image.Invoke(publishEntry, extentArgs.AsSpan());
+                        double publishNs = Elapsed(start, 1);
+                        Assert.Equal((ulong)(events - 1), published);
+                        Assert.Equal((ulong)events, Read(owner, 2));
+                        Assert.Equal(1UL, Read(owner, 866));
+                        Assert.Equal(2UL, Read(arena, 1));
+                        for (int i = 1; i <= events; i++)
+                        {
+                            counter[4] = (ulong)i; counter[5] = 1;
+                            Assert.Equal((ulong)i, runtime.Image.Invoke(counterEntry, counter.AsSpan()));
+                        }
+                        if (sample >= 0)
+                            output(FormattableString.Invariant($"native-history-certified-publication,{events},{sample},{publishNs:F1},{publishNs / (events - 1):F6}"));
+                    }
+
                     // Isolated adaptive detector: the private action only stages scratch.
                     // Compare a two-cycle hit and a cold miss on the identical five-row
                     // independent ring prefix, not a repeatedly mutated published state.
@@ -539,6 +566,69 @@ public sealed partial class PortableSelfHostedTemporalTests
                     Assert.Equal(directory, Read(owner, 866));
                     Assert.Equal(used, Read(arena, 1));
                 }
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(scratch); Marshal.FreeHGlobal(rows);
+            Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(owner);
+        }
+    }
+
+    [Fact]
+    public void NativeCertifiedAffineExtentRejectsStaleTailAndOverflow()
+    {
+        const int ownerCells = 1024, extent = 4096, scratchCells = 512;
+        var runtime = NativeRuntime.Value;
+        ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+        ulong Invoke(string name, params ulong[] args) =>
+            runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTyped" + name], args.AsSpan());
+        ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+        void Put(nint p, int i, ulong value) => Marshal.WriteInt64(p, i * 8, unchecked((long)value));
+        nint owner = 0, arena = 0, rows = 0, scratch = 0;
+        try
+        {
+            owner = Marshal.AllocHGlobal(ownerCells * 8);
+            arena = Marshal.AllocHGlobal(extent * 8);
+            rows = Marshal.AllocHGlobal(39 * 8);
+            scratch = Marshal.AllocHGlobal(scratchCells * 8);
+            foreach (bool adaptive in new[] { false, true })
+            {
+                string init = adaptive ? "MediumCausalCompactAdaptiveInit" : "MediumCausalCompactIntervalInit";
+                Assert.Equal(1UL, Invoke(init, Addr(owner), ownerCells, Addr(arena), extent, 2, 3));
+                ulong Publish(ulong ordinal, ulong root, ulong context, ulong tick, ulong count) =>
+                    Invoke("MediumCausalAffinePublishExtent", Addr(owner), ownerCells, Addr(arena), extent,
+                        ordinal, root, context, tick, count);
+                ulong Counter(ulong ordinal, ulong context) => Invoke("MediumCausalCompactCounter",
+                    Addr(owner), ownerCells, Addr(arena), extent, ordinal, context, Addr(scratch), scratchCells);
+                Assert.Equal(0UL, Publish(0, 0, 1, 0, 1));
+                for (int i = 0; i < 39; i++) Put(rows, i, 0);
+                Put(rows, 1, 1); Put(rows, 2, 1); Put(rows, 3, 1); Put(rows, 4, 1);
+                Assert.Equal(1UL, Invoke("MediumCausalCompactProject", Addr(owner), ownerCells,
+                    Addr(arena), extent, Addr(rows), 39, Addr(scratch), scratchCells));
+                foreach (var bad in new (ulong Ordinal, ulong Root, ulong Context, ulong Tick, ulong Count)[]
+                    { (0, 0, 1, 1, 1), (2, 0, 1, 1, 1), (1, 2, 1, 1, 1),
+                      (1, 0, 2, 1, 1), (1, 0, 1, 2, 1), (1, 0, 1, 1, 0),
+                      (1, 0, 1, 1, ulong.MaxValue) })
+                {
+                    Assert.Equal(0UL, Publish(bad.Ordinal, bad.Root, bad.Context, bad.Tick, bad.Count));
+                    Assert.Equal(1UL, Read(owner, 2));
+                    Assert.Equal(1UL, Read(owner, 866));
+                    Assert.Equal(2UL, Read(arena, 1));
+                }
+                // Synthetic trusted extent, deliberately not a scheduler
+                // receipt. Exercise the full ordinal range without rows.
+                Assert.Equal(ulong.MaxValue - 1, Publish(1, 0, 1, 1, ulong.MaxValue - 1));
+                foreach (ulong ordinal in new[] { 1UL, 2UL, 1_000_000_000UL, ulong.MaxValue - 1, ulong.MaxValue })
+                {
+                    Assert.Equal(ordinal, Counter(ordinal, 1));
+                    Assert.Equal(0UL, Counter(ordinal, 2));
+                }
+                Assert.Equal(0UL, Publish(1, 0, 1, 1, 1));
+                Assert.Equal(0UL, Publish(ulong.MaxValue, 0, 1, ulong.MaxValue, 1));
+                Assert.Equal(ulong.MaxValue, Read(owner, 2));
+                Assert.Equal(1UL, Read(owner, 866));
+                Assert.Equal(2UL, Read(arena, 1));
             }
         }
         finally
