@@ -943,3 +943,23 @@ publication is not admitted without external serialization. The legacy
 adaptive API remains a wrapper without a shared catalog. Tests cover
 scaled reuse across contexts, dense rejection reuse, independent
 thresholds, eviction, reset and exact fallback. CI pending.
+
+## SH-C2d4b: medium event causal projection owner
+
+An explicit exclusive owner binds an append-only causal arena, ordinal
+root directory, topology and shared meet catalogs, and adaptive meet
+handle to one lifetime. The medium projection resolves the five
+canonical predecessor edges through the owner directory, joins their
+immutable roots, validates the exact local predecessor/tick and
+publishes the new root only after success. Provisional arena cells
+are rolled back on rejection; published history and catalogs remain
+unchanged. MediumPagedCausal accepts the scheduler's resolved pending
+event window without executing or acknowledging the journal.
+Counter and meet query historical ordinals through the same owner.
+The current event path uses singleton hierarchy leaves; it does not
+yet coalesce active surfaces, use memo leaves automatically, replace
+the scalar scheduler clock, or coordinate journal acknowledgement
+and recovery. The explicit owner has a fixed root capacity and
+866-cell overhead. Tests exercise cross-context causal edges, historical
+queries, rejected events, pending-window preservation and reset.
+CI pending.

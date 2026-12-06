@@ -8543,6 +8543,67 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeMediumCausalOwnerProjectsResolvedEventsAndRollsBackRejectedHistory()
+    {
+        const int extent = 4096, ownerExtent = 882;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), owner = Marshal.AllocHGlobal(ownerExtent * 8),
+            window = Marshal.AllocHGlobal(39 * 5 * 8), control = Marshal.AllocHGlobal(20 * 8),
+            scratch = Marshal.AllocHGlobal(512 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTyped" + name], args.AsSpan());
+            void Put(nint p, int i, ulong value) => Marshal.WriteInt64(p, i * 8, unchecked((long)value));
+            ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+            void Row(int index, ulong context, ulong sequence, ulong prior, ulong remote = 0)
+            {
+                for (int i = 0; i < 39; i++) Put(window, index * 39 + i, 0);
+                Put(window, index * 39 + 1, context);
+                Put(window, index * 39 + 2, sequence);
+                Put(window, index * 39 + 3, (ulong)index + 1);
+                Put(window, index * 39 + 4, (ulong)index + 1);
+                Put(window, index * 39 + 13, prior);
+                Put(window, index * 39 + 12, remote);
+            }
+            ulong Project(ulong index, ulong cells = 512) => Invoke("MediumPagedCausal", Addr(control), 20, index, Addr(owner), ownerExtent, Addr(arena), extent, Addr(scratch), cells);
+            ulong Counter(ulong ordinal, ulong dimension) => Invoke("MediumCausalCounter", Addr(owner), ownerExtent, Addr(arena), extent, ordinal, dimension, Addr(scratch), 512);
+            ulong Used() => Invoke("CausalHierarchyUsed", Addr(arena), extent);
+            Assert.Equal(1UL, Invoke("MediumCausalOwnerInit", Addr(owner), ownerExtent, Addr(arena), extent, 16, 3));
+            for (int i = 0; i < 20; i++) Put(control, i, 0);
+            Put(control, 0, 5); Put(control, 1, 5); Put(control, 16, 1);
+            Put(control, 17, Addr(window)); Put(control, 18, 5);
+            Row(0, 1, 1, 0); Row(1, 2, 1, 0);
+            Row(2, 1, 2, 1, 2); Row(3, 2, 2, 2, 3);
+            Row(4, 1, 3, 3, 4);
+            Assert.Equal(0UL, Project(1)); Assert.Equal(2UL, Used());
+            for (ulong i = 0; i < 3; i++) Assert.NotEqual(0UL, Project(i));
+            Assert.Equal(3UL, Read(owner, 2));
+            Assert.Equal(1UL, Counter(1, 1)); Assert.Equal(0UL, Counter(1, 2));
+            Assert.Equal(2UL, Counter(3, 1)); Assert.Equal(1UL, Counter(3, 2));
+            ulong used = Used();
+            // The local predecessor is valid, but the remote edge
+            // refers to the current ordinal and must be rejected.
+            Row(3, 2, 2, 2, 4);
+            Assert.Equal(0UL, Project(3)); Assert.Equal(used, Used()); Assert.Equal(3UL, Read(owner, 2));
+            Row(3, 2, 2, 2, 3);
+            Assert.NotEqual(0UL, Project(3)); Assert.NotEqual(0UL, Project(4));
+            Assert.Equal(3UL, Counter(5, 1)); Assert.Equal(2UL, Counter(5, 2));
+            Assert.Equal(1UL, Counter(2, 2)); Assert.Equal(0UL, Counter(2, 1));
+            Assert.Equal(2UL, Invoke("MediumCausalMeet", Addr(owner), ownerExtent, Addr(arena), extent, 3, 5, 1, Addr(scratch), 512));
+            Assert.Equal(1UL, Invoke("MediumCausalMeet", Addr(owner), ownerExtent, Addr(arena), extent, 3, 5, 2, Addr(scratch), 512));
+            Assert.Equal(5UL, Read(control, 0)); Assert.Equal(5UL, Read(control, 1));
+            Assert.Equal(1UL, Read(control, 16)); Assert.Equal(5UL, Read(control, 18));
+            Assert.Equal(1UL, Invoke("MediumCausalOwnerInit", Addr(owner), ownerExtent, Addr(arena), extent, 16, 3));
+            Assert.Equal(0UL, Read(owner, 2)); Assert.Equal(2UL, Used());
+            Assert.Equal(0UL, Counter(5, 1));
+            Assert.Equal(0UL, Read(owner, 4)); Assert.Equal(0UL, Read(owner, 38 + 3));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(owner); Marshal.FreeHGlobal(window); Marshal.FreeHGlobal(control); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeCausalTopologySharedMeetCatalogReusesPlansWithoutSharingLocalProfiles()
     {
         const int extent = 16384;
