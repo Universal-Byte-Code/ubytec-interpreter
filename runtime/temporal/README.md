@@ -679,3 +679,13 @@ common GCD lattice; cardinality minus one handles the full 2^64 domain.
 Other joins return zero without modifying the output, requiring an exact
 composite or radix fallback. This is a conservative subset of the
 managed symbolic operations, not a complete hierarchical index.
+
+## SH-C2b: bounded symbolic max overlay
+
+The private composite stores up to eight packed lattice generators.
+A two-lattice join first tries an exact symbolic fusion and otherwise
+retains both. Queries take the maximum of overlapping generators, not
+the sum. Composite joins concatenate within the explicit budget; they
+do not yet implement managed multi-component fusion or collective
+coverage. Overflow returns a non-mutating fallback request, not loss
+of a generator. The hierarchical owner is still to be implemented.

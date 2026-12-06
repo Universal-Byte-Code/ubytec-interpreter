@@ -8543,6 +8543,60 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCompositePreservesIncompatibleOverlappingLattices()
+    {
+        const int extent=128;
+        var runtime=NativeRuntime.Value;
+        var buffers=new List<nint>();
+        nint Alloc(){nint p=Marshal.AllocHGlobal(extent*8);buffers.Add(p);return p;}
+        try
+        {
+            nint a=Alloc(),b=Alloc(),first=Alloc(),second=Alloc(),result=Alloc(),four=Alloc();
+            ulong Addr(nint p)=>unchecked((ulong)(nuint)p);
+            void Write(nint p,int i,ulong v)=>Marshal.WriteInt64(p,i*8,unchecked((long)v));
+            ulong Read(nint p,int i)=>unchecked((ulong)Marshal.ReadInt64(p,i*8));
+            ulong Invoke(string name,params ulong[] args)=>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausalComposite"+name],args.AsSpan());
+            var session=Guid.NewGuid();
+            PortableSymbolicCausalBoundary Put(nint p,ulong stride,ulong residue,ulong count,ulong value)
+            {
+                ulong[] cells=[stride,residue,1,0,count-1,value];
+                for(int i=0;i<cells.Length;i++)Write(p,i,cells[i]);
+                return PortableSymbolicCausalBoundary.Create(session,stride,residue,
+                    [new(0,count,value)]);
+            }
+            var x=Put(a,2,0,10000000,7);
+            var y=Put(b,3,0,10000000,11);
+            Assert.Equal(14UL,Invoke("Pair",Addr(a),6,Addr(b),6,Addr(first),extent));
+            Assert.Equal(2UL,Read(first,0));
+            Assert.Equal(1UL,Invoke("Validate",Addr(first),extent));
+            var expected=new PortableCompositeCausalBoundary(x)
+                .TryJoin(new PortableCompositeCausalBoundary(y))!.Value;
+            foreach(ulong d in Enumerable.Range(0,128).Select(i=>(ulong)i)
+                .Concat(new[]{19999998UL,29999997UL,30000000UL,ulong.MaxValue}))
+                Assert.Equal(expected.Counter(d),Invoke("CounterCore",Addr(first),d));
+            Assert.Equal(11UL,Invoke("CounterCore",Addr(first),6));
+            var u=Put(a,5,1,10000000,13);
+            var v=Put(b,7,2,10000000,17);
+            Assert.Equal(14UL,Invoke("Pair",Addr(a),6,Addr(b),6,Addr(second),extent));
+            Assert.Equal(26UL,Invoke("Join",Addr(first),extent,Addr(second),extent,Addr(result),extent));
+            Assert.Equal(1UL,Invoke("Validate",Addr(result),extent));
+            foreach(ulong d in Enumerable.Range(0,512).Select(i=>(ulong)i))
+                Assert.Equal(Math.Max(Math.Max(x.Counter(d),y.Counter(d)),Math.Max(u.Counter(d),v.Counter(d))),
+                    Invoke("CounterCore",Addr(result),d));
+            Assert.Equal(38UL,Invoke("Join",Addr(result),extent,Addr(first),extent,Addr(four),extent));
+            Assert.Equal(6UL,Read(four,0));
+            Assert.Equal(0UL,Invoke("Join",Addr(four),extent,Addr(result),extent,Addr(a),extent));
+            // Capacity and alias rejection leave output untouched.
+            Write(four,0,12345);
+            Assert.Equal(0UL,Invoke("Join",Addr(first),extent,Addr(second),extent,Addr(four),25));
+            Assert.Equal(12345UL,Read(four,0));
+            Assert.Equal(0UL,Invoke("Join",Addr(first),extent,Addr(second),extent,Addr(first),extent));
+        }
+        finally{foreach(nint p in buffers)Marshal.FreeHGlobal(p);}
+    }
+
+    [Fact]
     public void NativeSymbolicLatticeJoinsAndCoverageMatchManagedExactCounters()
     {
         const int extent = 64;

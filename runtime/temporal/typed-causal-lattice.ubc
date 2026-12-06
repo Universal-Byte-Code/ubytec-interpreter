@@ -156,9 +156,6 @@ module (name:"temporal_typed_causal_lattice",version:"0.1",author:"Ubytec")
     // Zero means retain both surfaces via the future composite fallback.
     func TemporalTypedCausalLatticeMergePair(t_uint64 lhs,t_uint64 rhs,t_uint64 output,t_uint64 extent) -> t_uint64
     {
-        if @extent < 6 || TemporalCellGet(@lhs, 2) != 1 || TemporalCellGet(@rhs, 2) != 1 || TemporalCellGet(@lhs, 5) != TemporalCellGet(@rhs, 5)
-            return 0
-        end
         local
         {
             t_uint64 sa 0 t_uint64 sb 0 t_uint64 ra 0 t_uint64 rb 0
@@ -166,6 +163,9 @@ module (name:"temporal_typed_causal_lattice",version:"0.1",author:"Ubytec")
             t_uint64 na 0 t_uint64 nb 0 t_uint64 divisor 0
             t_uint64 first 0 t_uint64 last 0 t_uint64 step 0 t_uint64 residue 0
         }
+        if @extent < 6 || TemporalCellGet(@lhs, 2) != 1 || TemporalCellGet(@rhs, 2) != 1 || TemporalCellGet(@lhs, 5) != TemporalCellGet(@rhs, 5)
+            return 0
+        end
         sa = TemporalCellGet(@lhs, 0)
         sb = TemporalCellGet(@rhs, 0)
         ra = TemporalCellGet(@lhs, 1)

@@ -7,14 +7,14 @@ module (name:"temporal_typed_causal_strips",version:"0.1",author:"Ubytec")
     // Session and immutable buffer ownership are established externally.
     func TemporalTypedCausalStripsValidate(t_uint64 strips,t_uint64 extent,t_uint64 count) -> t_uint64
     {
-        if !TemporalTypedVectorExtent(@strips, @extent) || @count > @extent / 3
-            return 0
-        end
         local
         {
             t_uint64 i 0 t_uint64 first 0 t_uint64 last 0
             t_uint64 counter 0 t_uint64 previous 0 t_uint64 previousCounter 0
         }
+        if !TemporalTypedVectorExtent(@strips, @extent) || @count > @extent / 3
+            return 0
+        end
         while @i < @count
             first = TemporalCellGet(@strips, @i * 3)
             last = TemporalCellGet(@strips, @i * 3 + 1)

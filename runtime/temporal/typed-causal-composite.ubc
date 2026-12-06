@@ -1,0 +1,160 @@
+module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
+{
+    // Private packed max-overlay of up to eight immutable lattice
+    // surfaces. Header: count, used cells. Then self-sized lattice
+    // records. No addresses embedded, no enumeration of coordinates.
+    // The session owner establishes identity and immutability.
+    func TemporalTypedCausalCompositeValidate(t_uint64 table,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 count 0 t_uint64 used 0 t_uint64 offset 2
+            t_uint64 i 0 t_uint64 part 0 t_uint64 cells 0
+        }
+        if !TemporalTypedVectorExtent(@table, @extent) || @extent < 2
+            return 0
+        end
+        count = TemporalCellGet(@table, 0)
+        used = TemporalCellGet(@table, 1)
+        if @count > 8 || @used < 2 || @used > @extent
+            return 0
+        end
+        while @i < @count
+            if @used - @offset < 3
+                return 0
+            end
+            part = TemporalCellAddress(@table, @offset)
+            if !TemporalTypedCausalLatticeValidate(@part, @used - @offset) || TemporalCellGet(@part, 2) == 0
+                return 0
+            end
+            cells = 3 + TemporalCellGet(@part, 2) * 3
+            offset = @offset + @cells
+            ++i
+        end
+        return @offset == @used
+    }
+
+    // Maximum, never sum: residue classes may overlap.
+    func TemporalTypedCausalCompositeCounterCore(t_uint64 table,t_uint64 dimension) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 offset 2 t_uint64 value 0
+            t_uint64 part 0 t_uint64 candidate 0
+        }
+        while @i < TemporalCellGet(@table, 0)
+            part = TemporalCellAddress(@table, @offset)
+            candidate = TemporalTypedCausalLatticeCounterCore(@part, @dimension)
+            if @candidate > @value
+                value = @candidate
+            end
+            offset = @offset + 3 + TemporalCellGet(@part, 2) * 3
+            ++i
+        end
+        return @value
+    }
+
+    func TemporalTypedCausalCompositeEmpty(t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedVectorExtent(@output, @extent) || @extent < 2
+            return 0
+        end
+        call TemporalCellSet(@output, 0, 0)
+        call TemporalCellSet(@output, 1, 2)
+        return 2
+    }
+
+    // Join two admitted symbolic surfaces. Prefer the exact lattice
+    // fusion when possible, otherwise retain both generators.
+    // On failure no destination cell is written.
+    func TemporalTypedCausalCompositePair(t_uint64 lhs,t_uint64 lhsExtent,t_uint64 rhs,t_uint64 rhsExtent,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 lc 0 t_uint64 rc 0 t_uint64 cells 0
+            t_uint64 used 0 t_uint64 count 0
+        }
+        if !TemporalTypedCausalLatticeValidate(@lhs, @lhsExtent) || !TemporalTypedCausalLatticeValidate(@rhs, @rhsExtent) || !TemporalTypedVectorExtent(@output, @outputExtent) || @outputExtent < 2 || !TemporalTypedJournalDisjoint(@output, @outputExtent, @lhs, @lhsExtent) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @rhs, @rhsExtent)
+            return 0
+        end
+        lc = TemporalCellGet(@lhs, 2)
+        rc = TemporalCellGet(@rhs, 2)
+        if @lc == 0 && @rc == 0
+            return TemporalTypedCausalCompositeEmpty(@output, @outputExtent)
+        end
+        if @outputExtent > 2
+            used = TemporalTypedCausalLatticeTryJoin(@lhs, @lhsExtent, @rhs, @rhsExtent, TemporalCellAddress(@output, 2), @outputExtent - 2)
+            if @used != 0
+                call TemporalCellSet(@output, 0, 1)
+                call TemporalCellSet(@output, 1, @used + 2)
+                return @used + 2
+            end
+        end
+        cells = 2
+        if @lc != 0
+            if 3 + @lc * 3 > @outputExtent - @cells
+                return 0
+            end
+            cells = @cells + 3 + @lc * 3
+        end
+        if @rc != 0
+            if 3 + @rc * 3 > @outputExtent - @cells
+                return 0
+            end
+            cells = @cells + 3 + @rc * 3
+        end
+        used = 2
+        if @lc != 0
+            used = @used + TemporalTypedCausalLatticeCopy(@lhs, TemporalCellAddress(@output, @used))
+            ++count
+        end
+        if @rc != 0
+            used = @used + TemporalTypedCausalLatticeCopy(@rhs, TemporalCellAddress(@output, @used))
+            ++count
+        end
+        call TemporalCellSet(@output, 0, @count)
+        call TemporalCellSet(@output, 1, @used)
+        return @used
+    }
+
+    // Bounded exact union of two composites. Identical immutable input
+    // may be copied once. Otherwise concatenate generators; the future
+    // hierarchy owns budget exhaustion. Never discard an unmatched part.
+    func TemporalTypedCausalCompositeJoin(t_uint64 lhs,t_uint64 lhsExtent,t_uint64 rhs,t_uint64 rhsExtent,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 lc 0 t_uint64 rc 0 t_uint64 lu 0 t_uint64 ru 0
+            t_uint64 i 0 t_uint64 used 0
+        }
+        if !TemporalTypedCausalCompositeValidate(@lhs, @lhsExtent) || !TemporalTypedCausalCompositeValidate(@rhs, @rhsExtent) || !TemporalTypedVectorExtent(@output, @outputExtent) || @outputExtent < 2 || !TemporalTypedJournalDisjoint(@output, @outputExtent, @lhs, @lhsExtent) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @rhs, @rhsExtent)
+            return 0
+        end
+        lc = TemporalCellGet(@lhs, 0)
+        rc = TemporalCellGet(@rhs, 0)
+        lu = TemporalCellGet(@lhs, 1)
+        ru = TemporalCellGet(@rhs, 1)
+        if @lhs == @rhs
+            rc = 0
+            ru = 2
+        end
+        if @lc + @rc > 8 || @lu > @outputExtent || @ru - 2 > @outputExtent - @lu
+            return 0
+        end
+        i = 2
+        while @i < @lu
+            call TemporalCellSet(@output, @i, TemporalCellGet(@lhs, @i))
+            ++i
+        end
+        i = 2
+        used = @lu
+        while @i < @ru
+            call TemporalCellSet(@output, @used, TemporalCellGet(@rhs, @i))
+            ++used
+            ++i
+        end
+        call TemporalCellSet(@output, 0, @lc + @rc)
+        call TemporalCellSet(@output, 1, @used)
+        return @used
+    }
+}
