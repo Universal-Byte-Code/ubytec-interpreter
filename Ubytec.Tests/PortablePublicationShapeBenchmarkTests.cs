@@ -241,6 +241,117 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void RepeatedJournalIntervalsPreserveMixedPagesAndCapturedPrefixes()
+    {
+        var pages = new PortableJournalPages<object>();
+        var scalar = new List<object>();
+        void Add(object value, int count)
+        {
+            pages.AddRepeated(value, count);
+            for (int i = 0; i < count; i++) scalar.Add(value);
+        }
+
+        for (int i = 0; i < 29; i++)
+        {
+            var value = new object();
+            pages.Add(value);
+            scalar.Add(value);
+        }
+        var initial = pages.CapturePrefix();
+        Add(new object(), 256);
+        Assert.Equal(31, pages.StoredReferences);
+        var first = pages.CapturePrefix();
+        Add(new object(), 400);
+        var ordinary = new object();
+        pages.Add(ordinary);
+        scalar.Add(ordinary);
+        Add(new object(), 97);
+        var second = pages.CapturePrefix();
+        Assert.True(pages.StoredReferences < 40);
+        for (int i = 0; i < scalar.Count; i++)
+        {
+            Assert.Same(scalar[i], pages[i]);
+            Assert.Same(scalar[i], second[i]);
+            if (i < first.Count) Assert.Same(scalar[i], first[i]);
+            if (i < initial.Count) Assert.Same(scalar[i], initial[i]);
+        }
+
+        foreach (int i in new[] { 0, 29, 255, 256, 284, 512, scalar.Count - 1 })
+        {
+            var replacement = new object();
+            pages[i] = replacement;
+            Assert.Same(replacement, pages[i]);
+            Assert.Same(scalar[i], second[i]);
+            if (i < first.Count) Assert.Same(scalar[i], first[i]);
+            if (i < initial.Count) Assert.Same(scalar[i], initial[i]);
+            scalar[i] = replacement;
+        }
+        // Growth after replacing a row in the partial run page.
+        Add(new object(), 300);
+        for (int i = 0; i < scalar.Count; i++) Assert.Same(scalar[i], pages[i]);
+        int previous = pages.Count;
+        pages.AddRepeated(new object(), 0);
+        Assert.Throws<ArgumentOutOfRangeException>(() => pages.AddRepeated(new object(), -1));
+        Assert.Throws<OverflowException>(() => pages.AddRepeated(new object(), int.MaxValue));
+        Assert.Equal(previous, pages.Count);
+        Assert.Throws<ArgumentOutOfRangeException>(() => pages[previous]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => first[first.Count]);
+    }
+
+    [Fact]
+    public void OrderJournalStoresVirtualSegmentsWithoutPerEventReferences()
+    {
+        var journal = new PortableEventPublication.OrderJournal();
+        var context = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new PortableTypedActivationSite(1, 1, 0, "test-artifact");
+        var expected = new List<PortablePublishedEvent>();
+        for (int i = 0; i < 29; i++)
+        {
+            var id = new PortableRuntimeEventId(context, (ulong)i + 1);
+            var row = new PortablePublishedEvent((ulong)i + 1, (ulong)i + 1, id,
+                null, null, null, null, new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield,
+                    (ulong)i + 1, 0, Array.Empty<PortableRuntimeEventId>()), PortableEventDomain.Semantic);
+            journal.Add(PortableAdmittedOrder.FromPublic(row));
+            expected.Add(row);
+        }
+        var segment = new PortableDeferredNopSegment(29, 256, new(context, 30), 30, 30, activation, 100);
+        journal.AddSegment(segment);
+        Assert.Equal(285, journal.Count);
+        Assert.Equal(31, journal.StoredReferences);
+        var snapshot = journal.CapturePrefix();
+        var next = new PortableDeferredNopSegment(285, 96, new(context, 286), 286, 286, activation, 500);
+        journal.AddSegment(next);
+        Assert.Equal(381, journal.Count);
+        Assert.Equal(32, journal.StoredReferences);
+        Assert.Throws<InvalidDataException>(() => journal.AddSegment(segment));
+        Assert.Equal(381, journal.Count);
+
+        for (int i = 29; i < journal.Count; i++)
+        {
+            var row = journal[i];
+            Assert.False(row.IsEventMaterialized);
+            Assert.Equal((ulong)i + 1, row.CommitSequence);
+            Assert.Equal((ulong)i + 1, row.Id.Sequence);
+            Assert.Equal((ulong)i + 1, row.LogicalTime);
+        }
+        for (int i = 0; i < journal.Count; i++)
+        {
+            var row = journal[i];
+            var value = i < 29 ? expected[i] : i < 285 ? segment.Read(i - 29) : next.Read(i - 285);
+            Assert.Same(value, row.PublicEvent);
+            if (i < snapshot.Count) Assert.Same(value, snapshot[i].PublicEvent);
+        }
+        var projection = journal[256].Materialize();
+        journal[256] = PortableAdmittedOrder.FromProjection(projection);
+        Assert.Same(projection, journal[256].Materialize());
+        Assert.False(snapshot[256].IsMaterialized);
+        Assert.Same(projection.PublicEvent, snapshot[256].PublicEvent);
+        Assert.Equal(285, snapshot.Count);
+        Assert.Throws<ArgumentOutOfRangeException>(() => snapshot[285]);
+        Assert.Same(next.Read(95), journal[380].PublicEvent);
+    }
+
+    [Fact]
     public void PagedJournalPreservesExactPositionsAcrossGrowthAndReplacement()
     {
         var pages = new PortableJournalPages<object>();
