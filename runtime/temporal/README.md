@@ -633,3 +633,18 @@ uses 24 bytes per occupied strip, even for the full dimension domain.
 No persistence, symbolic lattices, compressed radix fallback, or scheduler
 integration is claimed. C# radix operations remain the independent
 differential oracle.
+
+## SH-C1b: affine single-strip surfaces
+
+`typed-causal-affine.ubc` ports the nonempty single-strip case of the
+managed VBP7 affine surface algebra to a private 64-byte model. The row
+axis, inclusive dimension endpoints and counters are exact u64 values;
+signed-magnitude steps avoid truncation of full-width differences.
+Endpoint inequalities and division-based overflow guards prove the
+entire finite range before admission. Fit verifies every supplied
+original row before writing the descriptor. Reads and point queries
+are constant time, independent of the number of rows or dimensions.
+Empty, nonaffine and multi-strip rows require another representation.
+This is not yet a VBP7 wire codec, a durable archive, or scheduler
+integration. The native test compares against managed affine and
+radix operations and rejects a perturbed interior row.

@@ -1,0 +1,145 @@
+module (name:"temporal_typed_causal_affine",version:"0.1",author:"Ubytec")
+{
+    // Private nonempty single-strip affine surface. Eight u64 cells:
+    // row count, first, inclusive last, counter, negative-step bitmask,
+    // absolute first/last/counter steps. Signed magnitude preserves
+    // the full +/- (2^64-1) range without signed arithmetic or wrapping.
+    // The session and immutability belong to the admitting owner.
+    func TemporalTypedCausalAffineDelta(t_uint64 a,t_uint64 b) -> t_uint64
+    {
+        if @a > @b
+            return @a - @b
+        end
+        return @b - @a
+    }
+
+    // Division guard avoids even transient overflow in step * index.
+    func TemporalTypedCausalAffineCoordinateValid(t_uint64 origin,t_uint64 step,t_uint64 negative,t_uint64 index) -> t_uint64
+    {
+        if @step == 0
+            return @negative == 0
+        end
+        if @negative != 0
+            return @index <= @origin / @step
+        end
+        return @index <= (0xFFFF_FFFF_FFFF_FFFF - @origin) / @step
+    }
+
+    // Only after proof of the coordinate extent.
+    func TemporalTypedCausalAffineCoordinate(t_uint64 origin,t_uint64 step,t_uint64 negative,t_uint64 index) -> t_uint64
+    {
+        if @negative != 0
+            return @origin - @step * @index
+        end
+        return @origin + @step * @index
+    }
+
+    // All nonempty-row inequalities are linear. Validity at both ends
+    // of the finite row axis proves bounds for every intermediate row.
+    func TemporalTypedCausalAffineBounds(t_uint64 count,t_uint64 first,t_uint64 last,t_uint64 counter,t_uint64 signs,t_uint64 fs,t_uint64 ls,t_uint64 cs) -> t_uint64
+    {
+        if @count == 0 || @first > @last || @counter == 0 || @signs > 7
+            return 0
+        end
+        t_uint64 index = @count - 1
+        if !TemporalTypedCausalAffineCoordinateValid(@first, @fs, @signs & 1, @index) || !TemporalTypedCausalAffineCoordinateValid(@last, @ls, @signs & 2, @index) || !TemporalTypedCausalAffineCoordinateValid(@counter, @cs, @signs & 4, @index)
+            return 0
+        end
+        if @count == 1 && (@fs != 0 || @ls != 0 || @cs != 0)
+            return 0
+        end
+        return TemporalTypedCausalAffineCoordinate(@first, @fs, @signs & 1, @index) <= TemporalTypedCausalAffineCoordinate(@last, @ls, @signs & 2, @index) && TemporalTypedCausalAffineCoordinate(@counter, @cs, @signs & 4, @index) != 0
+    }
+
+    func TemporalTypedCausalAffineValidate(t_uint64 model,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedVectorExtent(@model, @extent) || @extent < 8
+            return 0
+        end
+        return TemporalTypedCausalAffineBounds(TemporalCellGet(@model, 0), TemporalCellGet(@model, 1), TemporalCellGet(@model, 2), TemporalCellGet(@model, 3), TemporalCellGet(@model, 4), TemporalCellGet(@model, 5), TemporalCellGet(@model, 6), TemporalCellGet(@model, 7))
+    }
+
+    // Infer a candidate from the first two actual rows, then compare
+    // every row. No extrapolation is admitted on a mere two-row fit.
+    // Input is one canonical nonempty inclusive strip per row.
+    // Failure leaves output untouched. This is a private representation,
+    // not the managed VBP7 wire encoder or a scheduler receipt.
+    func TemporalTypedCausalAffineFit(t_uint64 rows,t_uint64 extent,t_uint64 count,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if !TemporalTypedVectorExtent(@rows, @extent) || @count == 0 || @count > @extent / 3 || !TemporalTypedVectorExtent(@output, @outputExtent) || @outputExtent < 8 || !TemporalTypedJournalDisjoint(@rows, @extent, @output, @outputExtent)
+            return 0
+        end
+        local
+        {
+            t_uint64 first 0 t_uint64 last 0 t_uint64 counter 0
+            t_uint64 fs 0 t_uint64 ls 0 t_uint64 cs 0 t_uint64 signs 0
+            t_uint64 next 0 t_uint64 index 0
+        }
+        first = TemporalCellGet(@rows, 0)
+        last = TemporalCellGet(@rows, 1)
+        counter = TemporalCellGet(@rows, 2)
+        if @count > 1
+            next = TemporalCellGet(@rows, 3)
+            fs = TemporalTypedCausalAffineDelta(@first, @next)
+            if @next < @first
+                signs = @signs + 1
+            end
+            next = TemporalCellGet(@rows, 4)
+            ls = TemporalTypedCausalAffineDelta(@last, @next)
+            if @next < @last
+                signs = @signs + 2
+            end
+            next = TemporalCellGet(@rows, 5)
+            cs = TemporalTypedCausalAffineDelta(@counter, @next)
+            if @next < @counter
+                signs = @signs + 4
+            end
+        end
+        if !TemporalTypedCausalAffineBounds(@count, @first, @last, @counter, @signs, @fs, @ls, @cs)
+            return 0
+        end
+        while @index < @count
+            if TemporalCellGet(@rows, @index * 3) != TemporalTypedCausalAffineCoordinate(@first, @fs, @signs & 1, @index) || TemporalCellGet(@rows, @index * 3 + 1) != TemporalTypedCausalAffineCoordinate(@last, @ls, @signs & 2, @index) || TemporalCellGet(@rows, @index * 3 + 2) != TemporalTypedCausalAffineCoordinate(@counter, @cs, @signs & 4, @index)
+                return 0
+            end
+            ++index
+        end
+        call TemporalCellSet(@output, 0, @count)
+        call TemporalCellSet(@output, 1, @first)
+        call TemporalCellSet(@output, 2, @last)
+        call TemporalCellSet(@output, 3, @counter)
+        call TemporalCellSet(@output, 4, @signs)
+        call TemporalCellSet(@output, 5, @fs)
+        call TemporalCellSet(@output, 6, @ls)
+        call TemporalCellSet(@output, 7, @cs)
+        return 1
+    }
+
+    // Constant-time counter query on an admitted model. Zero outside
+    // the finite row extent or occupied dimension interval.
+    func TemporalTypedCausalAffineCounterCore(t_uint64 model,t_uint64 index,t_uint64 dimension) -> t_uint64
+    {
+        if @index >= TemporalCellGet(@model, 0)
+            return 0
+        end
+        t_uint64 signs = TemporalCellGet(@model, 4)
+        t_uint64 first = TemporalTypedCausalAffineCoordinate(TemporalCellGet(@model, 1), TemporalCellGet(@model, 5), @signs & 1, @index)
+        t_uint64 last = TemporalTypedCausalAffineCoordinate(TemporalCellGet(@model, 2), TemporalCellGet(@model, 6), @signs & 2, @index)
+        if @dimension < @first || @dimension > @last
+            return 0
+        end
+        return TemporalTypedCausalAffineCoordinate(TemporalCellGet(@model, 3), TemporalCellGet(@model, 7), @signs & 4, @index)
+    }
+
+    func TemporalTypedCausalAffineRow(t_uint64 model,t_uint64 extent,t_uint64 index,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if !TemporalTypedCausalAffineValidate(@model, @extent) || @index >= TemporalCellGet(@model, 0) || !TemporalTypedVectorExtent(@output, @outputExtent) || @outputExtent < 3 || !TemporalTypedJournalDisjoint(@model, @extent, @output, @outputExtent)
+            return 0
+        end
+        t_uint64 signs = TemporalCellGet(@model, 4)
+        call TemporalCellSet(@output, 0, TemporalTypedCausalAffineCoordinate(TemporalCellGet(@model, 1), TemporalCellGet(@model, 5), @signs & 1, @index))
+        call TemporalCellSet(@output, 1, TemporalTypedCausalAffineCoordinate(TemporalCellGet(@model, 2), TemporalCellGet(@model, 6), @signs & 2, @index))
+        call TemporalCellSet(@output, 2, TemporalTypedCausalAffineCoordinate(TemporalCellGet(@model, 3), TemporalCellGet(@model, 7), @signs & 4, @index))
+        return 1
+    }
+}

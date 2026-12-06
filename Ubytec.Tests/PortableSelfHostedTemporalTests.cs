@@ -8543,6 +8543,77 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeAffineSurfaceFitsEveryRowAndQueriesExactU64Coordinates()
+    {
+        const int rows = 128, extent = rows * 3;
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(extent), model = Alloc(9), output = Alloc(4);
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            void Write(nint p, int index, ulong bits) => Marshal.WriteInt64(p, index * 8, unchecked((long)bits));
+            ulong Read(nint p, int index) => unchecked((ulong)Marshal.ReadInt64(p, index * 8));
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausalAffine" + name], args.AsSpan());
+            var session = Guid.NewGuid();
+            Int128 end = (Int128)1 << 64;
+            var surfaces = new MediumJournalBoundaryArchive.AffineSurface[] {
+                new(1,2,1,0,1,0), // triangular history
+                new(1000,2000,1000,-2,-3,-5),
+                new(0,end,ulong.MaxValue,0,0,-1),
+                new(0,1000,1,2,-1,3)
+            };
+            foreach (var surface in surfaces)
+            {
+                var roots = new PortableCausalBoundary[rows];
+                for (int i = 0; i < rows; ++i)
+                {
+                    var r = surface.Row((ulong)i);
+                    Write(input,i*3,(ulong)r.Start);
+                    Write(input,i*3+1,(ulong)(r.End-1));
+                    Write(input,i*3+2,r.Counter);
+                    roots[i] = PortableCausalBoundary.FromUniformInterval(session,r);
+                }
+                Assert.Equal(surface, MediumJournalBoundaryArchive.FitAffineSurface(roots));
+                Write(model,8,12345);
+                Assert.Equal(1UL,Invoke("Fit",Addr(input),extent,rows,Addr(model),8));
+                Assert.Equal(1UL,Invoke("Validate",Addr(model),8));
+                Assert.Equal(12345UL,Read(model,8));
+                for (int i = 0; i < rows; ++i)
+                {
+                    var r = surface.Row((ulong)i);
+                    Assert.Equal(1UL,Invoke("Row",Addr(model),8,(ulong)i,Addr(output),3));
+                    Assert.Equal(r.Start,(UInt128)Read(output,0));
+                    Assert.Equal(r.End,(UInt128)Read(output,1)+1);
+                    Assert.Equal(r.Counter,Read(output,2));
+                    foreach (ulong dimension in new[] {0UL,(ulong)r.Start,(ulong)(r.End-1),ulong.MaxValue})
+                        Assert.Equal(roots[i].Counter(dimension),Invoke("CounterCore",Addr(model),(ulong)i,dimension));
+                }
+                var saved = Enumerable.Range(0,9).Select(i=>Read(model,i)).ToArray();
+                Write(input,3*79+2,Read(input,3*79+2)^1);
+                Assert.Equal(0UL,Invoke("Fit",Addr(input),extent,rows,Addr(model),8));
+                Assert.Equal(saved,Enumerable.Range(0,9).Select(i=>Read(model,i)).ToArray());
+                Assert.Equal(0UL,Invoke("Row",Addr(model),8,rows,Addr(output),3));
+            }
+            // One finite descriptor may represent ulong.MaxValue rows.
+            // This is a checked synthetic model, not an observed fit.
+            ulong[] huge = [ulong.MaxValue,0,0,1,0,0,1,0];
+            for(int i=0;i<huge.Length;i++) Write(model,i,huge[i]);
+            Assert.Equal(1UL,Invoke("Validate",Addr(model),8));
+            Assert.Equal(1UL,Invoke("CounterCore",Addr(model),ulong.MaxValue-1,ulong.MaxValue-1));
+            Assert.Equal(0UL,Invoke("CounterCore",Addr(model),ulong.MaxValue-1,ulong.MaxValue));
+            Write(model,6,2); // endpoint multiplication would overflow
+            Assert.Equal(0UL,Invoke("Validate",Addr(model),8));
+            Write(output,0,9876);
+            Assert.Equal(0UL,Invoke("Row",Addr(model),8,0,Addr(output),3));
+            Assert.Equal(9876UL,Read(output,0));
+        }
+        finally { foreach(nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
     public void NativeGeometricStripsMatchManagedRadixWithoutExpandingDimensions()
     {
         const int extent = 384;
