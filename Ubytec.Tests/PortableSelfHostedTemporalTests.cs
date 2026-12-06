@@ -4757,7 +4757,8 @@ public sealed partial class PortableSelfHostedTemporalTests
             nint control = Alloc(20), state = Alloc(11), scalarQueue = Alloc(12),
                 effect = Alloc(24), window = Alloc(39);
             Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
-            long Paged() => Invoke("TemporalTypedScheduleMediumPaged", Address(run), "67",
+            long fuelBudget = 67;
+            long Paged() => Invoke("TemporalTypedScheduleMediumPaged", Address(run), fuelBudget.ToString(),
                 Address(state), "11", Address(scalarQueue), "12", "1", Address(effect), "24",
                 Address(window), "39", Address(control), "20");
             long Ack(long ordinal) => Invoke("TemporalTypedMediumPagedAcknowledge", Address(control), "20", ordinal.ToString());
@@ -4859,8 +4860,8 @@ public sealed partial class PortableSelfHostedTemporalTests
             // Virtual publication uses constant scratch and reconstructs
             // every canonical row, including fuel and causal predecessor.
             nint descriptor = Alloc(234), reconstructed = Alloc(39);
-            long Virtual(long ordinal) => Invoke("TemporalTypedMediumExecuteAffinePairVirtual",
-                Address(control), "20", ordinal.ToString(), "128", Address(descriptor), "234");
+            long Virtual(long ordinal, long budget = 128) => Invoke("TemporalTypedMediumExecuteAffinePairVirtual",
+                Address(control), "20", ordinal.ToString(), budget.ToString(), Address(descriptor), "234");
             long VirtualAck(long ordinal) => Invoke("TemporalTypedMediumVirtualAcknowledge",
                 Address(control), "20", ordinal.ToString());
             long Row(int index) => Invoke("TemporalTypedMediumVirtualRow", Address(descriptor),
@@ -4972,6 +4973,70 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(scalarControl, virtualControl);
             Assert.Equal(scalarFrames, virtualFrames);
             ScalarTurn(68);
+
+            // Large observation window: bounded by real fuel, not by
+            // the 128-row materialized ABI. Same fixed scratch/segment.
+            fuelBudget = 1_000_000;
+            Assert.Equal(1L, Invoke("TemporalTypedMediumCausalCompactIntervalInit",
+                Address(causalOwner), "871", Address(causalArena), "4096", "1", "3"));
+            Assert.Equal(1L, Admit());
+            Assert.Equal(1L, Prepare());
+            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
+            Assert.Equal(5L, Paged());
+            Assert.Equal(1L, CatchUp());
+            Assert.Equal(1L, Ack(1));
+            for (int ordinal = 2; ordinal <= 3; ordinal++)
+            {
+                Assert.Equal(4L, Paged());
+                Assert.Equal(5L, Invoke("TemporalTypedMediumPagedResolve", Address(control), "20",
+                    Address(window), "0", "0", "0", "0"));
+                Assert.Equal(1L, CatchUp());
+                Assert.Equal(1L, Ack(ordinal));
+            }
+            long initialFuel = Marshal.ReadInt64(state, 8);
+            long largeCount = initialFuel / period * period;
+            Assert.True(largeCount > 999_000);
+            Assert.Equal(6L, Virtual(3, long.MaxValue));
+            Assert.Equal(largeCount, Marshal.ReadInt64(descriptor, 2 * 8));
+            long lastOrdinal = 3 + largeCount;
+            Assert.Equal(lastOrdinal, Marshal.ReadInt64(control, 8));
+            Assert.Equal(initialFuel - largeCount, Marshal.ReadInt64(state, 8));
+            Assert.Equal(1L, VirtualCatchUp());
+            Assert.Equal(1L, VirtualCatchUp());
+            Assert.Equal(1L, Marshal.ReadInt64(causalOwner, 866 * 8));
+            Assert.Equal(1L, ProviderPrepare());
+            Assert.Equal(largeCount, Marshal.ReadInt64(segment, 3 * 8));
+            Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogInit", Address(catalog), "9", "39", "4"));
+            Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogAppend", Address(catalog), "9", Address(segment), "14"));
+            Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogSeal", Address(catalog), "9"));
+            Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogFind", Address(catalog), "9", lastOrdinal.ToString(), Address(range), "3"));
+            Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogMatch", Address(range), Address(segment), "14", "39"));
+            foreach (long index in new[] { 0L, 7L, 8L, largeCount / 2, largeCount - 1 })
+            {
+                Assert.Equal(39L, Invoke("TemporalTypedJournalSegmentRead", Address(segment), "14",
+                    (4 + index).ToString(), Address(reconstructed), "39"));
+                Marshal.Copy(reconstructed, rebuilt, 0, 39);
+                var expectedRow = scalarRows.Skip((int)(index % period) * 39).Take(39).ToArray();
+                expectedRow[0] = 3 + index;
+                expectedRow[2] = expectedRow[3] = expectedRow[4] = 4 + index;
+                expectedRow[9] = initialFuel - index - 1;
+                expectedRow[13] = 3 + index;
+                Assert.Equal(expectedRow, rebuilt);
+                Assert.Equal(4 + index, Invoke("TemporalTypedMediumCausalCompactCounter", Address(causalOwner),
+                    "871", Address(causalArena), "4096", (4 + index).ToString(), "1", Address(causalScratch), "512"));
+            }
+            Assert.Equal(0L, Invoke("TemporalTypedJournalSegmentRead", Address(segment), "14",
+                (lastOrdinal + 1).ToString(), Address(reconstructed), "39"));
+            x = ulong.MaxValue; y = 17;
+            for (long i = 0; i < largeCount / period; i++)
+                (x, y) = (unchecked(33 * x + y), unchecked(y + 1));
+            Assert.Equal((unchecked((long)x), unchecked((long)y), 2L, 0L), ReadStack());
+            Marshal.Copy(request, evidence, 0, 12);
+            evidence[0] = 2; Marshal.Copy(evidence, 0, durable, 12);
+            Assert.Equal(1L, ProviderAck());
+            Assert.Equal(0L, Virtual(lastOrdinal, long.MaxValue)); // incomplete cycle at fuel cut
+            for (long ordinal = lastOrdinal + 1; ordinal <= lastOrdinal + initialFuel - largeCount; ordinal++)
+                ScalarTurn(ordinal);
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }

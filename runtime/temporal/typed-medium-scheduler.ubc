@@ -1370,10 +1370,10 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         t_uint64 prior = TemporalCellGet(@descriptor, 1)
         t_uint64 count = TemporalCellGet(@descriptor, 2)
         t_uint64 period = TemporalCellGet(@descriptor, 6)
-        if @prior == 0 || @count == 0 || @count > 128 || @period == 0 || @period > @count / 2 || @count % @period != 0
+        if @prior == 0 || @count == 0 || @count > 1_000_000 || @period == 0 || @period > 256 || @period > @count / 2 || @count % @period != 0
             return 0
         end
-        if @count > 0xFFFF_FFFF_FFFF_FFFF - @prior || TemporalCellGet(@descriptor, 3) == 0 || TemporalCellGet(@descriptor, 7) < @count || TemporalCellGet(@descriptor, 5) > 0xFFFF_FFFF_FFFF_FFFF - (@period - 1)
+        if @count > 0xFFFF_FFFF_FFFF_FFFF - @prior || TemporalCellGet(@descriptor, 3) == 0 || TemporalCellGet(@descriptor, 7) < @count || TemporalCellGet(@descriptor, 7) > 1_000_000 || TemporalCellGet(@descriptor, 5) > 0xFFFF_FFFF_FFFF_FFFF - (@period - 1)
             return 0
         end
         return 1
@@ -1437,7 +1437,10 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if @windowExtent < 234 || !TemporalTypedVectorExtent(@window, @windowExtent)
             return 0
         end
-        if @budget > 128
+        // Only the materialized ABI has a physical row-count ceiling.
+        // Virtual publication remains bounded by admitted fuel and the
+        // caller's observation budget, not the scratch buffer length.
+        if !@virtualMode && @budget > 128
             budget = 128
         end
         if !@virtualMode && @budget > @windowExtent / 39
@@ -1449,9 +1452,9 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         run = TemporalCellGet(@control, 5)
         receipt = TemporalCellGet(@run, 1)
-        cells = @limit * 39
-        if @virtualMode
-            cells = 234
+        cells = 234
+        if !@virtualMode
+            cells = @limit * 39
         end
         if !TemporalTypedMediumCheckpointOutput(@control, @window, @cells) || !TemporalTypedJournalDisjoint(@window, @cells, @run, 11) || !TemporalTypedJournalDisjoint(@window, @cells, @receipt, 18)
             return 0

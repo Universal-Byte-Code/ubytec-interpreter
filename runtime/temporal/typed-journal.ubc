@@ -410,7 +410,7 @@ module (name:"temporal_typed_journal",version:"0.1",author:"Ubytec")
         end
         t_uint64 first = TemporalCellGet(@descriptor, 0)
         t_uint64 count = TemporalCellGet(@descriptor, 1)
-        return @first > 1 && @count >= 2 && @count <= 128 && @count - 1 <= 0xFFFF_FFFF_FFFF_FFFF - @first
+        return @first > 1 && @count >= 2 && @count <= 1_000_000 && @count - 1 <= 0xFFFF_FFFF_FFFF_FFFF - @first
     }
 
     // Validate the entire ordered page before trusting it for binary
