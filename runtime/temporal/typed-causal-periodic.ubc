@@ -80,15 +80,15 @@ module (name:"temporal_typed_causal_periodic",version:"0.1",author:"Ubytec")
     // Equal adjacent strips are harmless here; fitted rows are canonical.
     func TemporalTypedCausalPeriodicValidate(t_uint64 table,t_uint64 extent) -> t_uint64
     {
-        if !TemporalTypedVectorExtent(@table, @extent) || @extent < 3
-            return 0
-        end
         local
         {
             t_uint64 count 0 t_uint64 period 0 t_uint64 strips 0 t_uint64 needed 0
             t_uint64 phase 0 t_uint64 strip 0 t_uint64 cycles 0 t_uint64 model 0
             t_uint64 previousFirstEnd 0 t_uint64 previousLastEnd 0 t_uint64 lastStart 0 t_uint64 signs 0
         }
+        if !TemporalTypedVectorExtent(@table, @extent) || @extent < 3
+            return 0
+        end
         count = TemporalCellGet(@table, 0)
         period = TemporalCellGet(@table, 1)
         strips = TemporalCellGet(@table, 2)
@@ -122,14 +122,14 @@ module (name:"temporal_typed_causal_periodic",version:"0.1",author:"Ubytec")
     // phase, no materialization or replay of other rows.
     func TemporalTypedCausalPeriodicCounterCore(t_uint64 table,t_uint64 index,t_uint64 dimension) -> t_uint64
     {
-        if @index >= TemporalCellGet(@table, 0)
-            return 0
-        end
         local
         {
             t_uint64 period 0 t_uint64 strips 0 t_uint64 phase 0 t_uint64 cycle 0
             t_uint64 lo 0 t_uint64 hi 0 t_uint64 mid 0 t_uint64 model 0 t_uint64 last 0
         }
+        if @index >= TemporalCellGet(@table, 0)
+            return 0
+        end
         period = TemporalCellGet(@table, 1)
         strips = TemporalCellGet(@table, 2)
         phase = @index % @period
