@@ -8543,6 +8543,74 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalTopologyDagInternsRelativeBranchesAcrossHistoricalPlacements()
+    {
+        const int extent = 4096;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), catalog = Marshal.AllocHGlobal(34 * 8),
+            input = Marshal.AllocHGlobal(16 * 8), scratch = Marshal.AllocHGlobal(128 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausal" + name], args.AsSpan());
+            ulong Read(nint p, ulong i) => unchecked((ulong)Marshal.ReadInt64(p, checked((int)i * 8)));
+            void Write(int i, ulong value) => Marshal.WriteInt64(input, i * 8, unchecked((long)value));
+            ulong Append(ulong root, ulong origin, ulong factor, ulong value)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    Write(i * 4, origin + factor * (ulong)(i * 3));
+                    Write(i * 4 + 1, origin + factor * (ulong)(i * 3 + 6));
+                    Write(i * 4 + 2, factor * 3);
+                    Write(i * 4 + 3, value + (ulong)i);
+                }
+                ulong next = Invoke("TopologyMemoAppend", Addr(arena), extent, root, Addr(input), 16, 4, Addr(catalog), 34, Addr(scratch), 128);
+                Assert.NotEqual(0UL, next);
+                return next;
+            }
+            ulong Tree(ulong root) => Read(arena, root + 1);
+            ulong Counter(ulong root, ulong d) => Invoke("HierarchyCounter", Addr(arena), extent, root, d, Addr(scratch), 128);
+            ulong Expected(ulong d, ulong origin, ulong factor, ulong value)
+            {
+                if (d < origin || (d - origin) % factor != 0) return 0;
+                ulong q = (d - origin) / factor, v = 0;
+                for (ulong i = 0; i < 4; i++)
+                    if (q >= i * 3 && q <= i * 3 + 6 && (q - i * 3) % 3 == 0) v = Math.Max(v, value + i);
+                return v;
+            }
+            Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), extent));
+            Assert.Equal(1UL, Invoke("TopologyMemoInit", Addr(catalog), 34));
+            ulong a = Append(0, 100, 1, 10), lhs = Append(a, 130, 1, 20);
+            ulong b = Append(0, 1000, 7, 30), rhs = Append(b, 1210, 7, 40);
+            Assert.Equal(1UL, Read(catalog, 0));
+            Assert.Equal(1UL, Read(catalog, 17));
+            Assert.Equal(6UL, Read(arena, Tree(lhs)));
+            Assert.Equal(6UL, Read(arena, Tree(rhs)));
+            Assert.Equal(Read(arena, Tree(lhs) + 9), Read(arena, Tree(rhs) + 9));
+            Assert.NotEqual(Tree(lhs), Tree(rhs));
+            ulong higher = Append(Append(lhs, 200, 1, 50), 230, 1, 60);
+            Assert.Equal(6UL, Read(arena, Tree(higher)));
+            Assert.Equal(2UL, Read(catalog, 17));
+            ulong merged = Invoke("HierarchyJoin", Addr(arena), extent, lhs, rhs, Addr(scratch), 128) - 1;
+            Assert.Equal(4UL, Invoke("HierarchyBlocks", Addr(arena), merged));
+            for (ulong d = 0; d < 1400; d++)
+            {
+                ulong l = Math.Max(Expected(d, 100, 1, 10), Expected(d, 130, 1, 20));
+                ulong rr = Math.Max(Expected(d, 1000, 7, 30), Expected(d, 1210, 7, 40));
+                Assert.Equal(l, Counter(lhs, d));
+                Assert.Equal(rr, Counter(rhs, d));
+                Assert.Equal(Math.Max(l, rr), Counter(merged, d));
+                Assert.Equal(Math.Max(l, Math.Max(Expected(d, 200, 1, 50), Expected(d, 230, 1, 60))), Counter(higher, d));
+            }
+            Assert.Equal(1UL, Invoke("TopologyMemoInit", Addr(catalog), 34));
+            Assert.Equal(20UL, Counter(lhs, 130));
+            Assert.Equal(40UL, Counter(rhs, 1210));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(catalog); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeCausalTopologyMemoSharesGeometryButNotValuesPlacementOrLeafIdentity()
     {
         const int extent = 4096;

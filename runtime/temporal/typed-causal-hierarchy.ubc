@@ -231,7 +231,7 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
                 min = TemporalCellGet(@arena, @tree + 2)
                 if @dimension >= @min && @dimension <= TemporalCellGet(@arena, @tree + 3) && TemporalCellGet(@arena, @tree + 4) > @known && (TemporalCellGet(@arena, @tree + 8) & @residueBit) != 0
                     modulus = TemporalCellGet(@arena, @tree + 5)
-                    if @modulus <= 1 || (@dimension - @min) % @modulus == 0
+                    if (@modulus <= 1 || (@dimension - @min) % @modulus == 0) && (TemporalCellGet(@arena, @tree) != 6 || TemporalTypedCausalTopologyDagMayContain(@arena, @tree, @dimension))
                         if TemporalCellGet(@arena, @tree) == 1
                             stride = TemporalCellGet(@arena, @tree + 7)
                             value = TemporalTypedCausalStripsCounterCore(TemporalCellAddress(@arena, @tree + 9), TemporalCellGet(@arena, @tree + 6), @dimension / @stride)
@@ -369,7 +369,7 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
             while @top != 0
                 --top
                 tree = TemporalCellGet(@scratch, @top)
-                if TemporalCellGet(@arena, @tree) != 2
+                if TemporalCellGet(@arena, @tree) != 2 && TemporalCellGet(@arena, @tree) != 6
                     if @mode == 0
                         if !TemporalTypedCausalHierarchyIdentity(@table, @slots, @tree, 1)
                             return 0xFFFF_FFFF_FFFF_FFFF

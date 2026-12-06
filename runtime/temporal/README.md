@@ -854,3 +854,20 @@ rotation is unchanged until owner/scheduler integration. This is
 leaf-plan memoization, not yet a full topology DAG or TJIT integration.
 The regression checks permuted, translated and scaled plans, distinct
 values, exact merged history, catalog reset and rejection. CI pending.
+
+## SH-C2d2: normalized branch topology DAG in the hierarchy
+
+An opt-in 34-cell catalog extends the leaf directory with sixteen
+branch plans. During memo-profile binomial carries, branches with
+memoized children can intern a geometry-only shape (child plan
+identities and relative affine edges). Absolute placement, child
+occurrences, causal ceiling, and identity remain in each immutable
+branch (tag 6). Normalized residue masks compose by affine image.
+Queries use this additional rejection certificate before ordinary
+exact occurrence traversal. Shared plans survive index reset.
+The ordinary carry allocation is reserved first; optional DAG cells
+use only surplus arena capacity. Ordinary and DAG branches intermix
+in persistent union. This stage does not yet memoize union-created
+carries, compile meet kernels, or integrate scheduler ownership.
+Tests cover scaled/translated branch reuse, two levels of DAG,
+historical roots, identity union and directory reset. CI pending.
