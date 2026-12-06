@@ -53,6 +53,28 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         return 1
     }
 
+    // Adaptive variable-period directory. Each live five-cell row
+    // stores base, dimension, initial tick, first ordinal, and
+    // period | (phaseIndex << 5). Cold singleton/affine rows use 1.
+    // Two observed exact cycles permit lossless suffix compaction.
+    func TemporalTypedMediumCausalCompactAdaptiveInit(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 capacity,t_uint64 threshold) -> t_uint64
+    {
+        if @ownerExtent < 867 || @capacity == 0 || @capacity > (@ownerExtent - 867) / 5
+            return 0
+        end
+        if !TemporalTypedMediumCausalOwnerInit(@owner, @ownerExtent, @arena, @extent, @capacity, @threshold)
+            return 0
+        end
+        call TemporalCellSet(@owner, 866, 0)
+        call TemporalCellSet(@owner, 3, @capacity | 0xE000_0000_0000_0000)
+        return 1
+    }
+
+    func TemporalTypedMediumCausalCompactIsAdaptive(t_uint64 owner) -> t_uint64
+    {
+        return (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) == 0xE000_0000_0000_0000
+    }
+
     func TemporalTypedMediumCausalCompactIsPeriodic(t_uint64 owner) -> t_uint64
     {
         return (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) == 0xA000_0000_0000_0000
@@ -60,13 +82,16 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
 
     func TemporalTypedMediumCausalCompactIsInterval(t_uint64 owner) -> t_uint64
     {
-        return (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) == 0xC000_0000_0000_0000 || TemporalTypedMediumCausalCompactIsPeriodic(@owner)
+        return (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) == 0xC000_0000_0000_0000 || TemporalTypedMediumCausalCompactIsPeriodic(@owner) || TemporalTypedMediumCausalCompactIsAdaptive(@owner)
     }
 
     func TemporalTypedMediumCausalCompactIntervalSlot(t_uint64 owner,t_uint64 index) -> t_uint64
     {
         if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
             return TemporalCellAddress(@owner, 868 + @index * TemporalCellGet(@owner, 867) * 4)
+        end
+        if TemporalTypedMediumCausalCompactIsAdaptive(@owner)
+            return TemporalCellAddress(@owner, 867 + @index * 5)
         end
         return TemporalCellAddress(@owner, 867 + @index * 4)
     }
@@ -84,6 +109,12 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         capacity = @marked & 0x1FFF_FFFF_FFFF_FFFF
         if (@marked & 0x8000_0000_0000_0000) == 0 || @capacity == 0 || TemporalCellGet(@owner, 0) != @arena || TemporalCellGet(@owner, 1) != @extent
             return 0
+        end
+        if TemporalTypedMediumCausalCompactIsAdaptive(@owner)
+            if @ownerExtent < 867 || @capacity > (@ownerExtent - 867) / 5 || TemporalCellGet(@owner, 866) > @capacity || TemporalCellGet(@owner, 866) > TemporalCellGet(@owner, 2) || (TemporalCellGet(@owner, 866) == 0 && TemporalCellGet(@owner, 2) != 0)
+                return 0
+            end
+            return @capacity
         end
         if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
             if @ownerExtent < 868
@@ -109,6 +140,13 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
 
     func TemporalTypedMediumCausalCompactPhase(t_uint64 owner,t_uint64 item,t_uint64 ordinal) -> t_uint64
     {
+        if TemporalTypedMediumCausalCompactIsAdaptive(@owner)
+            t_uint64 meta = TemporalCellGet(@item, 4)
+            t_uint64 phaseIndex = @meta / 32
+            t_uint64 start = TemporalCellGet(@item, 3) - @phaseIndex
+            t_uint64 first = @item - @phaseIndex * 40
+            return TemporalCellAddress(@first, ((@ordinal - @start) % (@meta & 31)) * 5)
+        end
         if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
             return TemporalCellAddress(@item, ((@ordinal - TemporalCellGet(@item, 3)) % TemporalCellGet(@owner, 867)) * 4)
         end
@@ -143,6 +181,9 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
 
     func TemporalTypedMediumCausalCompactTick(t_uint64 owner,t_uint64 binding,t_uint64 ordinal) -> t_uint64
     {
+        if TemporalTypedMediumCausalCompactIsAdaptive(@owner)
+            return TemporalCellGet(@binding, 2) + (@ordinal - TemporalCellGet(@binding, 3)) / (TemporalCellGet(@binding, 4) & 31)
+        end
         if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
             return TemporalCellGet(@binding, 2) + (@ordinal - TemporalCellGet(@binding, 3)) / TemporalCellGet(@owner, 867)
         end
@@ -202,6 +243,101 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         cycles = @distance / @period
         firstTick = TemporalCellGet(@binding, 2)
         return @cycles <= 0xFFFF_FFFF_FFFF_FFFF - @firstTick && @sequence == @firstTick + @cycles
+    }
+
+    // Return 0 for a new cold row, 1 for an exact tail extension,
+    // or period+1 for a verified two-cycle suffix compaction.
+    // The prospective incoming row participates in the proof, so
+    // promotion can succeed even when no free descriptor remains.
+    func TemporalTypedMediumCausalCompactAdaptiveAction(t_uint64 owner,t_uint64 root,t_uint64 context,t_uint64 sequence,t_uint64 residuals,t_uint64 ordinal) -> t_uint64
+    {
+        local
+        {
+            t_uint64 count 0 t_uint64 item 0 t_uint64 binding 0
+            t_uint64 period 2 t_uint64 startIndex 0 t_uint64 startOrdinal 0
+            t_uint64 i 0 t_uint64 a 0 t_uint64 b 0 t_uint64 tickValue 0 t_uint64 valid 0
+        }
+        count = TemporalCellGet(@owner, 866)
+        if @count == 0 || @residuals != 0
+            return 0
+        end
+        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @count - 1)
+        binding = TemporalTypedMediumCausalCompactPhase(@owner, @item, @ordinal)
+        if TemporalCellGet(@binding, 0) == @root && TemporalCellGet(@binding, 1) == @context
+            tickValue = TemporalCellGet(@binding, 2)
+            i = (@ordinal - TemporalCellGet(@binding, 3)) / (TemporalCellGet(@binding, 4) & 31)
+            if @i <= 0xFFFF_FFFF_FFFF_FFFF - @tickValue && @sequence == @tickValue + @i
+                return 1
+            end
+        end
+        // Only cold singleton rows may be rewritten. Every ordinal
+        // in the suffix must be individually represented, contiguous,
+        // and match the corresponding phase one cycle later.
+        if TemporalCellGet(@item, 4) != 1 || TemporalCellGet(@item, 3) != @ordinal - 1
+            return 0
+        end
+        while @period <= 16 && @count >= @period * 2 - 1
+            startIndex = @count - (@period * 2 - 1)
+            startOrdinal = @ordinal - (@period * 2 - 1)
+            valid = 1
+            i = 0
+            while @i < @period * 2 - 1
+                a = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @startIndex + @i)
+                if TemporalCellGet(@a, 4) != 1 || TemporalCellGet(@a, 3) != @startOrdinal + @i
+                    valid = 0
+                    break
+                end
+                ++i
+            end
+            if @valid != 0
+                i = 0
+                while @i < @period
+                    a = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @startIndex + @i)
+                    tickValue = TemporalCellGet(@a, 2)
+                    if @tickValue == 0xFFFF_FFFF_FFFF_FFFF
+                        valid = 0
+                        break
+                    end
+                    if @i + 1 == @period
+                        if TemporalCellGet(@a, 0) != @root || TemporalCellGet(@a, 1) != @context || @tickValue + 1 != @sequence
+                            valid = 0
+                        end
+                    else
+                        b = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @startIndex + @period + @i)
+                        if TemporalCellGet(@a, 0) != TemporalCellGet(@b, 0) || TemporalCellGet(@a, 1) != TemporalCellGet(@b, 1) || @tickValue + 1 != TemporalCellGet(@b, 2)
+                            valid = 0
+                        end
+                    end
+                    if @valid == 0
+                        break
+                    end
+                    ++i
+                end
+                if @valid != 0
+                    return @period + 1
+                end
+            end
+            ++period
+        end
+        return 0
+    }
+
+    // Exclusive owner; no raw binding pointer escapes the projection.
+    // The first cycle stays in place. Rewriting metadata and dropping
+    // redundant suffix rows preserves every published ordinal exactly.
+    func TemporalTypedMediumCausalCompactAdaptivePromote(t_uint64 owner,t_uint64 period) -> t_void
+    {
+        local
+        {
+            t_uint64 startIndex 0 t_uint64 i 0 t_uint64 binding 0
+        }
+        startIndex = TemporalCellGet(@owner, 866) - (@period * 2 - 1)
+        while @i < @period
+            binding = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @startIndex + @i)
+            call TemporalCellSet(@binding, 4, @period + @i * 32)
+            ++i
+        end
+        call TemporalCellSet(@owner, 866, @startIndex + @period)
     }
 
     // Private admitted historical binding. Counter is the exact max
@@ -329,11 +465,15 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         // Preflight descriptor capacity before the only append that
         // may publish memo entries. An append changes root identity.
         if @intervalProfile != 0
-            if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
-                extendTail = TemporalTypedMediumCausalCompactPeriodicAction(@owner, @root, @context, @sequence, @count, @ordinal)
+            if TemporalTypedMediumCausalCompactIsAdaptive(@owner)
+                extendTail = TemporalTypedMediumCausalCompactAdaptiveAction(@owner, @root, @context, @sequence, @count, @ordinal)
             else
-                if @count == 0
-                    extendTail = TemporalTypedMediumCausalCompactCanExtend(@owner, @root, @context, @sequence)
+                if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
+                    extendTail = TemporalTypedMediumCausalCompactPeriodicAction(@owner, @root, @context, @sequence, @count, @ordinal)
+                else
+                    if @count == 0
+                        extendTail = TemporalTypedMediumCausalCompactCanExtend(@owner, @root, @context, @sequence)
+                    end
                 end
             end
             if @extendTail == 0 && TemporalCellGet(@owner, 866) >= @capacity
@@ -355,8 +495,14 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
                 call TemporalCellSet(@binding, 1, @context)
                 call TemporalCellSet(@binding, 2, @sequence)
                 call TemporalCellSet(@binding, 3, @ordinal)
+                if TemporalTypedMediumCausalCompactIsAdaptive(@owner)
+                    call TemporalCellSet(@binding, 4, 1)
+                end
                 call TemporalCellSet(@owner, 866, TemporalCellGet(@owner, 866) + 1)
             else
+                if @extendTail >= 3
+                    call TemporalTypedMediumCausalCompactAdaptivePromote(@owner, @extendTail - 1)
+                end
                 if @extendTail == 2
                     binding = TemporalTypedMediumCausalCompactPhase(@owner, TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1), @ordinal)
                     call TemporalCellSet(@binding, 0, @root)

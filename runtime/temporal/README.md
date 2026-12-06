@@ -1020,3 +1020,24 @@ Regression covers 600 interleaved events in two segments, changed
 remote base, full-directory rejection/rollback, historical reads,
 meet and reset. No automatic period discovery or journal format
 change. CI pending.
+
+## SH-C2d4f: adaptive exact period discovery
+
+An opt-in variable-period directory uses five cells per live phase
+or cold affine row. A singleton suffix of two complete matching
+cycles (period 2..16) can be compacted into its first cycle, with
+exact base identity, dimension and unit-per-cycle tick checks.
+The prospective incoming row is included before capacity admission.
+The first-cycle metadata is rewritten only under exclusive owner
+custody, preserving the value of every previously published ordinal.
+A binary search over row starts followed by phase normalization
+resolves all historical bindings. Repeated tails extend without
+allocation; a mismatch opens a cold row and can learn another period.
+No speculative causal inference, no remote residual mutation before
+capacity proof. Worst-case irregular cost is 40 bytes per event;
+the 32-byte interval and 24-byte dense profiles remain available.
+Regression covers affine-to-periodic transitions, changes of period,
+capacity rejection, exact historical queries and promotion at capacity.
+Only contiguous cold singleton suffixes are recognized; general
+non-unit cycle strides and changing base geometry remain unsupported.
+CI pending.

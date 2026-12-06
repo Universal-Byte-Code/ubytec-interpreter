@@ -8543,6 +8543,71 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeMediumCompactAdaptiveDirectoryLearnsAndChangesExactPeriods()
+    {
+        const int extent = 4096, ownerExtent = 867 + 5 * 10;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), owner = Marshal.AllocHGlobal(ownerExtent * 8),
+            row = Marshal.AllocHGlobal(39 * 8), scratch = Marshal.AllocHGlobal(512 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTyped" + name], args.AsSpan());
+            void Put(int i, ulong value) => Marshal.WriteInt64(row, i * 8, unchecked((long)value));
+            ulong Read(int i) => unchecked((ulong)Marshal.ReadInt64(owner, i * 8));
+            ulong Used() => Invoke("CausalHierarchyUsed", Addr(arena), extent);
+            ulong[] heads = new ulong[6], ticks = new ulong[6];
+            var history = new List<(ulong Context, ulong Tick)>();
+            ulong Project(ulong context)
+            {
+                ulong ordinal = (ulong)history.Count + 1;
+                for (int i = 0; i < 39; i++) Put(i, 0);
+                Put(1, context); Put(2, ticks[context] + 1); Put(3, ordinal); Put(4, ordinal);
+                Put(13, heads[context]);
+                ulong result = Invoke("MediumCausalCompactProject", Addr(owner), ownerExtent, Addr(arena), extent, Addr(row), 39, Addr(scratch), 512);
+                if (result != 0)
+                {
+                    heads[context] = ordinal; ticks[context]++;
+                    history.Add((context, ticks[context]));
+                }
+                return result;
+            }
+            ulong Counter(ulong ordinal, ulong dimension) => Invoke("MediumCausalCompactCounter", Addr(owner), ownerExtent, Addr(arena), extent, ordinal, dimension, Addr(scratch), 512);
+            Assert.Equal(1UL, Invoke("MediumCausalCompactAdaptiveInit", Addr(owner), ownerExtent, Addr(arena), extent, 10, 3));
+            for (int i = 0; i < 100; i++) Assert.NotEqual(0UL, Project(1));
+            Assert.Equal(1UL, Read(866));
+            for (int i = 0; i < 300; i++) Assert.NotEqual(0UL, Project((ulong)(i % 3 + 2)));
+            Assert.Equal(4UL, Read(866)); Assert.Equal(3UL, Read(867 + 5 + 4));
+            for (int i = 0; i < 200; i++) Assert.NotEqual(0UL, Project((ulong)(i % 2 + 1)));
+            Assert.Equal(6UL, Read(866)); Assert.Equal(2UL, Read(867 + 4 * 5 + 4));
+            Assert.Equal(2UL, Used());
+            for (ulong i = 1; i <= (ulong)history.Count; i++)
+            {
+                var expected = history[(int)i - 1];
+                for (ulong d = 1; d <= 4; d++) Assert.Equal(d == expected.Context ? expected.Tick : 0UL, Counter(i, d));
+            }
+            // Irregular tail and capacity failure preserve history.
+            Assert.NotEqual(0UL, Project(5)); Assert.NotEqual(0UL, Project(4));
+            Assert.NotEqual(0UL, Project(3)); Assert.NotEqual(0UL, Project(5));
+            Assert.Equal(10UL, Read(866));
+            Assert.Equal(0UL, Project(2));
+            Assert.Equal(604UL, Read(2)); Assert.Equal(2UL, Used());
+            Assert.NotEqual(0UL, Project(5)); // affine extension at capacity
+            Assert.Equal(10UL, Read(866));
+            Assert.Equal(3UL, Counter(605, 5));
+            // Promotion may itself free capacity; incoming second cycle
+            // need not reserve an extra descriptor before verification.
+            Assert.Equal(1UL, Invoke("MediumCausalCompactAdaptiveInit", Addr(owner), ownerExtent, Addr(arena), extent, 3, 3));
+            Array.Clear(heads); Array.Clear(ticks); history.Clear();
+            for (int i = 0; i < 80; i++) Assert.NotEqual(0UL, Project((ulong)(i % 2 + 1)));
+            Assert.Equal(2UL, Read(866)); Assert.Equal(40UL, Counter(80, 2));
+            Assert.Equal(2UL, Used());
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(owner); Marshal.FreeHGlobal(row); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeMediumCompactCausalPeriodicPhasesCompressInterleavedHistoryExactly()
     {
         const int extent = 4096, ownerExtent = 868 + 2 * 3 * 4;
