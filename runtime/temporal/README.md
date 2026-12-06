@@ -1085,3 +1085,5 @@ The new combined scheduler is measured independently with equal
 ### Bidirectional parity consolidation
 
 The [runtime parity ledger](PARITY.md) is the P1/P2 closure worklist. Missing counterpart functionality in either runtime is in scope. General application performance optimization is subordinate to parity. The initial native conventional-module wire projection is a structural diagnostic only, never a guest admission receipt.
+
+The native `typed-module-link.ubc` structural resolver now projects explicit caller-local stub → provider-local function bindings from separate conventional v20 payloads, with exact descriptor comparisons across type directories. It does not authorize dispatch; whole-graph effect/provenance proof and residence lifecycle remain required.

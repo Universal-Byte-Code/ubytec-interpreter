@@ -20,6 +20,7 @@ library:sha256.ubc
 typed-admission.ubc
 typed-functions.ubc
 typed-module-wire.ubc
+typed-module-link.ubc
 typed-authority.ubc
 typed-flow.ubc
 typed-lexical.ubc
