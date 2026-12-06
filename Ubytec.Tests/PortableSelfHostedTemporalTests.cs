@@ -4854,19 +4854,22 @@ public sealed partial class PortableSelfHostedTemporalTests
                 // reuse without conflating it with larger virtual batches.
                 if (turns == 100_000)
                 {
-                    nint memo = Alloc(17);
+                    nint memo = Alloc(25);
                     int memoInit = Entry("MediumAffinePairMemoInit");
                     int memoEntry = Entry("MediumExecuteAffinePairVirtualMemo");
                     int directEntry = Entry("MediumExecuteAffinePairVirtual");
                     ulong[] direct = [Addr(control), 20, 0, 128, Addr(window), 234];
                     ulong[] cached = [.. direct, Addr(memo), 17UL];
-                    output("native-pair-memo,mode,sample,turns,windows,first_schedule_ns,mean_hot_schedule_ns,total_ns_per_window,hits");
+                    output("native-pair-memo,mode,sample,turns,windows,first_schedule_ns,mean_hot_schedule_ns,total_ns_per_window,hits,power_hits");
                     for (int sample = -1; sample < 5; sample++)
-                    for (int variant = 0; variant < 2; variant++)
+                    for (int variant = 0; variant < 3; variant++)
                     {
-                        bool useMemo = (variant + sample + 1) % 2 == 1;
+                        int mode = (variant + sample + 1) % 3;
+                        bool useMemo = mode != 0;
+                        ulong extent = mode == 2 ? 25UL : 17UL;
+                        cached[7] = extent;
                         Start(turns);
-                        Assert.Equal(1UL, Native(memoInit, [Addr(memo), 17]));
+                        Assert.Equal(1UL, Native(memoInit, [Addr(memo), extent]));
                         ulong current = 3, windows = 0;
                         double first = 0, hot = 0;
                         long start = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -4888,8 +4891,10 @@ public sealed partial class PortableSelfHostedTemporalTests
                         double total = Ns(start);
                         CheckState();
                         Assert.Equal(useMemo ? windows - 1 : 0, Read(memo, 16));
+                        ulong powerHits = mode == 2 ? Read(memo, 24) : 0;
+                        if (mode == 2) Assert.Equal(windows - 2, powerHits);
                         if (sample >= 0)
-                            output(FormattableString.Invariant($"native-pair-memo,{(useMemo ? "cached" : "uncached")},{sample},{turns},{windows},{first:F1},{hot / (windows - 1):F1},{total / windows:F1},{Read(memo, 16)}"));
+                            output(FormattableString.Invariant($"native-pair-memo,{(mode == 2 ? "powered" : useMemo ? "cached" : "uncached")},{sample},{turns},{windows},{first:F1},{hot / (windows - 1):F1},{total / windows:F1},{Read(memo, 16)},{powerHits}"));
                     }
                 }
 
@@ -5148,6 +5153,34 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(1L, InitMemo());
             Assert.Equal(0L, Marshal.ReadInt64(pairMemo));
             Assert.Equal(0L, Marshal.ReadInt64(pairMemo, 16 * 8));
+
+            // Exercise the same static certificate with repeated and
+            // changed exponents; values must never be memoized.
+            nint powerMemo = Alloc(25);
+            Start();
+            Assert.Equal(1L, Invoke("TemporalTypedMediumAffinePairMemoInit", Address(powerMemo), "25"));
+            int consumed = 0;
+            foreach (int budget in new[] { 16, 16, 32 })
+            {
+                long prior = 3 + consumed;
+                Assert.Equal(6L, Invoke("TemporalTypedMediumExecuteAffinePairVirtualMemo",
+                    Address(control), "20", prior.ToString(), budget.ToString(), Address(memoWindow), "234", Address(powerMemo), "25"));
+                Assert.Equal(consumed == 0 ? 0L : 1L, Marshal.ReadInt64(powerMemo, 24 * 8));
+                Assert.Equal((long)(budget / 8), Marshal.ReadInt64(powerMemo, 17 * 8));
+                for (int i = 0; i < budget; i++)
+                {
+                    Assert.Equal(1L, Invoke("TemporalTypedMediumVirtualRow", Address(memoWindow), "8",
+                        i.ToString(), Address(regional), "39"));
+                    Marshal.Copy(regional, memoRows, 0, 39);
+                    Assert.Equal(scalarRows.Skip((consumed + i) * 39).Take(39), memoRows);
+                }
+                consumed += budget;
+                Assert.Equal(scalarBits[consumed - 1], ReadStack());
+                Assert.Equal(1L, Invoke("TemporalTypedMediumVirtualAcknowledge", Address(control), "20", (3 + consumed).ToString()));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedMediumAffinePairMemoInit", Address(powerMemo), "25"));
+            Assert.Equal(0L, Marshal.ReadInt64(powerMemo, 17 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(powerMemo, 24 * 8));
 
             // Virtual publication uses constant scratch and reconstructs
             // every canonical row, including fuel and causal predecessor.
