@@ -4858,6 +4858,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                     int memoInit = Entry("MediumAffinePairMemoInit");
                     int memoEntry = Entry("MediumExecuteAffinePairVirtualMemo");
                     int fusedEntry = Entry("MediumExecuteAffinePairVirtualMemoFused");
+                    int rootEntry = Entry("MediumExecuteAffinePairVirtualMemoRoot");
                     int directEntry = Entry("MediumExecuteAffinePairVirtual");
                     int virtualMemoEntry = Entry("ScheduleMediumPagedVirtualMemo");
                     ulong[] virtualMemo = [.. virt, Addr(memo), 25UL];
@@ -4865,11 +4866,11 @@ public sealed partial class PortableSelfHostedTemporalTests
                     ulong[] cached = [.. direct, Addr(memo), 17UL];
                     output("native-pair-memo,mode,sample,turns,windows,first_schedule_ns,mean_hot_schedule_ns,total_ns_per_window,hits,power_hits");
                     for (int sample = -1; sample < 5; sample++)
-                    for (int variant = 0; variant < 6; variant++)
+                    for (int variant = 0; variant < 7; variant++)
                     {
-                        int mode = (variant + sample + 1) % 6;
-                        bool useMemo = mode is 1 or 2 or 3 or 5;
-                        bool usePower = mode is 2 or 3 or 5;
+                        int mode = (variant + sample + 1) % 7;
+                        bool useMemo = mode is 1 or 2 or 3 or 5 or 6;
+                        bool usePower = mode is 2 or 3 or 5 or 6;
                         ulong extent = usePower ? 25UL : 17UL;
                         cached[7] = extent;
                         Start(turns);
@@ -4887,6 +4888,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                             {
                                 4 => Native(virtualEntry, virt),
                                 5 => Native(virtualMemoEntry, virtualMemo),
+                                6 => Native(rootEntry, cached),
                                 _ => useMemo ? Native(mode == 3 ? fusedEntry : memoEntry, cached) : Native(directEntry, direct)
                             };
                             double scheduleNs = Ns(mark);
@@ -4905,7 +4907,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                         ulong powerHits = usePower ? Read(memo, 24) : 0;
                         if (usePower) Assert.Equal(windows - 2, powerHits);
                         if (sample >= 0)
-                            output(FormattableString.Invariant($"native-pair-memo,{(mode == 5 ? "scheduler-memo" : mode == 4 ? "scheduler" : mode == 3 ? "fused" : mode == 2 ? "powered" : useMemo ? "cached" : "uncached")},{sample},{turns},{windows},{first:F1},{hot / (windows - 1):F1},{total / windows:F1},{Read(memo, 16)},{powerHits}"));
+                            output(FormattableString.Invariant($"native-pair-memo,{(mode == 6 ? "root-fused" : mode == 5 ? "scheduler-memo" : mode == 4 ? "scheduler" : mode == 3 ? "fused" : mode == 2 ? "powered" : useMemo ? "cached" : "uncached")},{sample},{turns},{windows},{first:F1},{hot / (windows - 1):F1},{total / windows:F1},{Read(memo, 16)},{powerHits}"));
                     }
                 }
 
@@ -5165,6 +5167,38 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(0L, Marshal.ReadInt64(pairMemo));
             Assert.Equal(0L, Marshal.ReadInt64(pairMemo, 16 * 8));
 
+            // Compare the exact reference conjunction against its
+            // specialized root boundary before touching any live state.
+            Start();
+            long Prefix(long ordinal, int mode) => Invoke("TemporalTypedMediumCertifiedLocalPrefix",
+                Address(control), "20", ordinal.ToString(), "64", mode.ToString());
+            Assert.Equal(64L, Prefix(3, 3));
+            Assert.Equal(Prefix(3, 3), Prefix(3, 4));
+            foreach (int cell in new[] { 0, 1, 2, 3, 4, 9, 10, 13, 15, 16, 17, 18, 19 })
+            {
+                long original = Marshal.ReadInt64(control, cell * 8);
+                try
+                {
+                    foreach (long value in new long[] { 0, 1, 2, 3, 11, 24, 128, 1_000_001 })
+                    {
+                        Marshal.WriteInt64(control, cell * 8, value);
+                        Assert.Equal(Prefix(3, 3), Prefix(3, 4));
+                    }
+                }
+                finally { Marshal.WriteInt64(control, cell * 8, original); }
+            }
+            foreach (int cell in new[] { 5, 6, 7, 8, 14 })
+            {
+                long original = Marshal.ReadInt64(control, cell * 8);
+                try
+                {
+                    Marshal.WriteInt64(control, cell * 8, 0);
+                    Assert.Equal(0L, Prefix(3, 3));
+                    Assert.Equal(0L, Prefix(3, 4));
+                }
+                finally { Marshal.WriteInt64(control, cell * 8, original); }
+            }
+
             // Exercise the same static certificate with repeated and
             // changed exponents; values must never be memoized.
             nint powerMemo = Alloc(25);
@@ -5189,7 +5223,7 @@ public sealed partial class PortableSelfHostedTemporalTests
             foreach (int budget in new[] { 16, 16, 32 })
             {
                 long prior = 3 + consumed;
-                Assert.Equal(6L, Invoke("TemporalTypedMediumExecuteAffinePairVirtualMemoFused",
+                Assert.Equal(6L, Invoke("TemporalTypedMediumExecuteAffinePairVirtualMemoRoot",
                     Address(control), "20", prior.ToString(), budget.ToString(), Address(memoWindow), "234", Address(powerMemo), "25"));
                 Assert.Equal(consumed == 0 ? 0L : 1L, Marshal.ReadInt64(powerMemo, 24 * 8));
                 Assert.Equal((long)(budget / 8), Marshal.ReadInt64(powerMemo, 17 * 8));
