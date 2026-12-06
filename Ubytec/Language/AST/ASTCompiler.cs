@@ -39,7 +39,7 @@ namespace Ubytec.Language.AST
         /// </remarks>
         /// <summary>
         /// Parses a sequence of <see cref="SyntaxToken"/> instances into low-level <see cref="IOpCode"/> instructions.
-        /// <para>Tokenizes each source line, builds opcodes, and manages nested block structures
+        /// <para>Tokenizes logical statements, builds opcodes, and manages nested block structures
         /// (e.g., BLOCK, IF, ELSE, LOOP, WHILE, SWITCH) using a stack-based approach.</para>
         /// </summary>
         /// <param name="code">
@@ -58,25 +58,11 @@ namespace Ubytec.Language.AST
             // Holds the currently 'open' blocks or conditional structures
             Stack<IBlockOpCode> blockStack = new();
 
-            for (int y = 0; y < code.Length; y++)
+            foreach (var currLine in ReadStatements(code))
             {
-                var currToken = code[y];
+                var currToken = currLine[0];
                 IBlockOpCode? currentBlock = blockStack.Count > 0 ? blockStack.Peek() : null;
 
-                if (string.IsNullOrWhiteSpace(currToken.Source) || currToken.Scopes.DataSource.Any(s => s.StartsWith("comment.")) || currToken.Source == ";") continue;
-
-                var currLineIndex = currToken.Line;
-                var currLine = new List<SyntaxToken>();
-
-                int lineEnd = y;
-                while (lineEnd < code.Length && code[lineEnd].Line == currLineIndex)
-                {
-                    var token = code[lineEnd++];
-                    if (!string.IsNullOrWhiteSpace(token.Source) && token.Source != ";" &&
-                        !token.Scopes.DataSource.Any(s => s.StartsWith("comment.")))
-                        currLine.Add(token);
-                }
-                y = lineEnd - 1;
                 // Preserve PUSH's legacy literal/byte-list syntax. Rich expressions
                 // use the same parser as IF/WHILE and retain the source fragment.
                 // Resolve the instruction head before choosing any core-only source form.
@@ -331,6 +317,85 @@ namespace Ubytec.Language.AST
             return [.. opCodes];
         }
 
+        // Physical newlines delimit complete legacy instructions, not incomplete
+        // expressions. Use exactly the same logical statements for parsing and
+        // AST source attribution; never rewrite the tokens' physical coordinates.
+        private static IEnumerable<List<SyntaxToken>> ReadStatements(SyntaxToken[] code)
+        {
+            int index = 0;
+            while (index < code.Length)
+            {
+                var statement = ReadStatement(code, ref index);
+                if (statement.Count != 0) yield return statement;
+            }
+        }
+
+        internal static List<SyntaxToken> ReadStatement(SyntaxToken[] code, ref int index, bool inlineReturn = false)
+        {
+            var statement = new List<SyntaxToken>();
+            int depth = 0;
+            int line = -1;
+            while (index < code.Length)
+            {
+                var token = code[index];
+                if (inlineReturn && token.Source == "}") break;
+                if (string.IsNullOrWhiteSpace(token.Source) ||
+                    token.Scopes.DataSource.Any(scope => scope.StartsWith("comment.")))
+                {
+                    index++;
+                    continue;
+                }
+
+                if (statement.Count != 0 && token.Line != line &&
+                    depth == 0 && !NeedsContinuation(statement[^1]))
+                    break;
+
+                index++;
+                if (token.Source == ";") break;
+                bool quoted = token.Scopes.DataSource.Any(scope => scope.StartsWith("string.") ||
+                    scope.StartsWith("constant.character")) || ScalarLiterals.IsCharacter(token.Source);
+                if (inlineReturn && !quoted)
+                {
+                    // TextMate may attach a terminator to a reference token.
+                    int separator = token.Source.IndexOf(';');
+                    if (separator >= 0)
+                    {
+                        if (!string.IsNullOrWhiteSpace(token.Source[(separator + 1)..]))
+                            throw new FormatException("Unexpected text after inline return terminator.");
+                        if (separator != 0)
+                            statement.Add(new SyntaxToken(token.Source[..separator], token.Line,
+                                token.StartColumn, token.StartColumn + separator, [.. token.Scopes.DataSource]));
+                        break;
+                    }
+                }
+                statement.Add(token);
+                line = token.Line;
+                if (!quoted)
+                    foreach (char ch in token.Source)
+                    {
+                        if (ch is '(' or '[') depth++;
+                        else if (ch is ')' or ']') depth = Math.Max(0, depth - 1);
+                    }
+            }
+            return statement;
+        }
+
+        private static bool NeedsContinuation(SyntaxToken token)
+        {
+            if (token.Scopes.Helper.IsStorageType ||
+                token.Scopes.DataSource.Any(scope => scope.StartsWith("string.") ||
+                    scope.StartsWith("constant.character")) || ScalarLiterals.IsCharacter(token.Source))
+                return false;
+            // Do not treat postfix ++/-- or a compact authority suffix ending
+            // in '>' as an unfinished expression.
+            string source = token.Source.TrimEnd();
+            if (source.EndsWith("++", StringComparison.Ordinal) ||
+                source.EndsWith("--", StringComparison.Ordinal)) return false;
+            return source is "=" or "+" or "-" or "*" or "/" or "%" or "&" or "|" or "^" or
+                "&&" or "||" or "==" or "!=" or "<=" or ">=" or "<" or "<<" or ">>" or "<<<" or ">>>" or
+                "," or "." or "!" or "@" or "using";
+        }
+
         /// <summary>
         /// Processes a single operand token, classifying it (numeric literal, type token, operator, etc.)
         /// and enqueues the corresponding value(s) into the instruction operand queue.
@@ -491,15 +556,13 @@ namespace Ubytec.Language.AST
             active.Push(container);
             var elseSeen = new HashSet<SyntaxNode>();
             var errors = new List<CompileSyntaxError>();
-            var rows = tokens.Where(t => !string.IsNullOrWhiteSpace(t.Source) &&
-                    !t.Scopes.DataSource.Any(s => s.StartsWith("comment.")))
-                .GroupBy(t => t.Line).OrderBy(x => x.Key).ToArray();
+            var rows = ReadStatements(tokens).ToArray();
 
             for (int i = 0; i < opCodes.Length; i++)
             {
                 var op = opCodes[i];
-                int row = i < rows.Length ? rows[i].Key : i + 1;
-                var node = new SyntaxNode(op) { Children = [], Tokens = i < rows.Length ? rows[i].ToList() : [] };
+                int row = i < rows.Length ? rows[i][0].Line : i + 1;
+                var node = new SyntaxNode(op) { Children = [], Tokens = i < rows.Length ? rows[i] : [] };
                 if (op is END)
                 {
                     if (active.Count == 1)
