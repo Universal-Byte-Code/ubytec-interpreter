@@ -4490,23 +4490,33 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Accept(2);
             }
             output("native-affine-scheduler,turns,mode,sample,ns_per_turn,windows,scalar_resolutions,max_window,logical_history_bytes");
+            output("native-affine-scheduler-phases,turns,mode,sample,total_ns_per_turn,schedule_ns_per_turn,resolve_ns_per_turn,causal_ns_per_turn,ack_ns_per_turn,unattributed_ns_per_turn,windows,scalar_resolutions");
             foreach (int turns in new[] { 4092, 16380 })
             {
                 ulong expected = ulong.MaxValue;
                 for (int i = 0; i < turns / 6; i++) expected = unchecked(expected * 3 + 8);
+                // Separate uninstrumented throughput and instrumented
+                // phase passes. Never subtract guessed timer overhead.
+                for (int phasePass = 0; phasePass < 2; phasePass++)
                 for (int sample = -1; sample < 3; sample++)
                 for (int variant = 0; variant < 2; variant++)
                 {
                     bool useRegional = (variant + sample + 1) % 2 == 1;
                     Start(turns);
                     ulong current = 2, windows = 0, resolutions = 0, maxWindow = 0;
+                    long scheduleTicks = 0, resolveTicks = 0, causalTicks = 0, ackTicks = 0;
+                    bool profile = phasePass != 0;
                     long start = System.Diagnostics.Stopwatch.GetTimestamp();
                     while (current < (ulong)turns + 2)
                     {
+                        long mark = profile ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                         ulong status = useRegional ? Native(regionalEntry, regional) : Native(scalarEntry, scalar);
+                        if (profile) scheduleTicks += System.Diagnostics.Stopwatch.GetTimestamp() - mark;
                         if (status == 4)
                         {
+                            if (profile) mark = System.Diagnostics.Stopwatch.GetTimestamp();
                             status = Native(resolveEntry, resolve);
+                            if (profile) resolveTicks += System.Diagnostics.Stopwatch.GetTimestamp() - mark;
                             resolutions++;
                         }
                         if (status != 5)
@@ -4514,7 +4524,19 @@ public sealed partial class PortableSelfHostedTemporalTests
                         ulong next = Read(control, 1), count = Read(control, 18);
                         if (next <= current || next > (ulong)turns + 2 || count != next - current)
                             throw new InvalidOperationException("Native scheduler produced invalid window");
-                        Accept(next);
+                        if (profile)
+                        {
+                            mark = System.Diagnostics.Stopwatch.GetTimestamp();
+                            if (Native(catchEntry, catchUp) != 1)
+                                throw new InvalidOperationException("Native benchmark causal catch-up rejected");
+                            causalTicks += System.Diagnostics.Stopwatch.GetTimestamp() - mark;
+                            ack[2] = next;
+                            mark = System.Diagnostics.Stopwatch.GetTimestamp();
+                            if (Native(ackEntry, ack) != 1)
+                                throw new InvalidOperationException("Native benchmark acknowledgement rejected");
+                            ackTicks += System.Diagnostics.Stopwatch.GetTimestamp() - mark;
+                        }
+                        else Accept(next);
                         windows++;
                         maxWindow = Math.Max(maxWindow, count);
                         current = next;
@@ -4535,7 +4557,18 @@ public sealed partial class PortableSelfHostedTemporalTests
                     if (useRegional) Assert.True(maxWindow >= 12);
                     else Assert.Equal((ulong)turns, resolutions);
                     if (sample >= 0)
-                        output(FormattableString.Invariant($"native-affine-scheduler,{turns},{(useRegional ? "regional" : "scalar")},{sample},{ns:F1},{windows},{resolutions},{maxWindow},{(871UL + Read(causalArena, 1)) * 8}"));
+                    {
+                        if (!profile)
+                            output(FormattableString.Invariant($"native-affine-scheduler,{turns},{(useRegional ? "regional" : "scalar")},{sample},{ns:F1},{windows},{resolutions},{maxWindow},{(871UL + Read(causalArena, 1)) * 8}"));
+                        else
+                        {
+                            double scale = 1e9 / System.Diagnostics.Stopwatch.Frequency / turns;
+                            double scheduleNs = scheduleTicks * scale, resolveNs = resolveTicks * scale,
+                                causalNs = causalTicks * scale, ackNs = ackTicks * scale;
+                            double unattributed = ns - scheduleNs - resolveNs - causalNs - ackNs;
+                            output(FormattableString.Invariant($"native-affine-scheduler-phases,{turns},{(useRegional ? "regional" : "scalar")},{sample},{ns:F1},{scheduleNs:F1},{resolveNs:F1},{causalNs:F1},{ackNs:F1},{unattributed:F1},{windows},{resolutions}"));
+                        }
+                    }
                 }
             }
         }
