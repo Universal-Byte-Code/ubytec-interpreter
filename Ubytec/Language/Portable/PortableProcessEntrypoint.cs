@@ -99,21 +99,21 @@ public static class PortableProcessEntrypoint
 public static class PortableProcessX64Backend
 {
     /// <summary>Verifies, decodes and emits Linux x86-64 NASM including _start when process metadata is present.</summary>
-    public static PortableX64Compilation Compile(ReadOnlySpan<byte> bytes, bool optimizeTailCalls = false)
+    public static PortableX64Compilation Compile(ReadOnlySpan<byte> bytes, bool optimizeTailCalls = false, bool optimizeScalarRegions = false)
     {
         PortableProcessEntrypoint.Verify(bytes);
-        return Compile(PortableBinaryCodec.Decode(bytes), optimizeTailCalls);
+        return Compile(PortableBinaryCodec.Decode(bytes), optimizeTailCalls, optimizeScalarRegions);
     }
 
     /// <summary>Emits Linux x86-64 NASM from a typed portable module and optional process-entry metadata.</summary>
     [CLSCompliant(false)]
-    public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false)
+    public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false, bool optimizeScalarRegions = false)
     {
         ArgumentNullException.ThrowIfNull(module);
         byte[] canonical = PortableBinaryCodec.Encode(module);
         PortableProcessEntrypoint.Verify(canonical);
 
-        PortableX64Compilation native = PortableX64Backend.Compile(module, optimizeTailCalls);
+        PortableX64Compilation native = PortableX64Backend.Compile(module, optimizeTailCalls, optimizeScalarRegions);
         PortableProcessEntrypointInfo? entrypoint = PortableProcessEntrypoint.Read(module);
         if (entrypoint is null)
             return native;

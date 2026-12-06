@@ -312,6 +312,40 @@ public class PortableX64BackendTests
         Assert.NotEqual(reads[0].Result, reads[1].Result);
     }
 
+    [Theory]
+    [InlineData("push 10\npush 3\nsub\npush 2\nmul\nreturn", 14L)]
+    [InlineData("t_int64 value 5\nload value\npush 7\nadd\nstore value\nload value\nreturn", 12L)]
+    [InlineData("push 3\npush 10\nsub\nreturn", -7L)]
+    [InlineData("push 11\npush 22\npush 33\nadd\nadd\nreturn", 66L)]
+    [InlineData("push 10\npush 3\ngt\nreturn", 1L)]
+    public void ScalarRegionLoweringMatchesOriginal(string body, long expected)
+    {
+        var source = SourceCompiler.Compile(ExportedMain(body), emitProcessEntryPoint: false);
+        byte[] bytes = EncodeIndexed(source);
+        var original = PortableX64Backend.Compile(bytes);
+        var optimized = PortableX64Backend.Compile(bytes, optimizeScalarRegions: true);
+        Assert.Equal(expected, RunNoArguments(original.Assembly, original.GetFunctionLabel(0)));
+        Assert.Equal(expected, RunNoArguments(optimized.Assembly, optimized.GetFunctionLabel(0)));
+        if (body.StartsWith("push 10\npush 3\nsub", StringComparison.Ordinal))
+        {
+            Assert.Contains("sub rax, rcx", optimized.Assembly);
+            Assert.True(optimized.Assembly.Split("push ").Length < original.Assembly.Split("push ").Length);
+        }
+    }
+
+    [Fact]
+    public void ScalarRegionsDoNotLowerFunctionsWithCalls()
+    {
+        var source = SourceCompiler.Compile(LocalCallSource, emitProcessEntryPoint: false);
+        byte[] bytes = EncodeIndexed(source);
+        var original = PortableX64Backend.Compile(bytes);
+        var optimized = PortableX64Backend.Compile(bytes, optimizeScalarRegions: true);
+        Assert.Equal(83L, RunOneArgument(optimized.Assembly, optimized.GetFunctionLabel(1), 41));
+        string originalCaller = original.Assembly[original.Assembly.IndexOf(original.GetFunctionLabel(1) + ":", StringComparison.Ordinal)..];
+        string optimizedCaller = optimized.Assembly[optimized.Assembly.IndexOf(optimized.GetFunctionLabel(1) + ":", StringComparison.Ordinal)..];
+        Assert.Equal(originalCaller, optimizedCaller);
+    }
+
     private static string ExportedMain(string body) => $$"""
         export Main as Execute () -> t_int64
         module (name:"portable-differential", version:"0.1", author:"Ubytec")

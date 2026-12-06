@@ -209,7 +209,7 @@ def main():
         targets={name:(exe,i) for i,name in enumerate(names)}
         # Link canonical variants separately: their internal symbols may
         # collide with legacy implementations even with distinct exports.
-        for name,flags in [("ubcm",[]),("ubcm_tail",["--tail-calls"])]:
+        for name,flags in [("ubcm",[]),("ubcm_tail",["--tail-calls"]),("ubcm_regs",["--scalar-regions"])]:
             asm=out/(name+".nasm"); obj=out/(name+".o"); module=out/(name+".ubcm")
             build(name+"_compile",["dotnet",compiler,out/"kernels.ubc","--portable-x64","--library",
                 *flags,"--portable-module",module,"--host-export",f"Mix=ubytec_host_{name}_Mix",

@@ -91,16 +91,16 @@ public static class PortableX64Backend
 {
 
     /// <summary>Verifies, decodes, and compiles canonical UBCM bytes to Linux x86-64 NASM.</summary>
-    public static PortableX64Compilation Compile(ReadOnlySpan<byte> bytes, bool optimizeTailCalls = false)
+    public static PortableX64Compilation Compile(ReadOnlySpan<byte> bytes, bool optimizeTailCalls = false, bool optimizeScalarRegions = false)
     {
         PortableBinaryVerifier.Verify(bytes);
-        return Compile(PortableBinaryCodec.Decode(bytes), optimizeTailCalls);
+        return Compile(PortableBinaryCodec.Decode(bytes), optimizeTailCalls, optimizeScalarRegions);
     }
 
     /// <summary>Compiles a typed portable module to Linux x86-64 NASM.</summary>
     [CLSCompliant(false)]
-    public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false) =>
-        CompileCore(module, optimizeTailCalls, null, 0, null, null);
+    public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false, bool optimizeScalarRegions = false) =>
+        CompileCore(module, optimizeTailCalls, null, 0, null, null, optimizeScalarRegions);
 
     /// <summary>Emit unoptimized NASM with object-local marker symbols for each verified instruction
     /// and each emitted UD2. The returned map must still be resolved and bound to the assembled artifact.</summary>
@@ -112,7 +112,7 @@ public static class PortableX64Backend
         var sites = new List<PortableNativeSite>();
         var markers = traceActivations ? new List<PortableNativeActivationMarker>() : null;
         var scopeMarkers = traceActivations ? new List<PortableNativeScopeMarker>() : null;
-        var compilation = CompileCore(PortableBinaryCodec.Decode(bytes), false, sites, maxInstructions, markers, scopeMarkers);
+        var compilation = CompileCore(PortableBinaryCodec.Decode(bytes), false, sites, maxInstructions, markers, scopeMarkers, false);
         string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compilation.Assembly)));
         return new PortableX64Provenance(compilation, digest, sites.AsReadOnly())
         {
@@ -123,7 +123,7 @@ public static class PortableX64Backend
 
     private static PortableX64Compilation CompileCore(PortableBinaryModule module, bool optimizeTailCalls,
         List<PortableNativeSite>? sites, int maxInstructions, List<PortableNativeActivationMarker>? markers,
-        List<PortableNativeScopeMarker>? scopeMarkers)
+        List<PortableNativeScopeMarker>? scopeMarkers, bool optimizeScalarRegions)
     {
         ArgumentNullException.ThrowIfNull(module);
         if (module.Executable is not { } executable)
@@ -135,8 +135,8 @@ public static class PortableX64Backend
         // Emit from a private decoded snapshot of the exact verified bytes, not mutable
         // caller-owned instruction/array objects.
         executable = PortableBinaryCodec.Decode(canonical).Executable!;
-        if (executable.Contexts.Restricted && optimizeTailCalls)
-            throw new InvalidDataException("Restricted profiles do not permit frame-reusing tail calls.");
+        if (executable.Contexts.Restricted && (optimizeTailCalls || optimizeScalarRegions))
+            throw new InvalidDataException("Restricted profiles do not permit experimental scalar lowering or frame-reusing tail calls.");
         int dispatchBudget = 65536;
         var occurrences = sites is null ? null :
             PortableBinaryVerifier.IdentifyInstructions(canonical, maxInstructions)
@@ -163,7 +163,7 @@ public static class PortableX64Backend
 
         for (int index = 0; index < executable.Functions.Count; index++)
             EmitFunction(output, executable, index, functionLabels, moduleScope, optimizeTailCalls, ref dispatchBudget,
-                occurrences?.GetValueOrDefault((uint)index) ?? Array.Empty<PortableInstructionOccurrence>(), sites, markers, scopeMarkers);
+                occurrences?.GetValueOrDefault((uint)index) ?? Array.Empty<PortableInstructionOccurrence>(), sites, markers, scopeMarkers, optimizeScalarRegions);
 
         for (int index = 0; index < executable.Exports.Count; index++)
         {
@@ -233,7 +233,7 @@ public static class PortableX64Backend
         ref int dispatchBudget,
         IReadOnlyList<PortableInstructionOccurrence> occurrences,
         List<PortableNativeSite>? sites, List<PortableNativeActivationMarker>? markers,
-        List<PortableNativeScopeMarker>? scopeMarkers)
+        List<PortableNativeScopeMarker>? scopeMarkers, bool optimizeScalarRegions)
     {
         PortableExecutableFunction function = executable.Functions[functionIndex];
         UType returnType = ResolveType(executable, function.ReturnTypeIndex);
@@ -313,8 +313,18 @@ public static class PortableX64Backend
         if (sites is not null && occurrences.Count != function.Instructions.Count)
             throw new InvalidDataException("Verified instruction boundaries disagree with typed decoder.");
         var lexical = scopeMarkers is null ? null : new PortableLexicalScopeLayout(function.Instructions);
+        var regions = optimizeScalarRegions && sites is null && ScalarRegionFunctionEligible(function)
+            ? PortableScalarValueGraph.AnalyzeFunction(function, functionIndex).ToDictionary(region => region.StartInstruction)
+            : null;
         for (int index = 0; index < function.Instructions.Count; index++)
         {
+            if (regions is not null && regions.TryGetValue(index, out var region) &&
+                TryEmitScalarRegion(region, frame) is string lowered)
+            {
+                AppendIndented(output, lowered);
+                index += region.InstructionCount - 1;
+                continue;
+            }
             if (optimizeTailCalls &&
                 PortableX64TailCallOptimizer.TryEmit(executable, function, index, functionLabels) is string tail)
             {
@@ -346,6 +356,128 @@ public static class PortableX64Backend
         output.AppendLine("  pop rbp");
         if (markers is not null) EmitActivationMarker(output, markers, (uint)functionIndex, false);
         output.AppendLine("  ret");
+    }
+
+    // First register lowering: no raw memory, calls, indirect control,
+    // address-taking or unknown instructions in the enclosing function.
+    // In particular, do not change physical stack traffic in code that
+    // can inspect arbitrary addresses or cross an opaque call boundary.
+    private static bool ScalarRegionFunctionEligible(PortableExecutableFunction function) =>
+        function.Instructions.All(instruction => instruction switch
+        {
+            PortablePushInstruction or PortableVariableInstruction or PortableReturnInstruction => true,
+            PortableMemoryInstruction { Mode: PortableMemoryAccessMode.Binding } => true,
+            PortableOperandFreeInstruction op => op.OpCode is
+                >= 0x20 and <= 0x24 or 0x29 or 0x2A or >= 0x30 and <= 0x36 or
+                >= 0x40 and <= 0x49 or 0x01 or 0x03 or 0x04 or 0x05 or 0x06 or 0x0C,
+            _ => false
+        });
+
+    // A conservative two-register allocator over the region's SSA-like
+    // value IDs. No spills, no code motion, no elimination of frame effects.
+    // Reject the entire candidate before emitting anything if unsupported.
+    private static string? TryEmitScalarRegion(PortableScalarValueRegion region, ScopeContext frame)
+    {
+        if (region.InstructionCount < 2 || region.LiveIns.Count > 2)
+            return null;
+        var registers = new Dictionary<int, string>();
+        var lines = new List<string>();
+        string[] available = ["rax", "rcx"];
+        string? Allocate(int id)
+        {
+            string? reg = available.FirstOrDefault(r => !registers.ContainsValue(r));
+            if (reg is not null) registers.Add(id, reg);
+            return reg;
+        }
+
+        // Pop only the consumed part of the incoming stack, top first.
+        foreach (int id in region.LiveIns.Reverse())
+        {
+            string? reg = Allocate(id);
+            if (reg is null) return null;
+            lines.Add($"pop {reg}");
+        }
+
+        foreach (var node in region.Nodes)
+        {
+            if (node.Kind == PortableScalarValueKind.Constant)
+            {
+                string? reg = Allocate(node.Result!.Value);
+                if (reg is null) return null;
+                ulong bits = StackCode.DecodeImmediate(node.Immediate.ToArray());
+                lines.Add($"mov {reg}, 0x{bits:X16}");
+                continue;
+            }
+            if (node.Kind is PortableScalarValueKind.FrameRead or PortableScalarValueKind.FrameWrite)
+            {
+                if (node.BindingIndex is not int bindingIndex ||
+                    !frame.Symbols.TryGetValue(BindingName(bindingIndex), out var binding) ||
+                    binding.Type.Type is not (PrimitiveType.Int64 or PrimitiveType.UInt64) ||
+                    binding.Region is not null || binding.Register is not null)
+                    return null;
+                if (node.Kind == PortableScalarValueKind.FrameRead)
+                {
+                    string? reg = Allocate(node.Result!.Value);
+                    if (reg is null) return null;
+                    lines.Add($"mov {reg}, qword {binding.Address}");
+                }
+                else
+                {
+                    if (binding.ReadOnly || !registers.Remove(node.Inputs[0], out string? reg))
+                        return null;
+                    lines.Add($"mov qword {binding.Address}, {reg}");
+                }
+                continue;
+            }
+
+            if (!registers.Remove(node.Inputs[0], out string? left))
+                return null;
+            if (node.Inputs.Count == 2)
+            {
+                if (!registers.Remove(node.Inputs[1], out string? right))
+                    return null;
+                string? mnemonic = node.Opcode switch
+                {
+                    0x20 => "add", 0x21 => "sub", 0x22 => "imul",
+                    0x30 => "and", 0x31 => "or", 0x32 => "xor", _ => null
+                };
+                if (mnemonic is not null)
+                    lines.Add($"{mnemonic} {left}, {right}");
+                else
+                {
+                    string? condition = node.Opcode switch
+                    {
+                        0x40 => "e", 0x41 => "ne", 0x42 => "l", 0x43 => "le",
+                        0x44 => "g", 0x45 => "ge", 0x46 => "b", 0x47 => "be",
+                        0x48 => "a", 0x49 => "ae", _ => null
+                    };
+                    if (condition is null) return null;
+                    string low = left == "rax" ? "al" : "cl";
+                    string low32 = left == "rax" ? "eax" : "ecx";
+                    lines.Add($"cmp {left}, {right}");
+                    lines.Add($"set{condition} {low}");
+                    lines.Add($"movzx {low32}, {low}");
+                }
+            }
+            else
+            {
+                string? mnemonic = node.Opcode switch
+                {
+                    0x25 => "inc", 0x26 => "dec", 0x27 => "neg", 0x33 => "not", _ => null
+                };
+                if (mnemonic is null) return null;
+                lines.Add($"{mnemonic} {left}");
+            }
+            registers.Add(node.Result!.Value, left);
+        }
+
+        foreach (int id in region.LiveOuts)
+        {
+            if (!registers.Remove(id, out string? reg)) return null;
+            lines.Add($"push {reg}");
+        }
+        if (registers.Count != 0) return null;
+        return string.Join("\n", lines);
     }
 
     // The lowering owns the real branch labels. A marker after a condition

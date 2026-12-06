@@ -46,24 +46,30 @@ public static class PortableScalarValueGraph
             ?? throw new NotSupportedException("Scalar value analysis requires indexed UBCM.");
         var regions = new List<PortableScalarValueRegion>();
         for (int functionIndex = 0; functionIndex < executable.Functions.Count; functionIndex++)
-        {
-            var code = executable.Functions[functionIndex].Instructions;
-            RegionBuilder? region = null;
-            for (int index = 0; index < code.Count; index++)
-            {
-                if (!TryDescribe(code[index], out var kind, out int arity,
-                    out bool produces, out int? binding, out byte[] immediate))
-                {
-                    if (region is not null) regions.Add(region.Finish());
-                    region = null;
-                    continue;
-                }
+            regions.AddRange(AnalyzeFunction(executable.Functions[functionIndex], functionIndex));
+        return regions.AsReadOnly();
+    }
 
-                region ??= new RegionBuilder(functionIndex, index);
-                region.Append(index, code[index].OpCode, kind, arity, produces, binding, immediate);
+    internal static IReadOnlyList<PortableScalarValueRegion> AnalyzeFunction(
+        PortableExecutableFunction function, int functionIndex)
+    {
+        var regions = new List<PortableScalarValueRegion>();
+        var code = function.Instructions;
+        RegionBuilder? region = null;
+        for (int index = 0; index < code.Count; index++)
+        {
+            if (!TryDescribe(code[index], out var kind, out int arity,
+                out bool produces, out int? binding, out byte[] immediate))
+            {
+                if (region is not null) regions.Add(region.Finish());
+                region = null;
+                continue;
             }
-            if (region is not null) regions.Add(region.Finish());
+
+            region ??= new RegionBuilder(functionIndex, index);
+            region.Append(index, code[index].OpCode, kind, arity, produces, binding, immediate);
         }
+        if (region is not null) regions.Add(region.Finish());
         return regions.AsReadOnly();
     }
 
