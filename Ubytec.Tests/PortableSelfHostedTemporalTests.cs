@@ -4400,6 +4400,148 @@ public sealed partial class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    internal static void MeasureNativeAffineScheduler(Action<string> output)
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var root = new PortableTypedFunction([], 0, integer,
+            [new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: ulong.MaxValue),
+             new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 3),
+             new(PortableTypedOperation.Scalar, Opcode: 0x22),
+             new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 7),
+             new(PortableTypedOperation.Scalar, Opcode: 0x20),
+             new(PortableTypedOperation.Scalar, Opcode: 0x25),
+             new(PortableTypedOperation.Jump, 1)]);
+        var medium = new PortableTypedProcessMedium("M", [new("Value", 73)], []);
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(-1, [root],
+            Topology: new PortableTypedProcessTopology([new("Root", 0)], [], [medium])));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(64),
+                functions = Alloc(19), topology = Alloc(5), header = Alloc(6), names = Alloc(2304),
+                locations = Alloc(3), grants = Alloc(1), authorities = Alloc(1), relations = Alloc(1),
+                designations = Alloc(1), table = Alloc(11), dynamicTable = Alloc(20), queue = Alloc(1),
+                sites = Alloc(32), pool = Alloc(512), scratch = Alloc(128), flow = Alloc(1024),
+                work = Alloc(4), origins = Alloc(1024), effects = Alloc(8), digest = Alloc(4),
+                hashScratch = Alloc(352), receipt = Alloc(18), run = Alloc(11),
+                frames = Alloc(13), arena = Alloc(28), ledger = Alloc(18), operands = Alloc(1028);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
+            long Invoke(string name, params string[] args)
+            {
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
+            }
+            long Admit() => Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
+                Address(hashScratch), "352", Address(types), "64", Address(functions), "19",
+                Address(topology), "5", Address(header), Address(names), "2304", Address(locations), "3",
+                Address(grants), "0", Address(authorities), "0", Address(relations), "0", Address(designations), "0",
+                Address(trusted), binding.Length.ToString(), Address(table), "11", Address(dynamicTable), "20",
+                Address(queue), "1", "1", "1", "1", Address(sites), "32", Address(pool), "512", "32",
+                Address(scratch), "128", Address(work), "4", Address(flow), "1024", Address(origins), "1024",
+                Address(effects), "8", Address(receipt), "18");
+            long Prepare() => Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
+                "2", "4", "2", Address(frames), "13", Address(arena), "28", Address(ledger), "18", Address(operands), "1028");
+            const int windowCells = 128 * 39, ownerCells = 871, arenaCells = 4096, scratchCells = 512;
+            nint control = Alloc(20), state = Alloc(11), scalarQueue = Alloc(12),
+                effect = Alloc(24), window = Alloc(windowCells), owner = Alloc(ownerCells),
+                causalArena = Alloc(arenaCells), causalScratch = Alloc(scratchCells);
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+            int Entry(string name) => runtime.AuthorityEntries["TemporalTyped" + name];
+            ulong Native(int entry, ulong[] args) => runtime.Image.Invoke(entry, args.AsSpan());
+            int scalarEntry = Entry("ScheduleMediumPaged"), regionalEntry = Entry("ScheduleMediumPagedRegional"),
+                resolveEntry = Entry("MediumPagedResolve"), catchEntry = Entry("MediumPagedCausalCatchUp"),
+                ackEntry = Entry("MediumPagedAcknowledge"), counterEntry = Entry("MediumCausalCompactCounter");
+            ulong[] scalar = [Addr(run), 0, Addr(state), 11, Addr(scalarQueue), 12, 1, Addr(effect), 24,
+                Addr(window), windowCells, Addr(control), 20];
+            ulong[] regional = [.. scalar, 128UL];
+            ulong[] resolve = [Addr(control), 20, Addr(window), 0, 0, 0, 0];
+            ulong[] catchUp = [Addr(control), 20, Addr(owner), ownerCells, Addr(causalArena), arenaCells,
+                Addr(causalScratch), scratchCells, 0];
+            ulong[] ack = [Addr(control), 20, 0];
+            ulong[] counter = [Addr(owner), ownerCells, Addr(causalArena), arenaCells,
+                0, 1, Addr(causalScratch), scratchCells];
+            void Accept(ulong ordinal)
+            {
+                if (Native(catchEntry, catchUp) != 1)
+                    throw new InvalidOperationException("Native benchmark causal catch-up rejected");
+                ack[2] = ordinal;
+                if (Native(ackEntry, ack) != 1)
+                    throw new InvalidOperationException("Native benchmark acknowledgement rejected");
+            }
+            void Start(int turns)
+            {
+                Assert.Equal(1L, Admit());
+                Assert.Equal(1L, Prepare());
+                Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
+                Assert.Equal(1L, Invoke("TemporalTypedMediumCausalCompactIntervalInit",
+                    Address(owner), ownerCells.ToString(), Address(causalArena), arenaCells.ToString(), "1", "3"));
+                scalar[1] = regional[1] = (ulong)turns + 1;
+                Assert.Equal(5UL, Native(scalarEntry, scalar));
+                Accept(1);
+                Assert.Equal(4UL, Native(scalarEntry, scalar));
+                Assert.Equal(5UL, Native(resolveEntry, resolve));
+                Accept(2);
+            }
+            output("native-affine-scheduler,turns,mode,sample,ns_per_turn,windows,scalar_resolutions,max_window,logical_history_bytes");
+            foreach (int turns in new[] { 4092, 16380 })
+            {
+                ulong expected = ulong.MaxValue;
+                for (int i = 0; i < turns / 6; i++) expected = unchecked(expected * 3 + 8);
+                for (int sample = -1; sample < 3; sample++)
+                for (int variant = 0; variant < 2; variant++)
+                {
+                    bool useRegional = (variant + sample + 1) % 2 == 1;
+                    Start(turns);
+                    ulong current = 2, windows = 0, resolutions = 0, maxWindow = 0;
+                    long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                    while (current < (ulong)turns + 2)
+                    {
+                        ulong status = useRegional ? Native(regionalEntry, regional) : Native(scalarEntry, scalar);
+                        if (status == 4)
+                        {
+                            status = Native(resolveEntry, resolve);
+                            resolutions++;
+                        }
+                        if (status != 5)
+                            throw new InvalidOperationException($"Native scheduler rejected at {current}: {status}");
+                        ulong next = Read(control, 1), count = Read(control, 18);
+                        if (next <= current || next > (ulong)turns + 2 || count != next - current)
+                            throw new InvalidOperationException("Native scheduler produced invalid window");
+                        Accept(next);
+                        windows++;
+                        maxWindow = Math.Max(maxWindow, count);
+                        current = next;
+                    }
+                    double ns = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalNanoseconds / turns;
+                    Assert.Equal(expected, Read(operands, 66));
+                    Assert.Equal(1UL, Read(frames, 7));
+                    Assert.Equal(1UL, Read(frames, 8));
+                    Assert.Equal(0UL, Read(state, 1));
+                    Assert.Equal(current, Read(owner, 2));
+                    Assert.Equal(1UL, Read(owner, 866));
+                    Assert.Equal(2UL, Read(causalArena, 1));
+                    foreach (ulong ordinal in new[] { 1UL, 2UL, current / 2, current })
+                    {
+                        counter[4] = ordinal;
+                        Assert.Equal(ordinal, Native(counterEntry, counter));
+                    }
+                    if (useRegional) Assert.True(maxWindow >= 12);
+                    else Assert.Equal((ulong)turns, resolutions);
+                    if (sample >= 0)
+                        output(FormattableString.Invariant($"native-affine-scheduler,{turns},{(useRegional ? "regional" : "scalar")},{sample},{ns:F1},{windows},{resolutions},{maxWindow},{(871UL + Read(causalArena, 1)) * 8}"));
+                }
+            }
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     [Fact]
     public void NativeCertifiedAffineCycleMatchesScalarJournalAtFuelAndWindowCuts()
     {

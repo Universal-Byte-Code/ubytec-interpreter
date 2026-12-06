@@ -13,6 +13,7 @@ public sealed class PortableSelfHostedCausalHistoryBenchmarkTests(ITestOutputHel
         if (Environment.GetEnvironmentVariable("UBYTEC_NATIVE_HISTORY_BENCH") != "1")
             return;
         PortableSelfHostedTemporalTests.MeasureNativeHistoryProfiles(output.WriteLine);
+        PortableSelfHostedTemporalTests.MeasureNativeAffineScheduler(output.WriteLine);
     }
 }
 
