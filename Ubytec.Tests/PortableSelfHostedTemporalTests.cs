@@ -8543,6 +8543,95 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalFrontierMatchesManagedAntichainAtEveryAdmittedPrefix()
+    {
+        const int lanes = 40, extent = 3 + 2 * lanes, edgeExtent = 12;
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint native = Alloc(extent + 1), edges = Alloc(edgeExtent), output = Alloc(lanes * 2);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausalFrontier" + name], args.AsSpan());
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+            ulong[] Image(nint p, int n) => Enumerable.Range(0,n).Select(i => Read(p,i)).ToArray();
+            Marshal.WriteInt64(native, extent * 8, 1234567);
+            Assert.Equal(1UL, Invoke("Init", Addr(native), extent, lanes));
+            Assert.Equal(1UL, Invoke("Snapshot", Addr(native), extent, Addr(output), lanes*2));
+            Guid session = Guid.NewGuid();
+            var oracle = new PortableCausalFrontier(session);
+            var ids = new List<PortableRuntimeEventId>();
+            var seq = new ulong[lanes];
+            var rng = new Random(55070);
+            ulong commit = 0;
+            void Check()
+            {
+                var expected = oracle.Snapshot();
+                Assert.Equal(commit, Read(native, 1));
+                Assert.Equal((ulong)expected.Length, Read(native, 2));
+                Assert.Equal((ulong)expected.Length+1, Invoke("Snapshot", Addr(native), extent, Addr(output), lanes*2));
+                for (int i = 0; i < expected.Length; ++i)
+                {
+                    Assert.Equal(expected[i].Context.Ordinal, Read(output, i*2));
+                    Assert.Equal(expected[i].Sequence, Read(output, i*2+1));
+                    Assert.Equal(1UL, Invoke("Contains", Addr(native), extent, expected[i].Context.Ordinal, expected[i].Sequence));
+                }
+                Assert.Equal(1234567UL, Read(native, extent));
+            }
+            void Advance(int lane, PortableRuntimeEventId[] incoming)
+            {
+                var id = new PortableRuntimeEventId(new(session, (ulong)lane), ++seq[lane]);
+                for (int i = 0; i < incoming.Length; ++i)
+                {
+                    Marshal.WriteInt64(edges, i*16, (long)incoming[i].Context.Ordinal);
+                    Marshal.WriteInt64(edges, i*16+8, (long)incoming[i].Sequence);
+                }
+                Assert.Equal(1UL, Invoke("Advance", Addr(native), extent, (ulong)lane, id.Sequence,
+                    ++commit, Addr(edges), edgeExtent, (ulong)incoming.Length));
+                PortableRuntimeEventId? local = id.Sequence == 1 ? null :
+                    new PortableRuntimeEventId(id.Context, id.Sequence - 1);
+                oracle.AdvanceAdmitted(id, local, incoming);
+                ids.Add(id);
+                Check();
+            }
+            for (int i = 0; i < 512; i++)
+            {
+                int lane = rng.Next(lanes);
+                PortableRuntimeEventId[] incoming = i == 0 || i % 3 == 0 ? [] :
+                    [ids[rng.Next(ids.Count)], ids[rng.Next(ids.Count)]];
+                Advance(lane, incoming);
+            }
+            // Local interval with a predecessor already dominated by another lane.
+            Advance(0, []);
+            Advance(1, [ids[^1]]);
+            var previous = new PortableRuntimeEventId(new(session, 0), seq[0]);
+            var first = new PortableRuntimeEventId(previous.Context, previous.Sequence + 1);
+            Assert.False(oracle.Contains(previous));
+            const ulong count = 1000000;
+            Assert.Equal(1UL, Invoke("AdvanceLocalInterval", Addr(native), extent, 0, first.Sequence, commit+1, count));
+            oracle.AdvanceAdmittedLocalInterval(first, previous, (int)count);
+            seq[0] += count;
+            commit += count;
+            Check();
+            var before = Image(native, extent);
+            // Reject gaps, future parents, duplicate commits, alias and overflow.
+            Assert.Equal(0UL, Invoke("AdvanceLocalInterval", Addr(native), extent, 0, seq[0]+2, commit+1, 5));
+            Assert.Equal(0UL, Invoke("AdvanceLocalInterval", Addr(native), extent, 0, seq[0]+1, commit+1, ulong.MaxValue));
+            Assert.Equal(0UL, Invoke("Advance", Addr(native), extent, 0, seq[0]+1, commit, Addr(edges), edgeExtent, 0));
+            Marshal.WriteInt64(edges, 0, 0);
+            Marshal.WriteInt64(edges, 8, (long)seq[0]+1);
+            Assert.Equal(0UL, Invoke("Advance", Addr(native), extent, 0, seq[0]+1, commit+1, Addr(edges), edgeExtent, 1));
+            Assert.Equal(0UL, Invoke("Advance", Addr(native), extent, 0, seq[0]+1, commit+1, Addr(native), extent, 1));
+            Assert.Equal(before, Image(native, extent));
+            Assert.Equal(0UL, Invoke("Snapshot", Addr(native), extent, Addr(native), extent));
+            Assert.Equal(before, Image(native, extent));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
     public void NativeSparseVectorAlgebraMatchesManagedReference()
     {
         var runtime = NativeRuntime.Value;

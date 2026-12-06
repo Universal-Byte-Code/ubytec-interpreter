@@ -55,3 +55,4 @@ typed-vector-delta.ubc
 typed-vector-delta-frame.ubc
 typed-vector-segment.ubc
 typed-medium-vector.ubc
+typed-causal-frontier.ubc

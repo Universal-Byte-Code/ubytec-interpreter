@@ -587,3 +587,31 @@ Manual Linux reproduction (use mode `buffered` for fallback):
 ```bash
 UBYTEC_BLOOM_BENCH_COUNT=9999999 UBYTEC_BLOOM_BENCH_PROBES=1000000 UBYTEC_BLOOM_BENCH_BUDGET=1048576 UBYTEC_BLOOM_BENCH_MODE=mapped dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --filter FullyQualifiedName~JournalRetirementFilterBenchmarkTests.ExtendedFullPopulation --logger 'console;verbosity=detailed'
 ```
+
+## SH-C0: exact admitted causal frontier (native UBC)
+
+`typed-causal-frontier.ubc` ports the maximal-antichain update contract of
+`PortableCausalFrontier` to the self-hosted runtime. This is an independently
+testable private primitive, not yet connected to a scheduler, checkpoint or
+journal provider. The session owner remains responsible for complete explicit
+incoming edges, admitted context identities (including creation edges), and
+exclusive mutation. The existing topologically admitted regime is unchanged.
+
+For the bounded contiguous native context directory (coordinator lane zero
+included), the layout is three header cells (lane capacity, committed count,
+maxima count), followed by two cells per lane (exact last admitted sequence,
+maximal flag). It occupies `24 + 16 * lanes` bytes independent of the number
+of events. The sequence directory rejects gaps, duplicate commits and future
+edges. Direct edges are prevalidated before mutation; removing a historical
+or duplicate predecessor is idempotent. Local order is implicit. Each scalar
+advance is O(number of explicit incoming edges + 1); a certified contiguous
+local interval without explicit edges advances in O(1). A canonical sorted
+snapshot scans lanes only at observation. The table is not the compressed
+causal boundary or a replacement for arbitrary historical reachability:
+geometric, symbolic and hierarchical boundary storage and TJIT remain later
+ports. No wire schema is changed.
+
+The native differential fixture compares every prefix of a generated graph
+with the managed antichain, including a million-occurrence interval whose
+local predecessor was already dominated. Rejected gaps, aliases, overflow,
+and future edges must leave the entire directory unchanged.
