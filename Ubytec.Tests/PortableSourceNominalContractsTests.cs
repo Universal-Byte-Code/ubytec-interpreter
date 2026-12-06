@@ -85,17 +85,17 @@ public sealed class PortableSourceNominalContractsTests
                 }
                 func Copy(t_Point p) -> t_Point
                 {
-                    return @p
+                    return @p;
                 }
                 func Read(t_Point& p) -> t_int64
                 {
-                    return project(@@p, 1)
+                    return project(@@p, 1);
                 }
                 func Main() -> t_int64
                 {
-                    t_Point p = new Point(12, 42)
-                    t_Point q = Copy(@p)
-                    return Read(q)
+                    t_Point p = new Point(12, 42);
+                    t_Point q = Copy(@p);
+                    return Read(q);
                 }
             }
             """;
@@ -134,16 +134,16 @@ public sealed class PortableSourceNominalContractsTests
                 }
                 func Write(t_int64& target) -> t_void
                 {
-                    @target = 73
+                    @target = 73;
                 }
                 func Main() -> t_int64
                 {
-                    t_Outer p = new Outer(new Inner(12), 42)
-                    t_Outer q = @p
-                    t_int64& field = p.Value.Number
-                    call Write(@field)
-                    p.Sibling = 99
-                    return @p.Value.Number + @q.Value.Number + @p.Sibling
+                    t_Outer p = new Outer(new Inner(12), 42);
+                    t_Outer q = @p;
+                    t_int64& field = p.Value.Number;
+                    call Write(@field);
+                    p.Sibling = 99;
+                    return @p.Value.Number + @q.Value.Number + @p.Sibling;
                 }
             }
             """;
@@ -188,14 +188,14 @@ public sealed class PortableSourceNominalContractsTests
                 }
                 func Make(t_int64& counter) -> t_Inner
                 {
-                    @counter = @@counter + 1
-                    return new Inner(12, 42)
+                    @counter = @@counter + 1;
+                    return new Inner(12, 42);
                 }
                 func Main() -> t_int64
                 {
-                    t_int64 count = 0
-                    t_Outer p = new Outer(Make(count), 9)
-                    return @p.Value.Number + @p.Value.Other + @p.Sibling + @count
+                    t_int64 count = 0;
+                    t_Outer p = new Outer(Make(count), 9);
+                    return @p.Value.Number + @p.Value.Other + @p.Sibling + @count;
                 }
             }
             """;
@@ -233,17 +233,17 @@ public sealed class PortableSourceNominalContractsTests
                 }
                 func Update(t_Wrapper& target) -> t_void
                 {
-                    t_Inner& sub = (@target).Value
-                    @sub = new Inner(73)
-                    (@sub).Number = 99
+                    t_Inner& sub = (@target).Value;
+                    @sub = new Inner(73);
+                    (@sub).Number = 99;
                 }
                 func Main() -> t_int64
                 {
-                    t_Outer p = new Outer(new Wrapper(new Inner(12)), new Wrapper(new Inner(42)))
-                    t_Wrapper& left = p.Left
-                    t_Inner before = @p.Left.Value
-                    call Update(@left)
-                    return @p.Left.Value.Number + @p.Right.Value.Number + @before.Number
+                    t_Outer p = new Outer(new Wrapper(new Inner(12)), new Wrapper(new Inner(42)));
+                    t_Wrapper& left = p.Left;
+                    t_Inner before = @p.Left.Value;
+                    call Update(@left);
+                    return @p.Left.Value.Number + @p.Right.Value.Number + @before.Number;
                 }
             }
             """;
@@ -276,14 +276,14 @@ public sealed class PortableSourceNominalContractsTests
                     field t_int64 Y
                     func init(t_int64 n) -> t_Point
                     {
-                        t_int64 doubled = @n * 2
-                        return construct Point(@n, @doubled)
+                        t_int64 doubled = @n * 2;
+                        return construct Point(@n, @doubled);
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Point p = new Point(21)
-                    return @p.X + @p.Y
+                    t_Point p = new Point(21);
+                    return @p.X + @p.Y;
                 }
             }
             """;
@@ -315,14 +315,14 @@ public sealed class PortableSourceNominalContractsTests
                 record Pair(t_Point Left, t_Point Right)
                 func Update(t_Point& target) -> t_void
                 {
-                    (@target).Y = 73
+                    (@target).Y = 73;
                 }
                 func Main() -> t_int64
                 {
-                    t_Pair p = new Pair(new Point(12, 42), new Point(9, 21))
-                    t_Point old = @p.Left
-                    call Update(p.Left)
-                    return @p.Left.Y + @p.Right.Y + @old.Y
+                    t_Pair p = new Pair(new Point(12, 42), new Point(9, 21));
+                    t_Point old = @p.Left;
+                    call Update(p.Left);
+                    return @p.Left.Y + @p.Right.Y + @old.Y;
                 }
             }
             """;
@@ -351,7 +351,7 @@ public sealed class PortableSourceNominalContractsTests
                     field t_int64 Value
                     func init(t_int64 initial) -> t_Counter
                     {
-                        return construct Counter(@initial)
+                        return construct Counter(@initial);
                     }
                 }
                 struct CounterLike
@@ -360,21 +360,21 @@ public sealed class PortableSourceNominalContractsTests
                 }
                 func Increment(t_Counter& target) -> t_void
                 {
-                    (@target).Value = @(@target).Value + 1
+                    (@target).Value = @(@target).Value + 1;
                 }
                 func Main() -> t_int64
                 {
-                    t_Counter first = new Counter(12)
-                    t_Counter second = @first
-                    t_Counter& alias = first
-                    call Increment(@alias)
-                    if first == second
-                        return -1
-                    end
-                    if first != @alias
-                        return -2
-                    end
-                    return @first.Value * 100 + @second.Value
+                    t_Counter first = new Counter(12);
+                    t_Counter second = @first;
+                    t_Counter& alias = first;
+                    call Increment(@alias);
+                    if first == second;
+                        return -1;
+                    end;
+                    if first != @alias;
+                        return -2;
+                    end;
+                    return @first.Value * 100 + @second.Value;
                 }
             }
             """;
@@ -419,8 +419,8 @@ public sealed class PortableSourceNominalContractsTests
                     field t_int64 Value
                     func Add(t_int64 delta) -> t_int64
                     {
-                        this.Value = @this.Value + @delta
-                        return @this.Value
+                        this.Value = @this.Value + @delta;
+                        return @this.Value;
                     }
                 }
                 struct Other
@@ -428,16 +428,16 @@ public sealed class PortableSourceNominalContractsTests
                     field t_int64 Value
                     func Add(t_int64 delta) -> t_int64
                     {
-                        return @this.Value - @delta
+                        return @this.Value - @delta;
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Counter c = new Counter(12)
-                    t_Other o = new Other(42)
-                    t_int64 first = c.Add(3)
-                    t_Counter& alias = c
-                    return (@alias).Add(2) + @first + o.Add(5) + @c.Value
+                    t_Counter c = new Counter(12);
+                    t_Other o = new Other(42);
+                    t_int64 first = c.Add(3);
+                    t_Counter& alias = c;
+                    return (@alias).Add(2) + @first + o.Add(5) + @c.Value;
                 }
             }
             """;
@@ -465,22 +465,22 @@ public sealed class PortableSourceNominalContractsTests
                     field t_int64 Value
                     func Reset(t_int64 n) -> t_void
                     {
-                        this.Value = @n
+                        this.Value = @n;
                     }
                     func Add(t_int64 n) -> t_int64
                     {
-                        this.Value = @this.Value + @n
-                        return @this.Value
+                        this.Value = @this.Value + @n;
+                        return @this.Value;
                     }
                 }
                 record Pair(t_Counter Left, t_Counter Right)
                 func Main() -> t_int64
                 {
-                    t_Pair p = new Pair(new Counter(12), new Counter(42))
-                    t_Counter& alias = p.Left
-                    p.Left.Reset(7)
-                    (@alias).Add(2)
-                    return @p.Left.Value * 100 + @p.Right.Value
+                    t_Pair p = new Pair(new Counter(12), new Counter(42));
+                    t_Counter& alias = p.Left;
+                    p.Left.Reset(7);
+                    (@alias).Add(2);
+                    return @p.Left.Value * 100 + @p.Right.Value;
                 }
             }
             """;
@@ -508,17 +508,17 @@ public sealed class PortableSourceNominalContractsTests
                     public field t_int64 Value
                     internal func init(t_int64 n) -> t_Counter
                     {
-                        return construct Counter(@n)
+                        return construct Counter(@n);
                     }
                     public func Read() -> t_int64
                     {
-                        return @this.Value
+                        return @this.Value;
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Counter c = new Counter(12)
-                    return c.Read()
+                    t_Counter c = new Counter(12);
+                    return c.Read();
                 }
             }
             """;
@@ -576,17 +576,17 @@ public sealed class PortableSourceNominalContractsTests
                     field t_int64 Value
                     func init(t_int64 n) -> t_Counter
                     {
-                        return construct Counter(@n)
+                        return construct Counter(@n);
                     }
                     func Read() -> t_int64
                     {
-                        return @this.Value
+                        return @this.Value;
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Counter c = new Counter(12)
-                    return c.Read()
+                    t_Counter c = new Counter(12);
+                    return c.Read();
                 }
             }
             """;
@@ -669,11 +669,11 @@ public sealed class PortableSourceNominalContractsTests
                 }
                 func Main() -> t_int64
                 {
-                    t_Outer p = new Outer(new Inner(12), new Inner(42))
-                    t_Outer q = new Outer(new Inner(73), new Inner(21))
-                    p = @q
-                    p.Left = new Inner(99)
-                    return @p.Left.Value + @p.Right.Value
+                    t_Outer p = new Outer(new Inner(12), new Inner(42));
+                    t_Outer q = new Outer(new Inner(73), new Inner(21));
+                    p = @q;
+                    p.Left = new Inner(99);
+                    return @p.Left.Value + @p.Right.Value;
                 }
             }
             """;
@@ -705,14 +705,14 @@ public sealed class PortableSourceNominalContractsTests
                 }
                 func Read(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 func Main() -> t_int64
                 {
-                    t_Outer p = new Outer(new Inner(12))
-                    t_Inner& sub = p.Child
-                    t_int64& leaf = (@sub).Value
-                    return @@leaf
+                    t_Outer p = new Outer(new Inner(12));
+                    t_Inner& sub = p.Child;
+                    t_int64& leaf = (@sub).Value;
+                    return @@leaf;
                 }
             }
             """;
@@ -749,21 +749,21 @@ public sealed class PortableSourceNominalContractsTests
                     private field t_int64 Value
                     public func init(t_int64 n) -> t_Counter
                     {
-                        return construct Counter(@n)
+                        return construct Counter(@n);
                     }
                     private func Hidden() -> t_int64
                     {
-                        return @this.Value
+                        return @this.Value;
                     }
                     public func Read() -> t_int64
                     {
-                        return this.Hidden()
+                        return this.Hidden();
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Counter c = new Counter(12)
-                    return c.Read()
+                    t_Counter c = new Counter(12);
+                    return c.Read();
                 }
             }
             """;
@@ -801,24 +801,24 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 class Counter
                 {
                     private field t_int64 Value
                     public func init(t_int64 n) -> t_Counter
                     {
-                        return construct Counter(@n)
+                        return construct Counter(@n);
                     }
                     public func Read() -> t_int64
                     {
-                        return Observe(this.Value)
+                        return Observe(this.Value);
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Counter c = new Counter(12)
-                    return c.Read()
+                    t_Counter c = new Counter(12);
+                    return c.Read();
                 }
             }
             """;
@@ -865,24 +865,24 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 class Counter
                 {
                     private field t_int64 Value
                     public func init(t_int64 n) -> t_Counter
                     {
-                        return construct Counter(@n)
+                        return construct Counter(@n);
                     }
                     public func Read() -> t_int64
                     {
-                        return Observe(lend this.Value using observeCapability)
+                        return Observe(lend this.Value using observeCapability);
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Counter c = new Counter(12)
-                    return c.Read()
+                    t_Counter c = new Counter(12);
+                    return c.Read();
                 }
             }
             """;
@@ -930,15 +930,15 @@ public sealed class PortableSourceNominalContractsTests
                     field t_int64 Value
                     func CopyFrom(t_Counter& other) -> t_int64
                     {
-                        this.Value = @(@other).Value
-                        return @this.Value
+                        this.Value = @(@other).Value;
+                        return @this.Value;
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Counter a = new Counter(12)
-                    t_Counter b = new Counter(42)
-                    return a.CopyFrom(b)
+                    t_Counter a = new Counter(12);
+                    t_Counter b = new Counter(42);
+                    return a.CopyFrom(b);
                 }
             }
             """;
@@ -971,19 +971,19 @@ public sealed class PortableSourceNominalContractsTests
                     field t_Inner Right
                     public func SelectLeft() -> t_Inner&
                     {
-                        return this.Left
+                        return this.Left;
                     }
                     public func SelectValue() -> t_int64&
                     {
-                        return this.SelectLeft().Value
+                        return this.SelectLeft().Value;
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Outer p = new Outer(new Inner(12), new Inner(42))
-                    t_int64& leaf = p.SelectValue()
-                    @leaf = 73
-                    return @p.Left.Value * 100 + @p.Right.Value
+                    t_Outer p = new Outer(new Inner(12), new Inner(42));
+                    t_int64& leaf = p.SelectValue();
+                    @leaf = 73;
+                    return @p.Left.Value * 100 + @p.Right.Value;
                 }
             }
             """;
@@ -1022,19 +1022,19 @@ public sealed class PortableSourceNominalContractsTests
                     private field t_int64 Value
                     public func init(t_int64 n) -> t_Counter
                     {
-                        return construct Counter(@n)
+                        return construct Counter(@n);
                     }
                     public func GetDesignation() -> t_int64&
                     {
-                        return this.Value<exposeCapability>
+                        return this.Value<exposeCapability>;
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Counter c = new Counter(12)
-                    t_int64& alias = c.GetDesignation()
-                    @alias = 73
-                    return @@alias
+                    t_Counter c = new Counter(12);
+                    t_int64& alias = c.GetDesignation();
+                    @alias = 73;
+                    return @@alias;
                 }
             }
             """;
@@ -1074,20 +1074,20 @@ public sealed class PortableSourceNominalContractsTests
                     public field t_int64 Last
                     public func init(t_int64 n) -> t_Counter
                     {
-                        return construct Counter(@n, 42, 99)
+                        return construct Counter(@n, 42, 99);
                     }
                     public func Read(t_int64 index) -> t_int64
                     {
-                        return @member(this, @index)
+                        return @member(this, @index);
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Counter c = new Counter(12)
-                    t_int64 i = 2
-                    t_int64& alias = member(c, @i)
-                    @alias = 73
-                    return @c.Last * 100 + c.Read(1)
+                    t_Counter c = new Counter(12);
+                    t_int64 i = 2;
+                    t_int64& alias = member(c, @i);
+                    @alias = 73;
+                    return @c.Last * 100 + c.Read(1);
                 }
             }
             """;
@@ -1124,11 +1124,11 @@ public sealed class PortableSourceNominalContractsTests
                 }
                 func Main() -> t_int64
                 {
-                    t_Outer p = new Outer(new Inner(12), new Inner(42))
-                    t_int64 i = 1
-                    t_Inner& sub = member(p, @i)
-                    (@sub).Value = 73
-                    return @p.Left.Value * 100 + @p.Right.Value
+                    t_Outer p = new Outer(new Inner(12), new Inner(42));
+                    t_int64 i = 1;
+                    t_Inner& sub = member(p, @i);
+                    (@sub).Value = 73;
+                    return @p.Left.Value * 100 + @p.Right.Value;
                 }
             }
             """;
@@ -1164,13 +1164,13 @@ public sealed class PortableSourceNominalContractsTests
                 }
                 func Main() -> t_int64
                 {
-                    t_Outer p = new Outer(12, true, new Inner(42), new Other(99))
-                    t_int64 i = 2
-                    t_Inner& sub = member(p, @i, t_Inner)
-                    (@sub).Value = 73
-                    t_int64& number = member(p, 0, t_int64)
-                    @number = 21
-                    return @p.Number * 100 + @p.Left.Value
+                    t_Outer p = new Outer(12, true, new Inner(42), new Other(99));
+                    t_int64 i = 2;
+                    t_Inner& sub = member(p, @i, t_Inner);
+                    (@sub).Value = 73;
+                    t_int64& number = member(p, 0, t_int64);
+                    @number = 21;
+                    return @p.Number * 100 + @p.Left.Value;
                 }
             }
             """;
@@ -1205,34 +1205,34 @@ public sealed class PortableSourceNominalContractsTests
                     private field t_int64 Value
                     public func init(t_int64 n) -> t_Counter
                     {
-                        return construct Counter(@n)
+                        return construct Counter(@n);
                     }
                     public func Add(t_int64 n) -> t_int64
                     {
-                        this.Value = @this.Value + @n
-                        return @this.Value
+                        this.Value = @this.Value + @n;
+                        return @this.Value;
                     }
                     private func Hidden(t_int64 n) -> t_int64
                     {
-                        return @this.Value + @n
+                        return @this.Value + @n;
                     }
                     public func Mismatch(t_bool flag) -> t_int64
                     {
-                        return @this.Value
+                        return @this.Value;
                     }
                     public func Subtract(t_int64 n) -> t_int64
                     {
-                        this.Value = @this.Value - @n
-                        return @this.Value
+                        this.Value = @this.Value - @n;
+                        return @this.Value;
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Counter c = new Counter(12)
-                    t_int64 i = 3
-                    t_int64 count = 2
-                    t_int64 result = invoke(c, @i, ++count)
-                    return @result * 100 + @count
+                    t_Counter c = new Counter(12);
+                    t_int64 i = 3;
+                    t_int64 count = 2;
+                    t_int64 result = invoke(c, @i, ++count);
+                    return @result * 100 + @count;
                 }
             }
             """;
@@ -1266,20 +1266,20 @@ public sealed class PortableSourceNominalContractsTests
                     field t_int64 Right
                     func GetLeft() -> t_int64&
                     {
-                        return this.Left
+                        return this.Left;
                     }
                     func GetRight() -> t_int64&
                     {
-                        return this.Right
+                        return this.Right;
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Pair p = new Pair(12, 42)
-                    t_int64 i = 1
-                    t_int64& alias = invoke(p, @i)
-                    @alias = 73
-                    return @p.Left * 100 + @p.Right
+                    t_Pair p = new Pair(12, 42);
+                    t_int64 i = 1;
+                    t_int64& alias = invoke(p, @i);
+                    @alias = 73;
+                    return @p.Left * 100 + @p.Right;
                 }
             }
             """;
@@ -1300,30 +1300,30 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 class Counter
                 {
                     private field t_int64 Value
                     public func init(t_int64 n) -> t_Counter
                     {
-                        return construct Counter(@n)
+                        return construct Counter(@n);
                     }
                     public func Read() -> t_int64
                     {
-                        return Observe(this.Value<observeCapability>)
+                        return Observe(this.Value<observeCapability>);
                     }
                     public func Expose() -> t_int64&
                     {
-                        return this.Value<exposeCapability>
+                        return this.Value<exposeCapability>;
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Counter c = new Counter(12)
-                    t_int64 n = c.Read()
-                    t_int64& alias = c.Expose()
-                    return @n + @@alias
+                    t_Counter c = new Counter(12);
+                    t_int64 n = c.Read();
+                    t_int64& alias = c.Expose();
+                    return @n + @@alias;
                 }
             }
             """;
@@ -1364,28 +1364,28 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 class Counter
                 {
                     private field t_int64 Value
                     public func init(t_int64 n) -> t_Counter
                     {
-                        return construct Counter(@n)
+                        return construct Counter(@n);
                     }
                     public func ReadTwice() -> t_int64
                     {
-                        return Observe(this.Value<observeCapability>) + Observe(this.Value<observeCapability>)
+                        return Observe(this.Value<observeCapability>) + Observe(this.Value<observeCapability>);
                     }
                     public func ReadOnce() -> t_int64
                     {
-                        return Observe(this.Value<observeCapability>)
+                        return Observe(this.Value<observeCapability>);
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Counter c = new Counter(12)
-                    return c.ReadTwice() + c.ReadOnce()
+                    t_Counter c = new Counter(12);
+                    return c.ReadTwice() + c.ReadOnce();
                 }
             }
             """;
@@ -1429,32 +1429,32 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 class Counter
                 {
                     private field t_int64 Value
                     public func init(t_int64 n) -> t_Counter
                     {
-                        return construct Counter(@n)
+                        return construct Counter(@n);
                     }
                     public func Read() -> t_int64
                     {
-                        capability observeCapability loan t_int64
-                        return Observe(this.Value<observeCapability>)
+                        capability observeCapability loan t_int64;
+                        return Observe(this.Value<observeCapability>);
                     }
                     public func GetDesignation() -> t_int64&
                     {
-                        capability exposeCapability expose t_int64
-                        return this.Value<exposeCapability>
+                        capability exposeCapability expose t_int64;
+                        return this.Value<exposeCapability>;
                     }
                 }
                 func Main() -> t_int64
                 {
-                    t_Counter c = new Counter(12)
-                    t_int64& alias = c.GetDesignation()
-                    @alias = 73
-                    return c.Read()
+                    t_Counter c = new Counter(12);
+                    t_int64& alias = c.GetDesignation();
+                    @alias = 73;
+                    return c.Read();
                 }
             }
             """;
@@ -1491,23 +1491,23 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 func Child(t_int64& target) -> t_int64
                 {
-                    capability borrowed loan t_int64
-                    return Observe((@target)<borrowed>)
+                    capability borrowed loan t_int64;
+                    return Observe((@target)<borrowed>);
                 }
                 func Parent(t_int64& target) -> t_int64
                 {
-                    capability original loan t_int64
-                    t_int64 seen = Observe((@target)<original>)
-                    return @seen + Child(@target)
+                    capability original loan t_int64;
+                    t_int64 seen = Observe((@target)<original>);
+                    return @seen + Child(@target);
                 }
                 func Main() -> t_int64
                 {
-                    t_int64 n = 12
-                    return Parent(n)
+                    t_int64 n = 12;
+                    return Parent(n);
                 }
             }
             """;
@@ -1615,23 +1615,23 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 func Child(t_int64& target) -> t_int64
                 {
-                    capability borrowed loan t_int64
-                    return Observe((@target)<borrowed>)
+                    capability borrowed loan t_int64;
+                    return Observe((@target)<borrowed>);
                 }
                 func Parent(t_int64& target) -> t_int64
                 {
-                    capability original loan t_int64
-                    t_int64 seen = Observe((@target)<original>)
-                    return @seen + Child(@target)<borrowed=original>
+                    capability original loan t_int64;
+                    t_int64 seen = Observe((@target)<original>);
+                    return @seen + Child(@target)<borrowed=original>;
                 }
                 func Main() -> t_int64
                 {
-                    t_int64 n = 12
-                    return Parent(n)
+                    t_int64 n = 12;
+                    return Parent(n);
                 }
             }
             """;
@@ -1669,27 +1669,27 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 func Child(t_int64& target) -> t_int64
                 {
-                    capability a loan t_int64
-                    capability b loan t_int64
-                    t_int64 first = Observe((@target)<a>)
-                    return @first + Observe((@target)<b>)
+                    capability a loan t_int64;
+                    capability b loan t_int64;
+                    t_int64 first = Observe((@target)<a>);
+                    return @first + Observe((@target)<b>);
                 }
                 func Parent(t_int64& target) -> t_int64
                 {
-                    capability x loan t_int64
-                    capability y loan t_int64
-                    t_int64 first = Observe((@target)<x>)
-                    t_int64 second = Observe((@target)<y>)
-                    return @first + @second + Child(@target)<a=x,b=y>
+                    capability x loan t_int64;
+                    capability y loan t_int64;
+                    t_int64 first = Observe((@target)<x>);
+                    t_int64 second = Observe((@target)<y>);
+                    return @first + @second + Child(@target)<a=x,b=y>;
                 }
                 func Main() -> t_int64
                 {
-                    t_int64 n = 12
-                    return Parent(n)
+                    t_int64 n = 12;
+                    return Parent(n);
                 }
             }
             """;
@@ -1723,36 +1723,36 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 class Counter
                 {
                     private field t_int64 Value
                     public func init(t_int64 n) -> t_Counter
                     {
-                        return construct Counter(@n)
+                        return construct Counter(@n);
                     }
                     public func First(t_int64 n) -> t_int64
                     {
-                        capability borrowed loan t_int64
-                        return Observe(this.Value<borrowed>) + @n
+                        capability borrowed loan t_int64;
+                        return Observe(this.Value<borrowed>) + @n;
                     }
                     public func Second(t_int64 n) -> t_int64
                     {
-                        capability borrowed loan t_int64
-                        return Observe(this.Value<borrowed>) - @n
+                        capability borrowed loan t_int64;
+                        return Observe(this.Value<borrowed>) - @n;
                     }
                 }
                 func Main() -> t_int64
                 {
-                    capability original loan t_int64
-                    t_int64 seed = 12
-                    t_int64 seen = Observe(seed<original>)
-                    t_Counter counter = new Counter(12)
-                    t_int64 count = 2
-                    t_int64 direct = counter.First(1)<borrowed=original>
-                    t_int64 indirect = invoke(counter,1,++count)<borrowed=original>
-                    return @seen + @direct + @indirect + @count
+                    capability original loan t_int64;
+                    t_int64 seed = 12;
+                    t_int64 seen = Observe(seed<original>);
+                    t_Counter counter = new Counter(12);
+                    t_int64 count = 2;
+                    t_int64 direct = counter.First(1)<borrowed=original>;
+                    t_int64 indirect = invoke(counter,1,++count)<borrowed=original>;
+                    return @seen + @direct + @indirect + @count;
                 }
             }
             """;
@@ -1791,45 +1791,45 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Increment(t_int64& target) -> t_void
                 {
-                    (@target) = @@target + 1
-                    return
+                    (@target) = @@target + 1;
+                    return;
                 }
                 func Child(t_int64& target) -> t_void
                 {
-                    capability borrowed loan t_int64
-                    call Increment((@target)<borrowed>)
-                    return
+                    capability borrowed loan t_int64;
+                    call Increment((@target)<borrowed>);
+                    return;
                 }
                 class Counter
                 {
                     field t_int64 Value
                     public func init(t_int64 n) -> t_Counter
                     {
-                        return construct Counter(@n)
+                        return construct Counter(@n);
                     }
                     public func First(t_int64& target) -> t_void
                     {
-                        capability borrowed loan t_int64
-                        call Increment((@target)<borrowed>)
-                        return
+                        capability borrowed loan t_int64;
+                        call Increment((@target)<borrowed>);
+                        return;
                     }
                     public func Second(t_int64& target) -> t_void
                     {
-                        capability borrowed loan t_int64
-                        call Increment((@target)<borrowed>)
-                        return
+                        capability borrowed loan t_int64;
+                        call Increment((@target)<borrowed>);
+                        return;
                     }
                 }
                 func Main() -> t_int64
                 {
-                    capability original loan t_int64
-                    t_int64 n = 12
-                    call Increment(n<original>)
-                    Child(n)<borrowed=original>
-                    t_Counter c = new Counter(0)
-                    c.First(n)<borrowed=original>
-                    invoke(c,1,n)<borrowed=original>
-                    return @n
+                    capability original loan t_int64;
+                    t_int64 n = 12;
+                    call Increment(n<original>);
+                    Child(n)<borrowed=original>;
+                    t_Counter c = new Counter(0);
+                    c.First(n)<borrowed=original>;
+                    invoke(c,1,n)<borrowed=original>;
+                    return @n;
                 }
             }
             """;
@@ -1856,23 +1856,23 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 func Child(t_int64& target) -> t_int64
                 {
-                    capability borrowed loan t_int64
-                    return Observe((@target)<borrowed>)
+                    capability borrowed loan t_int64;
+                    return Observe((@target)<borrowed>);
                 }
                 func Parent(t_int64& target) -> t_int64
                 {
-                    capability original loan t_int64
-                    t_int64 seen = Observe((@target)<original>)
-                    return @seen + Child(@target)<borrowed=original.read>
+                    capability original loan t_int64;
+                    t_int64 seen = Observe((@target)<original>);
+                    return @seen + Child(@target)<borrowed=original.read>;
                 }
                 func Main() -> t_int64
                 {
-                    t_int64 n = 12
-                    return Parent(n)
+                    t_int64 n = 12;
+                    return Parent(n);
                 }
             }
             """;
@@ -1912,23 +1912,23 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 func Child(t_int64& target) -> t_int64
                 {
-                    capability borrowed loan t_int64
-                    return Observe((@target)<borrowed>)
+                    capability borrowed loan t_int64;
+                    return Observe((@target)<borrowed>);
                 }
                 func Parent(t_int64& target) -> t_int64
                 {
-                    capability original loan t_int64
-                    t_int64 seen = Observe((@target)<original>)
-                    return @seen + Child(@target)<borrowed=original>
+                    capability original loan t_int64;
+                    t_int64 seen = Observe((@target)<original>);
+                    return @seen + Child(@target)<borrowed=original>;
                 }
                 func Main() -> t_int64
                 {
-                    t_int64 n = 12
-                    return Parent(n)
+                    t_int64 n = 12;
+                    return Parent(n);
                 }
             }
             """;
@@ -1989,23 +1989,23 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 func Child(t_int64& target) -> t_int64
                 {
-                    capability borrowed loan t_int64
-                    return Observe((@target)<borrowed>)
+                    capability borrowed loan t_int64;
+                    return Observe((@target)<borrowed>);
                 }
                 func Parent(t_int64& target) -> t_int64
                 {
-                    capability original loan t_int64
-                    t_int64 seen = Observe((@target)<original>)
-                    return @seen + Child(@target)<borrowed=original.read>
+                    capability original loan t_int64;
+                    t_int64 seen = Observe((@target)<original>);
+                    return @seen + Child(@target)<borrowed=original.read>;
                 }
                 func Main() -> t_int64
                 {
-                    t_int64 n = 12
-                    return Parent(n)
+                    t_int64 n = 12;
+                    return Parent(n);
                 }
             }
             """;
@@ -2062,23 +2062,23 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 func Child(t_int64& target) -> t_int64
                 {
-                    capability borrowed loan t_int64
-                    return Observe((@target)<borrowed>)
+                    capability borrowed loan t_int64;
+                    return Observe((@target)<borrowed>);
                 }
                 func Parent(t_int64& target) -> t_int64
                 {
-                    capability original loan t_int64
-                    t_int64 seen = Observe((@target)<original>)
-                    return @seen + Child(@target)<borrowed=original.read>
+                    capability original loan t_int64;
+                    t_int64 seen = Observe((@target)<original>);
+                    return @seen + Child(@target)<borrowed=original.read>;
                 }
                 func Main() -> t_int64
                 {
-                    t_int64 n = 12
-                    return Parent(n)
+                    t_int64 n = 12;
+                    return Parent(n);
                 }
             }
             """;
@@ -2119,27 +2119,27 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 func Child(t_int64& target) -> t_int64
                 {
-                    capability borrowed loan t_int64
-                    t_int64 seen = Observe((@target)<borrowed>)
-                    surrender borrowed
-                    surrender borrowed
-                    return @seen
+                    capability borrowed loan t_int64;
+                    t_int64 seen = Observe((@target)<borrowed>);
+                    surrender borrowed;
+                    surrender borrowed;
+                    return @seen;
                 }
                 func Parent(t_int64& target) -> t_int64
                 {
-                    capability original loan t_int64
-                    t_int64 seen = Observe((@target)<original>)
-                    t_int64 child = Child(@target)<borrowed=original>
-                    return @seen + @child + Observe((@target)<original>)
+                    capability original loan t_int64;
+                    t_int64 seen = Observe((@target)<original>);
+                    t_int64 child = Child(@target)<borrowed=original>;
+                    return @seen + @child + Observe((@target)<original>);
                 }
                 func Main() -> t_int64
                 {
-                    t_int64 n = 12
-                    return Parent(n)
+                    t_int64 n = 12;
+                    return Parent(n);
                 }
             }
             """;
@@ -2182,16 +2182,16 @@ public sealed class PortableSourceNominalContractsTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 func Main() -> t_bool
                 {
-                    capability original loan t_int64
-                    t_int64 n = 12
-                    t_int64 seen = Observe(n<original>)
-                    t_bool before = capability_active(original)
-                    surrender original
-                    return @before && !capability_active(original)
+                    capability original loan t_int64;
+                    t_int64 n = 12;
+                    t_int64 seen = Observe(n<original>);
+                    t_bool before = capability_active(original);
+                    surrender original;
+                    return @before && !capability_active(original);
                 }
             }
             """;

@@ -92,7 +92,7 @@ module (name:"qualified", version:"0.1", author:"Ubytec")
 {
     func Main() -> t_int64
     {
-        core::RETURN 2 + 3
+        core::RETURN 2 + 3;
     }
 }
 """;

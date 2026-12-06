@@ -27,16 +27,16 @@ public class ConfidentialPartitionTests
             module (name:"mixed", version:"1", author:"Ubytec")
             {
                 public func Main() -> t_int64 {
-                    call A
-                    return
+                    call A;
+                    return;
                 }
                 private secret func A() -> t_int64 {
-                    call B
-                    return
+                    call B;
+                    return;
                 }
                 private secret func B() -> t_int64 {
-                    push 42
-                    return
+                    push 42;
+                    return;
                 }
             }
             """;
@@ -328,15 +328,15 @@ public class ConfidentialPartitionTests
             module (name:"residence-race", version:"1", author:"Ubytec")
             {
                 public secret func A() -> t_int64 {
-                    push 42
-                    return
+                    push 42;
+                    return;
                 }
                 public func Late() -> t_int64 {
-                    nop
-                    nop
-                    nop
-                    call A
-                    return
+                    nop;
+                    nop;
+                    nop;
+                    call A;
+                    return;
                 }
             }
             """;

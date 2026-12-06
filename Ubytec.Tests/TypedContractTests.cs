@@ -7,15 +7,15 @@ import Copy from memory.Copy (t_loan_rw,t_loan_ro,t_uint64) -> t_int64
 export Main as Main
 module (name:"typed", version:"0.1", author:"Ubytec") {
 func Main() -> t_int64 {
-push 4096
-push 16
-push 8192
-push 16
-push 16
-push 1000
-push 16384
-call Copy
-return
+push 4096;
+push 16;
+push 8192;
+push 16;
+push 16;
+push 1000;
+push 16384;
+call Copy;
+return;
 }
 }
 """;

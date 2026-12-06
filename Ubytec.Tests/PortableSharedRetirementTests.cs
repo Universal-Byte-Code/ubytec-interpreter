@@ -93,9 +93,9 @@ public sealed class PortableSharedRetirementTests
             {
                 func Main() -> t_bool
                 {
-                    t_uint64&[M] d M.X
-                    call retire_M(@d)
-                    return @d == M.X
+                    t_uint64&[M] d M.X;
+                    call retire_M(@d);
+                    return @d == M.X;
                 }
             }
             """;

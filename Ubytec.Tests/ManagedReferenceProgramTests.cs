@@ -206,10 +206,10 @@ public class ManagedReferenceProgramTests
         var program = Compile("t_int64& ref = Escape()\nreturn @@ref", """
             func Escape() -> t_int64&
             {
-                loop
-                    t_int64 inner 42
-                    return inner
-                end
+                loop;
+                    t_int64 inner 42;
+                    return inner;
+                end;
             }
             """);
         Assert.Contains("activation-owned", Assert.Throws<SyntaxException>(() => program.Run()).Message);
@@ -227,8 +227,8 @@ public class ManagedReferenceProgramTests
             """, """
             func Redirect(t_int64&& slot, t_int64& target) -> t_int64
             {
-                @slot = @target
-                return 40
+                @slot = @target;
+                return 40;
             }
             """);
         Assert.Equal(4220, program.Run().Bits);
@@ -244,8 +244,8 @@ public class ManagedReferenceProgramTests
             """, """
             func Bump(t_int64& target) -> t_int64
             {
-                ++@target
-                return @@target
+                ++@target;
+                return @@target;
             }
             """);
         Assert.Equal(233, program.Run().Bits);
@@ -455,10 +455,10 @@ public class ManagedReferenceProgramTests
         var program = Compile("return 42", """
             func Faulty() -> t_int64
             {
-                loop
-                    t_int64 inner 1
-                    trap
-                end
+                loop;
+                    t_int64 inner 1;
+                    trap;
+                end;
             }
             """);
         var serial = program.RunContexts(["Faulty", "Main"], quantum: 2);
@@ -480,10 +480,10 @@ public class ManagedReferenceProgramTests
         var program = Compile("return 42", """
             func Faulty() -> t_int64
             {
-                loop
-                    t_int64 inner 1
-                    return @inner / 0
-                end
+                loop;
+                    t_int64 inner 1;
+                    return @inner / 0;
+                end;
             }
             """);
         var session = program.RunContexts(["Faulty", "Main"], quantum: 2);
@@ -501,7 +501,7 @@ public class ManagedReferenceProgramTests
         var program = Compile("t_int64 x 42\nreturn ReadTarget(x)", """
             func ReadTarget(t_int64& target) -> t_int64
             {
-                return @@target
+                return @@target;
             }
             """);
         var observed = program.RunObserved();
@@ -610,8 +610,8 @@ public class ManagedReferenceProgramTests
         const string helpers = """
             func Change(t_int64& target) -> t_int64&
             {
-                @target = 55
-                return @target
+                @target = 55;
+                return @target;
             }
             """;
         var program = Compile("""
@@ -639,7 +639,7 @@ public class ManagedReferenceProgramTests
         const string helpers = """
             func Inspect(t_int64&& target) -> t_int64
             {
-                return @@@target
+                return @@@target;
             }
             """;
         var program = Compile("t_int64 x 42\nt_int64& ref = x\nreturn Inspect(ref)", helpers);
@@ -652,8 +652,8 @@ public class ManagedReferenceProgramTests
         const string helpers = """
             func Escape() -> t_int64&
             {
-                t_int64 x 42
-                return x
+                t_int64 x 42;
+                return x;
             }
             """;
         var program = Compile("t_int64& ref = Escape()\nreturn @@ref", helpers);
@@ -666,7 +666,7 @@ public class ManagedReferenceProgramTests
         const string helpers = """
             func Bad(t_int64 x) -> t_int64&
             {
-                return @x
+                return @x;
             }
             """;
         Assert.Throws<SyntaxException>(() => Compile("return 1", helpers));
@@ -688,7 +688,7 @@ public class ManagedReferenceProgramTests
         var program = Compile("t_int64 x 41\n" + call + "\nreturn @x", """
             func Mutate(t_int64& target) -> t_void
             {
-                ++@target
+                ++@target;
             }
             """);
         Assert.Equal(42, program.Run().Bits);
@@ -700,11 +700,11 @@ public class ManagedReferenceProgramTests
         var program = Compile("call Explicit()\ncall Implicit\nreturn 42", """
             func Explicit() -> t_void
             {
-                return
+                return;
             }
             func Implicit() -> t_void
             {
-                nop
+                nop;
             }
             """);
         Assert.Equal(42, program.Run().Bits);
@@ -717,7 +717,7 @@ public class ManagedReferenceProgramTests
         Assert.Throws<SyntaxException>(() => Compile("return 42", result: "t_void"));
         Assert.Throws<SyntaxException>(() => Compile("push 42", result: "t_void"));
         Assert.Throws<SyntaxException>(() => Compile("nop"));
-        Assert.Throws<SyntaxException>(() => Compile("return NoValue()", "func NoValue() -> t_void { return }"));
+        Assert.Throws<SyntaxException>(() => Compile("return NoValue()", "func NoValue() -> t_void { return; }"));
     }
 
     [Theory]
@@ -728,7 +728,7 @@ public class ManagedReferenceProgramTests
         Assert.Equal(42, Compile(call + "\nreturn", """
             func SumPair(t_int64 a, t_int64 b) -> t_int64
             {
-                return @a + @b
+                return @a + @b;
             }
             """).Run().Bits);
     }
@@ -776,7 +776,7 @@ public class ManagedReferenceProgramTests
         const string helpers = """
             func Recur(t_int64& target) -> t_int64
             {
-                return Recur(@target)
+                return Recur(@target);
             }
             """;
         var program = Compile("t_int64 x 42\nreturn Recur(x)", helpers);

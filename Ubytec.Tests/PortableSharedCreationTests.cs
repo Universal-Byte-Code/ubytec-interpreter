@@ -198,14 +198,14 @@ public sealed class PortableSharedCreationTests
             {
                 func Producer() -> t_uint64
                 {
-                    t_uint64&[M] d create_M(73UL)
-                    call send_B(@d)
-                    return 0UL
+                    t_uint64&[M] d create_M(73UL);
+                    call send_B(@d);
+                    return 0UL;
                 }
                 func Consumer() -> t_uint64
                 {
-                    t_uint64&[M] d receive_A()
-                    return @@d
+                    t_uint64&[M] d receive_A();
+                    return @@d;
                 }
             }
             """;

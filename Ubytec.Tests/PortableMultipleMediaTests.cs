@@ -24,13 +24,13 @@ public sealed class PortableMultipleMediaTests
         {
             func Producer() -> t_uint64
             {
-                call send_B(M.X)
-                return @N.X
+                call send_B(M.X);
+                return @N.X;
             }
             func Consumer() -> t_uint64
             {
-                t_uint64&[M] d receive_A()
-                return @@d + @N.X
+                t_uint64&[M] d receive_A();
+                return @@d + @N.X;
             }
         }
         """;

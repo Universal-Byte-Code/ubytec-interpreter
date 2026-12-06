@@ -21,14 +21,14 @@ public sealed class PortableSourceDesignationPipeTests
         {
             func Producer() -> t_uint64
             {
-                t_uint64&[M] d M.X
-                call send_B(@d)
-                return 0UL
+                t_uint64&[M] d M.X;
+                call send_B(@d);
+                return 0UL;
             }
             func Consumer() -> t_uint64
             {
-                t_uint64&[M] d receive_A()
-                return @@d
+                t_uint64&[M] d receive_A();
+                return @@d;
             }
         }
         """;

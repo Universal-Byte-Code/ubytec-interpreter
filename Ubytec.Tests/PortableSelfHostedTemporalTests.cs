@@ -1186,14 +1186,14 @@ public sealed partial class PortableSelfHostedTemporalTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 func Main() -> t_bool
                 {
-                    capability original loan t_int64
-                    t_int64 n = 12
-                    t_int64 seen = Observe(n<original>)
-                    return capability_active(original)
+                    capability original loan t_int64;
+                    t_int64 n = 12;
+                    t_int64 seen = Observe(n<original>);
+                    return capability_active(original);
                 }
             }
             """;
@@ -1254,16 +1254,16 @@ public sealed partial class PortableSelfHostedTemporalTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 func Main() -> t_bool
                 {
-                    capability original loan t_int64
-                    t_int64 n = 12
-                    t_int64 seen = Observe(n<original>)
-                    t_bool before = capability_active(original)
-                    surrender original
-                    return @before && !capability_active(original)
+                    capability original loan t_int64;
+                    t_int64 n = 12;
+                    t_int64 seen = Observe(n<original>);
+                    t_bool before = capability_active(original);
+                    surrender original;
+                    return @before && !capability_active(original);
                 }
             }
             """;
@@ -1330,14 +1330,14 @@ public sealed partial class PortableSelfHostedTemporalTests
             {
                 func Observe(t_int64& target) -> t_int64
                 {
-                    return @@target
+                    return @@target;
                 }
                 func Main() -> t_bool
                 {
-                    capability original loan t_int64
-                    t_int64 n = 12
-                    t_int64 seen = Observe(n<original>)
-                    return capability_active(original)
+                    capability original loan t_int64;
+                    t_int64 n = 12;
+                    t_int64 seen = Observe(n<original>);
+                    return capability_active(original);
                 }
             }
             """;

@@ -224,16 +224,16 @@ public class LibftMemoryTests
         source = source.Insert(close, """
             func ft_patch(t_uint64 destination) -> t_uint64
             {
-                load destination
-                push 65
-                push 3
-                call ft_memset
-                push 1
-                add
-                push 255
-                store t_byte
-                load destination
-                return
+                load destination;
+                push 65;
+                push 3;
+                call ft_memset;
+                push 1;
+                add;
+                push 255;
+                store t_byte;
+                load destination;
+                return;
             }
             """);
         var compiled = SourceCompiler.Compile(source);

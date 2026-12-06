@@ -6,14 +6,14 @@ public class ModuleCallTests
     private const string Source = """
         module (name:"calls", version:"0.1", author:"Ubytec") {
         func Main() -> t_int64 {
-        push 1
-        push 4096
-        push 16
-        push 1
-        push 0
-        push 8192
-        call ModuleInvoke
-        return
+        push 1;
+        push 4096;
+        push 16;
+        push 1;
+        push 0;
+        push 8192;
+        call ModuleInvoke;
+        return;
         }
         }
         """;

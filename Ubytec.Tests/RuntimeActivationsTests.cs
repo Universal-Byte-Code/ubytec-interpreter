@@ -438,13 +438,13 @@ public sealed class RuntimeActivationsTests
             {
                 func Main() -> t_uint64
                 {
-                    t_uint64 i 0
-                    t_uint64 x 123
-                    while @i < 32UL
-                        x = (@x * 33UL + @i) & 1048575UL
-                        ++i
-                    end
-                    return @x
+                    t_uint64 i 0;
+                    t_uint64 x 123;
+                    while @i < 32UL;
+                        x = (@x * 33UL + @i) & 1048575UL;
+                        ++i;
+                    end;
+                    return @x;
                 }
             }
             """;

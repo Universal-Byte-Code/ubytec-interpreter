@@ -63,13 +63,13 @@ public class FrameValueTests
         module (name:"frame_values",version:"0.1",author:"Ubytec") {
         func Main() -> t_uint64 {
         local { t_uint64 n 18446744073709551615 }
-        if @n == 18446744073709551615
-        load n
-        return
-        else
-        push 0
-        return
-        end
+        if @n == 18446744073709551615;
+        load n;
+        return;
+        else;
+        push 0;
+        return;
+        end;
         }
         }
         """;

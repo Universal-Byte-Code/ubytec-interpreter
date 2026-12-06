@@ -12,18 +12,18 @@ public sealed class PortableCallableTests
         {
             func First() -> t_int64
             {
-                push 7
-                return
+                push 7;
+                return;
             }
             func Second() -> t_int64
             {
-                push 11
-                return
+                push 11;
+                return;
             }
             func Main() -> t_int64
             {
-                call First
-                return
+                call First;
+                return;
             }
         }
         """;

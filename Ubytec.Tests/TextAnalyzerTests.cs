@@ -11,15 +11,15 @@ public class TextAnalyzerTests
         string Body(string name){string s=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,name));return s[(s.IndexOf('{')+1)..s.LastIndexOf('}')];}
         string source=Body("text-analyzer.ubc").Split("func TextMain",StringSplitOptions.None)[0];
         const string fixtures="""
-        func HostWrite(t_uint64 a,t_uint64 b,t_uint64 c,t_uint64 d,t_uint64 e) -> t_int64 { push 1
-        return
+        func HostWrite(t_uint64 a,t_uint64 b,t_uint64 c,t_uint64 d,t_uint64 e) -> t_int64 { push 1;
+        return;
         }
         func TextSortDefault(t_uint64 words,t_uint64 scratch) -> t_uint64 {
-        load words
-        fnaddr TextRecordCompare
-        load scratch
-        call TextSort
-        return
+        load words;
+        fnaddr TextRecordCompare;
+        load scratch;
+        call TextSort;
+        return;
         }
         """;
         return SourceCompiler.Compile("module (name:\"text_tests\",version:\"0.1\",author:\"Ubytec\") {\n"+Body("libft-arena.ubc")+Body("libft-scalar.ubc")+Body("libft-memory.ubc")+Body("vector.ubc")+source+fixtures+"\n}");

@@ -18,29 +18,29 @@ public class PortableStructuredControlTests
                     t_int64 total 0
                 }
 
-                while @value > 0
-                    load total
-                    load value
-                    add
-                    store total
-                    load value
-                    dec
-                    store value
-                end
+                while @value > 0;
+                    load total;
+                    load value;
+                    add;
+                    store total;
+                    load value;
+                    dec;
+                    store value;
+                end;
 
-                load total
-                push 3
-                gt
-                if
-                    load total
-                    push 10
-                    add
-                else
-                    load total
-                    push 20
-                    add
-                end
-                return
+                load total;
+                push 3;
+                gt;
+                if;
+                    load total;
+                    push 10;
+                    add;
+                else;
+                    load total;
+                    push 20;
+                    add;
+                end;
+                return;
             }
         }
         """;
@@ -177,10 +177,10 @@ public class PortableStructuredControlTests
             {
                 func Main() -> t_int64
                 {
-                    block t_int16
-                    push 42
-                    end
-                    return
+                    block t_int16;
+                    push 42;
+                    end;
+                    return;
                 }
             }
             """;

@@ -49,11 +49,11 @@ public class UnsignedOpcodeTests
     [Theory, MemberData(nameof(Instructions))]
     public void SourceGrammarStackValidationAndJsonAgree(string name, byte code)
     {
-        string Source(string body) => "module (name:\"unsigned\",version:\"0.1\",author:\"Ubytec\") { func Run() -> t_uint64 {\n" + body + "\nreturn\n} }";
-        var compiled = SourceCompiler.Compile(Source("push 18446744073709551615\npush 2\n" + name.ToUpperInvariant()));
+        string Source(string body) => "module (name:\"unsigned\",version:\"0.1\",author:\"Ubytec\") { func Run() -> t_uint64 {\n" + body + ";\nreturn;\n} }";
+        var compiled = SourceCompiler.Compile(Source("push 18446744073709551615;\npush 2;\n" + name.ToUpperInvariant()));
         ulong expected = name switch { "udiv" => ulong.MaxValue / 2, "umod" => 1, "lshr" => ulong.MaxValue >> 2, "ult" or "ule" => 0, _ => 1 };
         Assert.Equal(unchecked((long)expected), Assert.Single(NativeStack.Run($"call {compiled.GetFunctionLabel("Run")}\npush rax", 1, compiled.Assembly)));
-        Assert.Throws<SyntaxException>(() => SourceCompiler.Compile(Source("push 1\n" + name)));
+        Assert.Throws<SyntaxException>(() => SourceCompiler.Compile(Source("push 1;\n" + name)));
         Assert.Throws<SyntaxException>(() => OpcodeFactory.Create(code, [], [], 1));
         var op = OpcodeFactory.Create(code, [], []); var options = new JsonSerializerOptions(); options.Converters.Add(new IOpCodeConverter());
         Assert.Equal(op, JsonSerializer.Deserialize<IOpCode>(JsonSerializer.Serialize(op, options), options));

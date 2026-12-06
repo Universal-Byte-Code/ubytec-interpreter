@@ -15,19 +15,19 @@ public class ObservableContractTests
         module (name:"observable_alias",version:"0.1",author:"Ubytec") {
         func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
         local { t_uint64 i 0 }
-        while @i < 2
-        load value
-        pop
-        load pointer
-        load value
-        inc
-        store t_uint64
-        load i
-        inc
-        store i
-        end
-        load value
-        return
+        while @i < 2;
+        load value;
+        pop;
+        load pointer;
+        load value;
+        inc;
+        store t_uint64;
+        load i;
+        inc;
+        store i;
+        end;
+        load value;
+        return;
         }
         }
         """;
@@ -43,11 +43,11 @@ public class ObservableContractTests
         const string source = """
         module (name:"observable_store",version:"0.1",author:"Ubytec") {
         func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
-        push 99
-        store value
-        load pointer
-        load t_uint64
-        return
+        push 99;
+        store value;
+        load pointer;
+        load t_uint64;
+        return;
         }
         }
         """;
@@ -92,10 +92,10 @@ public class ObservableContractTests
         const string source = """
         module (name:"observable_bytes",version:"0.1",author:"Ubytec") {
         func Main() -> t_uint64 {
-        push 1234605616436508552
-        push 12302652060662169617
-        push16 7
-        return
+        push 1234605616436508552;
+        push 12302652060662169617;
+        push16 7;
+        return;
         }
         }
         """;

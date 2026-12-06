@@ -13,8 +13,8 @@ public sealed class PortableRuntimeIdentityTests
             {
                 func Main() -> t_int64
                 {
-                    push 1
-                    return
+                    push 1;
+                    return;
                 }
             }
             """, emitProcessEntryPoint: false);
@@ -30,9 +30,9 @@ public sealed class PortableRuntimeIdentityTests
             {
                 func Main() -> t_int64
                 {
-                    t_int64 a 42
-                    t_int64 b 42
-                    return @a
+                    t_int64 a 42;
+                    t_int64 b 42;
+                    return @a;
                 }
             }
             """, emitProcessEntryPoint: false);

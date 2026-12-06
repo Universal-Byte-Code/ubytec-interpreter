@@ -8,15 +8,15 @@ public class HostLibraryTests
         module (name:"host", version:"0.1", author:"Ubytec")
         {
         func Main() -> t_int64 {
-        push 42
-        return
+        push 42;
+        return;
         }
         func Subtract(t_int64 left, t_int64 right) -> t_int64
         {
-        load left
-        load right
-        sub
-        return
+        load left;
+        load right;
+        sub;
+        return;
         }
         }
         """;

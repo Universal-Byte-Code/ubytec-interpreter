@@ -13,19 +13,19 @@ public class PortableX64BackendTests
         {
             func Twice(t_int64 value) -> t_int64
             {
-                load value
-                push 2
-                mul
-                return
+                load value;
+                push 2;
+                mul;
+                return;
             }
 
             func Main(t_int64 value) -> t_int64
             {
-                load value
-                call Twice
-                push 1
-                add
-                return
+                load value;
+                call Twice;
+                push 1;
+                add;
+                return;
             }
         }
         """;
@@ -37,11 +37,11 @@ public class PortableX64BackendTests
         {
             func Main(t_int64 value) -> t_int64
             {
-                load value
-                push 1000
-                push 16384
-                call Remote
-                return
+                load value;
+                push 1000;
+                push 16384;
+                call Remote;
+                return;
             }
         }
         """;
@@ -160,19 +160,19 @@ public class PortableX64BackendTests
             {
                 func Difference(t_int64 left, t_int64 right) -> t_int64
                 {
-                    load left
-                    load right
-                    sub
-                    return
+                    load left;
+                    load right;
+                    sub;
+                    return;
                 }
 
                 func Main() -> t_int64
                 {
-                    push 20
-                    push 3
-                    fnaddr Difference
-                    calli 2 t_int64
-                    return
+                    push 20;
+                    push 3;
+                    fnaddr Difference;
+                    calli 2 t_int64;
+                    return;
                 }
             }
             """;
@@ -247,8 +247,8 @@ public class PortableX64BackendTests
             {
                 func Main() -> t_int64
                 {
-                    push 42
-                    return
+                    push 42;
+                    return;
                 }
             }
             """;
@@ -364,12 +364,12 @@ public class PortableX64BackendTests
                         t_uint64 i 0
                         t_uint64 x 0
                     }
-                    x = 123
-                    while @i < @count
-                        x = (@x * 33 + @i) & 1048575
-                        ++i
-                    end
-                    return @x
+                    x = 123;
+                    while @i < @count;
+                        x = (@x * 33 + @i) & 1048575;
+                        ++i;
+                    end;
+                    return @x;
                 }
             }
             """;
@@ -418,12 +418,12 @@ public class PortableX64BackendTests
                         t_uint64 i 0
                         t_uint64 x 0
                     }
-                    x = 123
-                    while @i < @count
-                        x = (@x * 33 + @i) & 1048575
-                        ++i
-                    end
-                    return @x
+                    x = 123;
+                    while @i < @count;
+                        x = (@x * 33 + @i) & 1048575;
+                        ++i;
+                    end;
+                    return @x;
                 }
             }
             """;
@@ -533,17 +533,17 @@ public class PortableX64BackendTests
             func Sum(t_uint64 data,t_uint64 count) -> t_uint64
             {
                 local { t_uint64 i 0 t_uint64 sum 0 }
-                while @i < @count
-                    load sum
-                    load data
-                    load i
-                    add
-                    load t_byte
-                    add
-                    store sum
-                    ++i
-                end
-                return @sum
+                while @i < @count;
+                    load sum;
+                    load data;
+                    load i;
+                    add;
+                    load t_byte;
+                    add;
+                    store sum;
+                    ++i;
+                end;
+                return @sum;
             }
         }
         """;

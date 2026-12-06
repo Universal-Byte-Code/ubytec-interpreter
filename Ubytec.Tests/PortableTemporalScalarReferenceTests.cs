@@ -29,18 +29,18 @@ public sealed class PortableTemporalScalarReferenceTests
             module (name:"scalar-flow", version:"1", author:"Ubytec")
             {
                 func Main() -> t_int64 {
-                    call Hidden
-                    push 1
-                    add
-                    return
+                    call Hidden;
+                    push 1;
+                    add;
+                    return;
                 }
                 func Hidden() -> t_int64 {
-                    push 42
-                    return
+                    push 42;
+                    return;
                 }
                 func Independent() -> t_int64 {
-                    push 7
-                    return
+                    push 7;
+                    return;
                 }
             }
             """, emitProcessEntryPoint: false);

@@ -14,8 +14,8 @@ public class ConfidentialityModifierTests
         {
             public secret func Hidden() -> t_int64
             {
-                push 42
-                return
+                push 42;
+                return;
             }
         }
         """;

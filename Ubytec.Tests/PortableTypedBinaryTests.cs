@@ -250,15 +250,15 @@ public sealed class PortableTypedBinaryTests
             {
                 func Read(t_int64& x) -> t_int64
                 {
-                    return @@x
+                    return @@x;
                 }
                 func Main() -> t_int64
                 {
-                    t_int64 value 42
-                    push Read(value)
-                    block (t_int64) -> t_int64
-                    end
-                    return
+                    t_int64 value 42;
+                    push Read(value);
+                    block (t_int64) -> t_int64;
+                    end;
+                    return;
                 }
             }
             """);

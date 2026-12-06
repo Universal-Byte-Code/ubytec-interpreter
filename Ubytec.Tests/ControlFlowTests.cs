@@ -24,23 +24,23 @@ public class ControlFlowTests
     [InlineData(6, 6)]
     public void WhileConsumesAndReplenishesStackCondition(int count, int expected)
     {
-        Assert.Equal(expected, Execute($"t_int64 n {count}\nt_int64 sum 0\nload n\nwhile\nload sum\ninc\nstore sum\nload n\ndec\nstore n\nload n\nend\nload sum\nreturn"));
+        Assert.Equal(expected, Execute($"t_int64 n {count};\nt_int64 sum 0;\nload n;\nwhile;\nload sum;\ninc;\nstore sum;\nload n;\ndec;\nstore n;\nload n;\nend;\nload sum;\nreturn;"));
     }
 
     [Theory]
-    [InlineData("local t_int64 n 0x1_0000\nreturn @n", 65536L)]
-    [InlineData("t_int64 n 0B1_0000_0000\nreturn @n", 256L)]
-    [InlineData("push 0x1_0000_0000\nreturn", 4294967296L)]
-    [InlineData("push 0b1_0000_0000\nreturn", 256L)]
-    [InlineData("push 42UL\nreturn", 42L)]
-    [InlineData("push -0x2A\nreturn", -42L)]
-    [InlineData("return 1_000 + 0X2A + 0B10", 1044L)]
-    [InlineData("return -9_223_372_036_854_775_808L", long.MinValue)]
-    [InlineData("return 18_446_744_073_709_551_615UL / 3UL", 6148914691236517205L)]
-    [InlineData("if 0xFFFF_FFFF_FFFF_FFFFUL > 0\nreturn 42\nend\nreturn 0", 42L)]
-    [InlineData("local t_char16 c 'A'\nreturn @c + 1", 66L)]
-    [InlineData("return ' ' + '\\n'", 42L)]
-    [InlineData("push '\\n'\nreturn", 10L)]
+    [InlineData("local t_int64 n 0x1_0000\nreturn @n;", 65536L)]
+    [InlineData("t_int64 n 0B1_0000_0000;\nreturn @n;", 256L)]
+    [InlineData("push 0x1_0000_0000;\nreturn;", 4294967296L)]
+    [InlineData("push 0b1_0000_0000;\nreturn;", 256L)]
+    [InlineData("push 42UL;\nreturn;", 42L)]
+    [InlineData("push -0x2A;\nreturn;", -42L)]
+    [InlineData("return 1_000 + 0X2A + 0B10;", 1044L)]
+    [InlineData("return -9_223_372_036_854_775_808L;", long.MinValue)]
+    [InlineData("return 18_446_744_073_709_551_615UL / 3UL;", 6148914691236517205L)]
+    [InlineData("if 0xFFFF_FFFF_FFFF_FFFFUL > 0;\nreturn 42;\nend;\nreturn 0;", 42L)]
+    [InlineData("local t_char16 c 'A'\nreturn @c + 1;", 66L)]
+    [InlineData("return ' ' + '\\n';", 42L)]
+    [InlineData("push '\\n';\nreturn;", 10L)]
     public void ScalarLiteralSyntaxIsSharedAcrossConsumers(string body, long expected)
     {
         var compiled = SourceCompiler.Compile(Source(body));
@@ -55,55 +55,55 @@ public class ControlFlowTests
     }
 
     [Theory]
-    [InlineData("return 1__2")]
-    [InlineData("return 0b102")]
-    [InlineData("return 18446744073709551616UL")]
-    [InlineData("return 9223372036854775808L")]
-    [InlineData("return -1U")]
+    [InlineData("return 1__2;")]
+    [InlineData("return 0b102;")]
+    [InlineData("return 18446744073709551616UL;")]
+    [InlineData("return 9223372036854775808L;")]
+    [InlineData("return -1U;")]
     public void InvalidIntegerLiteralsAreRejected(string body) =>
         Assert.ThrowsAny<Exception>(() => SourceCompiler.CompileSemantic(Source(body)));
 
     [Fact]
     public void WhileReadsUpdatedNamedValuesAndContinueRechecksCondition() =>
-        Assert.Equal(5, Execute("t_int64 n 0\nwhile @n < 5\nload n\ninc\nstore n\ncontinue\nend\nload n\nreturn"));
+        Assert.Equal(5, Execute("t_int64 n 0;\nwhile @n < 5;\nload n;\ninc;\nstore n;\ncontinue;\nend;\nload n;\nreturn;"));
 
     [Fact]
     public void LoopBreakInsideIfPreservesLexicalScopes() =>
-        Assert.Equal(4, Execute("t_int64 n 0\nloop\nload n\ninc\nstore n\nif @n == 4\nbreak\nend\nend\nload n\nreturn"));
+        Assert.Equal(4, Execute("t_int64 n 0;\nloop;\nload n;\ninc;\nstore n;\nif @n == 4;\nbreak;\nend;\nend;\nload n;\nreturn;"));
 
     [Fact]
     public void NestedLoopBreakOnlyExitsInnermostLoop() =>
-        Assert.Equal(6, Execute("t_int64 n 0\nt_int64 outer 0\nwhile @outer < 3\nloop\nload n\npush 2\nadd\nstore n\nbreak\nend\nload outer\ninc\nstore outer\nend\nload n\nreturn"));
+        Assert.Equal(6, Execute("t_int64 n 0;\nt_int64 outer 0;\nwhile @outer < 3;\nloop;\nload n;\npush 2;\nadd;\nstore n;\nbreak;\nend;\nload outer;\ninc;\nstore outer;\nend;\nload n;\nreturn;"));
 
     [Fact]
     public void ContinueFromNestedIfSkipsRemainingIterationBody() =>
-        Assert.Equal(30, Execute("t_int64 n 0\nt_int64 sum 0\nwhile @n < 5\nload n\ninc\nstore n\nif @n <= 2\ncontinue\nend\nload sum\npush 10\nadd\nstore sum\nend\nload sum\nreturn"));
+        Assert.Equal(30, Execute("t_int64 n 0;\nt_int64 sum 0;\nwhile @n < 5;\nload n;\ninc;\nstore n;\nif @n <= 2;\ncontinue;\nend;\nload sum;\npush 10;\nadd;\nstore sum;\nend;\nload sum;\nreturn;"));
 
     [Theory]
     [InlineData(1, 10)]
     [InlineData(2, 20)]
     [InlineData(3, 99)]
     public void SwitchSelectsOneBranchOrDefault(int selector, int expected) =>
-        Assert.Equal(expected, Execute($"t_int64 result 0\npush {selector}\nswitch\nbranch 1\npush 10\nstore result\nend\nbranch 2\npush 20\nstore result\nend\ndefault\npush 99\nstore result\nend\nload result\nreturn"));
+        Assert.Equal(expected, Execute($"t_int64 result 0;\npush {selector};\nswitch;\nbranch 1;\npush 10;\nstore result;\nend;\nbranch 2;\npush 20;\nstore result;\nend;\ndefault;\npush 99;\nstore result;\nend;\nload result;\nreturn;"));
 
     [Fact]
     public void SwitchWithoutMatchPreservesCallerEvaluationStack() =>
-        Assert.Equal(42, Execute("push 42\npush 3\nswitch\nbranch 1\nnop\nend\nend\nreturn"));
+        Assert.Equal(42, Execute("push 42;\npush 3;\nswitch;\nbranch 1;\nnop;\nend;\nend;\nreturn;"));
 
     [Fact]
     public void BreakInSwitchBranchSkipsRemainingCases() =>
-        Assert.Equal(7, Execute("t_int64 result 0\npush 1\nswitch\nbranch 1\npush 7\nstore result\nbreak\npush 99\nstore result\nend\ndefault\npush 100\nstore result\nend\nload result\nreturn"));
+        Assert.Equal(7, Execute("t_int64 result 0;\npush 1;\nswitch;\nbranch 1;\npush 7;\nstore result;\nbreak;\npush 99;\nstore result;\nend;\ndefault;\npush 100;\nstore result;\nend;\nload result;\nreturn;"));
 
     [Theory]
-    [InlineData("break")]
-    [InlineData("continue")]
-    [InlineData("loop\npush 1\nend")]
-    [InlineData("push 1\nwhile\nnop\nend")]
-    [InlineData("loop\npush 1\nbreak\nend")]
-    [InlineData("push 1\nswitch\nbranch 1\npush 2\nend\nend")]
-    [InlineData("push 1\nswitch\npop\nend")]
+    [InlineData("break;")]
+    [InlineData("continue;")]
+    [InlineData("loop;\npush 1;\nend;")]
+    [InlineData("push 1;\nwhile;\nnop;\nend;")]
+    [InlineData("loop;\npush 1;\nbreak;\nend;")]
+    [InlineData("push 1;\nswitch;\nbranch 1;\npush 2;\nend;\nend;")]
+    [InlineData("push 1;\nswitch;\npop;\nend;")]
     public void RejectsInvalidControlTargetsAndStackPaths(string body) =>
-        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source(body + "\npush 0\nreturn")));
+        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source(body + "\npush 0;\nreturn;")));
 
     [Fact]
     public void ScopeLookupDoesNotReorderScopes()
@@ -127,12 +127,12 @@ public class ControlFlowTests
     [InlineData(1, 0, 7)]
     public void NamedConjunctionUsesComparisonFragments(int a, int b, int expected)
     {
-        Assert.Equal(expected, Execute($"t_int64 a {a}\nt_int64 b {b}\nif @a == 0 && @b != 0\npush 42\nelse\npush 7\nend\nreturn"));
+        Assert.Equal(expected, Execute($"t_int64 a {a};\nt_int64 b {b};\nif @a == 0 && @b != 0;\npush 42;\nelse;\npush 7;\nend;\nreturn;"));
     }
 
     [Fact]
     public void NamedConjunctionWhileRechecksAllFragments() =>
-        Assert.Equal(3, Execute("t_uint64 i 0\nwhile @i < 5 && @i != 3\nload i\ninc\nstore i\nend\nload i\nreturn"));
+        Assert.Equal(3, Execute("t_uint64 i 0;\nwhile @i < 5 && @i != 3;\nload i;\ninc;\nstore i;\nend;\nload i;\nreturn;"));
 
     [Theory]
     [InlineData("@a == 0 &&")]
@@ -143,7 +143,7 @@ public class ControlFlowTests
     [InlineData("@a == 0)")]
     [InlineData("() && @a == 0")]
     public void MalformedLogicalConditionsAreRejected(string condition) =>
-        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source($"t_int64 a 0\nif {condition}\nnop\nend\npush 0\nreturn")));
+        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source($"t_int64 a 0;\nif {condition};\nnop;\nend;\npush 0;\nreturn;")));
 
     [Theory]
     [InlineData("@a == 0 || @b != 0 && @c == 1", 42)]
@@ -152,11 +152,11 @@ public class ControlFlowTests
     [InlineData("@a != 0 || @b != 0 || @c == 1", 7)]
     [InlineData("(@a == 0 && @b == 0) || (@b != 0 && @c == 1)", 42)]
     public void NamedLogicalConditionsRespectPrecedence(string condition, int expected) =>
-        Assert.Equal(expected, Execute($"t_int64 a 0\nt_int64 b 0\nt_int64 c 0\nif {condition}\npush 42\nelse\npush 7\nend\nreturn"));
+        Assert.Equal(expected, Execute($"t_int64 a 0;\nt_int64 b 0;\nt_int64 c 0;\nif {condition};\npush 42;\nelse;\npush 7;\nend;\nreturn;"));
 
     [Fact]
     public void NamedDisjunctionWhileRechecksAlternatives() =>
-        Assert.Equal(4, Execute("t_uint64 i 0\nwhile @i < 2 || (@i >= 2 && @i < 4)\nload i\ninc\nstore i\nend\nload i\nreturn"));
+        Assert.Equal(4, Execute("t_uint64 i 0;\nwhile @i < 2 || (@i >= 2 && @i < 4);\nload i;\ninc;\nstore i;\nend;\nload i;\nreturn;"));
 
     [Theory]
     [InlineData("1", 42)]
@@ -173,7 +173,7 @@ public class ControlFlowTests
     [InlineData("(0x8000000000000000 >>> 63) == 1 && (1 <<< 4) == 16", 42)]
     [InlineData("(0x8000000000000000 >> 63) == -1", 42)]
     public void ScalarConditionExpressions(string condition, int expected) =>
-        Assert.Equal(expected, Execute($"t_int64 a 4\nt_int64 b 3\nt_bool finished false\nif {condition}\npush 42\nelse\npush 7\nend\nreturn"));
+        Assert.Equal(expected, Execute($"t_int64 a 4;\nt_int64 b 3;\nt_bool finished false;\nif {condition};\npush 42;\nelse;\npush 7;\nend;\nreturn;"));
 
     [Theory]
     [InlineData("@a +")]
@@ -182,45 +182,45 @@ public class ControlFlowTests
     [InlineData("(@a + 2")]
     [InlineData("@a + * 2")]
     public void InvalidOrUnimplementedScalarSyntaxIsRejected(string condition) =>
-        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source($"t_int64 a 1\nif {condition}\nnop\nend\npush 0\nreturn")));
+        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source($"t_int64 a 1;\nif {condition};\nnop;\nend;\npush 0;\nreturn;")));
 
     [Theory]
-    [InlineData("t_int64 a 6\nt_int64 b 7\nt_int64 c = @a * @b\nreturn @c", 42)]
-    [InlineData("t_int64 a 6\nt_int64 b 7\nt_int64 c (@a * @b)\nreturn @c", 42)]
-    [InlineData("t_int64 a 6\nt_int64 b 7\npush (@a * @b)\nreturn", 42)]
-    [InlineData("t_int64 a 6\nt_int64 b 7\nreturn (@a * @b)", 42)]
-    [InlineData("t_int64 a 1\na = 40\n++a\na++\nreturn @a", 42)]
-    [InlineData("t_int64 a 3\npush a++\npush ++a\nadd\nreturn", 8)]
-    [InlineData("t_int16 a 32767\nreturn ++a", -32768)]
-    [InlineData("t_int64 a 2\nt_int64 b 3\nreturn (@a ^ @b ^ 2)", 512)]
-    [InlineData("return (0 ^ 0)", 1)]
-    [InlineData("t_int64 a 0\nif true || ++a\nnop\nend\nreturn @a", 0)]
-    [InlineData("t_int64 a 42\nt_int64 b 42\nreturn a == b", 0)]
-    [InlineData("t_int64 a 42\nt_int64 b 42\nreturn @a == @b", 1)]
-    [InlineData("t_int64 a 42\nreturn a == a", 1)]
-    [InlineData("t_int64 a 42\nt_int64 b 42\nreturn a != b", 1)]
+    [InlineData("t_int64 a 6;\nt_int64 b 7;\nt_int64 c = @a * @b;\nreturn @c;", 42)]
+    [InlineData("t_int64 a 6;\nt_int64 b 7;\nt_int64 c (@a * @b);\nreturn @c;", 42)]
+    [InlineData("t_int64 a 6;\nt_int64 b 7;\npush (@a * @b);\nreturn;", 42)]
+    [InlineData("t_int64 a 6;\nt_int64 b 7;\nreturn (@a * @b);", 42)]
+    [InlineData("t_int64 a 1;\na = 40;\n++a;\na++;\nreturn @a;", 42)]
+    [InlineData("t_int64 a 3;\npush a++;\npush ++a;\nadd;\nreturn;", 8)]
+    [InlineData("t_int16 a 32767;\nreturn ++a;", -32768)]
+    [InlineData("t_int64 a 2;\nt_int64 b 3;\nreturn (@a ^ @b ^ 2);", 512)]
+    [InlineData("return (0 ^ 0);", 1)]
+    [InlineData("t_int64 a 0;\nif true || ++a;\nnop;\nend;\nreturn @a;", 0)]
+    [InlineData("t_int64 a 42;\nt_int64 b 42;\nreturn a == b;", 0)]
+    [InlineData("t_int64 a 42;\nt_int64 b 42;\nreturn @a == @b;", 1)]
+    [InlineData("t_int64 a 42;\nreturn a == a;", 1)]
+    [InlineData("t_int64 a 42;\nt_int64 b 42;\nreturn a != b;", 1)]
     public void ScalarValueAndMutationExpressions(string body, int expected) =>
         Assert.Equal(expected, Execute(body));
 
     [Fact]
     public void SwitchSelectorExpressionDoesNotConsumeExistingStackPrefix() =>
-        Assert.Equal(42, Execute("t_int64 i 3\npush 40\nswitch (@i - 1)\nbranch 2\npush 2\nadd\nend\ndefault\nnop\nend\nreturn"));
+        Assert.Equal(42, Execute("t_int64 i 3;\npush 40;\nswitch (@i - 1);\nbranch 2;\npush 2;\nadd;\nend;\ndefault;\nnop;\nend;\nreturn;"));
 
     [Fact]
     public void SignedLocalInitializersUseCommonDeclarationSyntax() =>
-        Assert.Equal(-42, Execute("local t_int64 a -42\nreturn @a"));
+        Assert.Equal(-42, Execute("local t_int64 a -42\nreturn @a;"));
 
     [Fact]
     public void RepeatedSingleLocalDeclarationsMatchGroupedLocalContext()
     {
-        Assert.Equal(42, Execute("local t_int64 a 19\nlocal t_int64 b 23\nreturn (@a + @b)"));
-        Assert.Equal(42, Execute("local { t_int64 a 19 t_int64 b 23 }\nreturn (@a + @b)"));
-        Assert.ThrowsAny<Exception>(() => Execute("local t_int64 a 19\nlocal { t_int64 a 23 }\nreturn @a"));
+        Assert.Equal(42, Execute("local t_int64 a 19\nlocal t_int64 b 23\nreturn (@a + @b);"));
+        Assert.Equal(42, Execute("local { t_int64 a 19 t_int64 b 23 }\nreturn (@a + @b);"));
+        Assert.ThrowsAny<Exception>(() => Execute("local t_int64 a 19\nlocal { t_int64 a 23 }\nreturn @a;"));
     }
 
     [Fact]
     public void SingleLocalCallableMatchesGroupedCallable() =>
-        Assert.Equal(42, Execute("local func Inner() -> t_int64 => 42;\ncall Inner\nreturn"));
+        Assert.Equal(42, Execute("local func Inner() -> t_int64 => 42;\ncall Inner;\nreturn;"));
 
     [Fact]
     public void CallArgumentsEvaluateLeftToRightAndUseExistingAbi()
@@ -231,12 +231,12 @@ public class ControlFlowTests
                 func Main() -> t_int64
                 {
                     local t_int64 i 3
-                    call Combine(i++, ++i)
-                    return
+                    call Combine(i++, ++i);
+                    return;
                 }
                 func Combine(t_int64 a, t_int64 b) -> t_int64
                 {
-                    return (@a * 10 + @b)
+                    return (@a * 10 + @b);
                 }
             }
             """;
@@ -250,15 +250,15 @@ public class ControlFlowTests
     }
 
     [Theory]
-    [InlineData("t_int64 result = Combine(4, Twice(1))\nreturn @result", 42)]
-    [InlineData("local t_int64 result 0\nresult = Combine(4, Twice(1))\nreturn @result", 42)]
-    [InlineData("push 40\npush Twice(1)\nadd\nreturn", 42)]
-    [InlineData("return Combine(4, Twice(1))", 42)]
-    [InlineData("if Twice(2) == 4 && Constant() == 42\nreturn Constant()\nend\nreturn 0", 42)]
-    [InlineData("if 1 || Fault()\nreturn 42\nend\nreturn 0", 42)]
-    [InlineData("local t_int64 i 3\nreturn Combine(i++, ++i)", 35)]
+    [InlineData("t_int64 result = Combine(4, Twice(1));\nreturn @result;", 42)]
+    [InlineData("local t_int64 result 0\nresult = Combine(4, Twice(1));\nreturn @result;", 42)]
+    [InlineData("push 40;\npush Twice(1);\nadd;\nreturn;", 42)]
+    [InlineData("return Combine(4, Twice(1));", 42)]
+    [InlineData("if Twice(2) == 4 && Constant() == 42;\nreturn Constant();\nend;\nreturn 0;", 42)]
+    [InlineData("if 1 || Fault();\nreturn 42;\nend;\nreturn 0;", 42)]
+    [InlineData("local t_int64 i 3\nreturn Combine(i++, ++i);", 35)]
     [InlineData("call Combine(4, Twice(1))\nreturn", 42)]
-    [InlineData("switch Twice(1)\nbranch 2\nreturn 42\nend\ndefault\nreturn 0\nend", 42)]
+    [InlineData("switch Twice(1);\nbranch 2;\nreturn 42;\nend;\ndefault;\nreturn 0;\nend;", 42)]
     public void CallsComposeAsScalarSubexpressions(string body, int expected)
     {
         string source = """
@@ -272,7 +272,7 @@ public class ControlFlowTests
                 func Twice(t_int64 n) -> t_int64 => @n * 2;
                 func Constant() -> t_int64 => 42;
                 func Fault() -> t_int64 { 
-                    trap
+                    trap;
                 }
             }
             """.Replace("BODY", body, StringComparison.Ordinal);
@@ -288,12 +288,12 @@ public class ControlFlowTests
     }
 
     [Theory]
-    [InlineData("return Missing()")]
-    [InlineData("return Twice()")]
-    [InlineData("return Twice(1, 2)")]
-    [InlineData("return Twice(1,)")]
-    [InlineData("return Twice(,1)")]
-    [InlineData("return NoValue()")]
+    [InlineData("return Missing();")]
+    [InlineData("return Twice();")]
+    [InlineData("return Twice(1, 2);")]
+    [InlineData("return Twice(1,);")]
+    [InlineData("return Twice(,1);")]
+    [InlineData("return NoValue();")]
     public void InvalidExpressionCallsAreRejected(string body)
     {
         string source = """
@@ -304,7 +304,7 @@ public class ControlFlowTests
                 }
                 func Twice(t_int64 n) -> t_int64 => @n * 2;
                 func NoValue() -> t_void {
-                    return
+                    return;
                 }
             }
             """.Replace("BODY", body, StringComparison.Ordinal);
@@ -320,32 +320,32 @@ public class ControlFlowTests
 
     [Fact]
     public void NamedConditionHandlesFullWidthLiterals() =>
-        Assert.Equal(42, Execute("if 9223372036854775807 > 4294967296\npush 42\nelse\npush 0\nend\nreturn"));
+        Assert.Equal(42, Execute("if 9223372036854775807 > 4294967296;\npush 42;\nelse;\npush 0;\nend;\nreturn;"));
 
     [Theory]
-    [InlineData("t_bool flag 256\nload flag\nreturn")]
-    [InlineData("t_bool flag 0\npush 256\nstore flag\nload flag\nreturn")]
+    [InlineData("t_bool flag 256;\nload flag;\nreturn;")]
+    [InlineData("t_bool flag 0;\npush 256;\nstore flag;\nload flag;\nreturn;")]
     public void BooleanFrameValuesAreCanonical(string body) => Assert.Equal(1, Execute(body));
 
     [Fact]
     public void LabeledBreakFindsOuterSwitchThroughInnerLoop() =>
-        Assert.Equal(42, Execute("push 1\nswitch 7\nbranch 1\nloop\nbreak 7\nend\nend\nend\npush 42\nreturn"));
+        Assert.Equal(42, Execute("push 1;\nswitch 7;\nbranch 1;\nloop;\nbreak 7;\nend;\nend;\nend;\npush 42;\nreturn;"));
 
     [Fact]
     public void NestedSwitchesUseIndependentSelectorSlots() =>
-        Assert.Equal(42, Execute("t_int64 result 0\npush 1\nswitch\nbranch 1\npush 2\nswitch\nbranch 2\npush 42\nstore result\nend\nend\nend\nend\nload result\nreturn"));
+        Assert.Equal(42, Execute("t_int64 result 0;\npush 1;\nswitch;\nbranch 1;\npush 2;\nswitch;\nbranch 2;\npush 42;\nstore result;\nend;\nend;\nend;\nend;\nload result;\nreturn;"));
 
     [Theory]
-    [InlineData("while @missing < 3\nbreak\nend")]
-    [InlineData("if @missing < 3\nnop\nend")]
-    [InlineData("if @n <\nnop\nend")]
-    [InlineData("loop\nbreak 999\nend")]
+    [InlineData("while @missing < 3;\nbreak;\nend;")]
+    [InlineData("if @missing < 3;\nnop;\nend;")]
+    [InlineData("if @n <;\nnop;\nend;")]
+    [InlineData("loop;\nbreak 999;\nend;")]
     public void RejectsUnknownConditionSymbolsAndLabels(string body) =>
-        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source(body + "\npush 0\nreturn")));
+        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source(body + "\npush 0;\nreturn;")));
 
     [Fact]
     public void MissingModuleBraceIsRejected() =>
-        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source("push 0\nreturn").TrimEnd()[..^1]));
+        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source("push 0;\nreturn;").TrimEnd()[..^1]));
 
     [Fact]
     public void CompleteControlFlowExampleReturns42()
@@ -355,18 +355,18 @@ public class ControlFlowTests
     }
 
     [Fact]
-    public void UntypedBlockMayProduceAValue() => Assert.Equal(42, Execute("block\npush 42\nend\nreturn"));
+    public void UntypedBlockMayProduceAValue() => Assert.Equal(42, Execute("block;\npush 42;\nend;\nreturn;"));
 
     [Fact]
-    public void TypedBlockProducesAndNarrowsItsResult() => Assert.Equal(-1, Execute("block t_int16\npush 65535\nend\nreturn"));
+    public void TypedBlockProducesAndNarrowsItsResult() => Assert.Equal(-1, Execute("block t_int16;\npush 65535;\nend;\nreturn;"));
 
     [Fact]
     public void TypedBlockWithoutResultIsRejected() =>
-        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source("block t_int16\nnop\nend\npush 0\nreturn")));
+        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source("block t_int16;\nnop;\nend;\npush 0;\nreturn;")));
 
     [Theory]
-    [InlineData("t_uint64 left 18446744073709551615\nt_uint64 right 1\nif @left > @right\npush 42\nelse\npush 0\nend\nreturn")]
-    [InlineData("if t_uint64 18446744073709551615 > 1\npush 42\nelse\npush 0\nend\nreturn")]
+    [InlineData("t_uint64 left 18446744073709551615;\nt_uint64 right 1;\nif @left > @right;\npush 42;\nelse;\npush 0;\nend;\nreturn;")]
+    [InlineData("if t_uint64 18446744073709551615 > 1;\npush 42;\nelse;\npush 0;\nend;\nreturn;")]
     public void UnsignedConditionsRespectDeclaredOrdering(string body) => Assert.Equal(42, Execute(body));
 
     [Fact]
@@ -427,13 +427,13 @@ public class ControlFlowTests
     [InlineData(1, 42)]
     [InlineData(2, 7)]
     public void SwitchCanReturnOnEveryPath(int selector, int expected) =>
-        Assert.Equal(expected, Execute($"push {selector}\nswitch\nbranch 1\npush 42\nreturn\nend\ndefault\npush 7\nreturn\nend"));
+        Assert.Equal(expected, Execute($"push {selector};\nswitch;\nbranch 1;\npush 42;\nreturn;\nend;\ndefault;\npush 7;\nreturn;\nend;"));
 
     [Fact]
     public void FunctionCanReturnDirectlyFromAnUnconditionalLoop() =>
-        Assert.Equal(42, Execute("loop\npush 42\nreturn\nend"));
+        Assert.Equal(42, Execute("loop;\npush 42;\nreturn;\nend;"));
 
     [Fact]
     public void ReturnAfterBreakDoesNotHideFunctionFallthrough() =>
-        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source("push 1\nswitch\nbranch 1\nbreak\npush 42\nreturn\nend\ndefault\npush 7\nreturn\nend")));
+        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source("push 1;\nswitch;\nbranch 1;\nbreak;\npush 42;\nreturn;\nend;\ndefault;\npush 7;\nreturn;\nend;")));
 }

@@ -29,10 +29,10 @@ public class FunctionCompilationTests
         string functions = """
             func Subtract(t_int64 left, t_int64 right) -> t_int64
             {
-                load left
-                load right
-                sub
-                return
+                load left;
+                load right;
+                sub;
+                return;
             }
             """;
         Assert.Equal(116, Execute(Module("push 99\npush 20\npush 3\ncall Subtract\nadd\nreturn", functions)));
@@ -48,17 +48,17 @@ public class FunctionCompilationTests
                 {
                     t_int64 temporary 2
                 }
-                load value
-                load temporary
-                mul
-                return
+                load value;
+                load temporary;
+                mul;
+                return;
             }
             func FourTimes(t_int64 value) -> t_int64
             {
-                load value
-                call Twice
-                call Twice
-                return
+                load value;
+                call Twice;
+                call Twice;
+                return;
             }
             """;
         Assert.Equal(42, Execute(Module("push 10\ncall FourTimes\npush 2\nadd\nreturn", functions)));
@@ -70,9 +70,9 @@ public class FunctionCompilationTests
         string functions = """
             func Consume(t_int64 value) -> t_void
             {
-                load value
-                pop
-                return
+                load value;
+                pop;
+                return;
             }
             """;
         Assert.Equal(7, Execute(Module("push 7\npush 100\ncall Consume\nreturn", functions)));
@@ -84,7 +84,7 @@ public class FunctionCompilationTests
         string functions = """
             func Ignore() -> t_void
             {
-                push 123
+                push 123;
             }
             """;
         Assert.Equal(8, Execute(Module("push 8\ncall Ignore\nreturn", functions)));
@@ -121,10 +121,10 @@ public class FunctionCompilationTests
         string functions = """
             func Replace(t_int64 value) -> t_int64
             {
-                push 5
-                store value
-                load value
-                return
+                push 5;
+                store value;
+                load value;
+                return;
             }
             """;
         Assert.Equal(5, Execute(Module("push 1\ncall Replace\nreturn", functions)));
@@ -205,7 +205,7 @@ public class FunctionCompilationTests
     [InlineData("push 1\nif\npush 42\nend\nreturn")]
     public void MissingArgumentsResultsAndInconsistentBranchesAreRejected(string body)
     {
-        string functions = "func NeedsTwo(t_int64 left, t_int64 right) -> t_int64\n{\nload left\nload right\nadd\nreturn\n}";
+        string functions = "func NeedsTwo(t_int64 left, t_int64 right) -> t_int64\n{\nload left;\nload right;\nadd;\nreturn;\n}";
         Assert.Throws<SyntaxException>(() => SourceCompiler.Compile(Module(body, functions)));
     }
 

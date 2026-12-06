@@ -88,7 +88,7 @@ public class SourceLexicalCoverageTests
         {
             string body = sample.Key == "inline-return" ?
                 $"func Main() -> t_int64 => {sample.Value};" :
-                $"func Main() -> t_int64\n{{\nlocal t_int64 x 2\nreturn {sample.Value}\n}}";
+                $"func Main() -> t_int64\n{{\nlocal t_int64 x 2\nreturn {sample.Value};\n}}";
             string source = $"module (name:\"lexical\", version:\"0.1\", author:\"Ubytec\")\n{{\n{body}\n}}";
             _ = SourceCompiler.CompileSemantic(source);
         }

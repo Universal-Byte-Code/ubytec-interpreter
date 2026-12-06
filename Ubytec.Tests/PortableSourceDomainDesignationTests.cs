@@ -19,9 +19,9 @@ public sealed class PortableSourceDomainDesignationTests
         {
             func Main() -> t_uint64
             {
-                t_uint64&[M] d M.Counter
-                @d = 73UL
-                return @@d
+                t_uint64&[M] d M.Counter;
+                @d = 73UL;
+                return @@d;
             }
         }
         """;

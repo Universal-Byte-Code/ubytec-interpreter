@@ -174,16 +174,16 @@ public sealed class PortableHeterogeneousMediumTests
         {
             func Producer() -> t_uint64
             {
-                call retire_M_bool(M.Flag)
-                t_int32 initial -73
-                t_int32&[M] d create_M_int32(@initial)
-                call send_B(@d)
-                return 0UL
+                call retire_M_bool(M.Flag);
+                t_int32 initial -73;
+                t_int32&[M] d create_M_int32(@initial);
+                call send_B(@d);
+                return 0UL;
             }
             func Consumer() -> t_int32
             {
-                t_int32&[M] d receive_A()
-                return @@d + @M.Signed
+                t_int32&[M] d receive_A();
+                return @@d + @M.Signed;
             }
         }
         """;

@@ -11,8 +11,8 @@ public class PortableModuleFormatTests
     private const string Source = """
         module (name:"portable", version:"0.1", author:"Ubytec") {
         func Main() -> t_int64 {
-        push 42
-        return
+        push 42;
+        return;
         }
         }
         """;
@@ -63,8 +63,8 @@ public class PortableModuleFormatTests
             {
                 func Main() -> t_int64
                 {
-                    t_int64 x = 20
-                    return @x + 22
+                    t_int64 x = 20;
+                    return @x + 22;
                 }
             }
             """;

@@ -19,11 +19,11 @@ public class PortableDependencyLinkerTests
         {
             func Main(t_int64 value) -> t_int64
             {
-                load value
-                push 1000
-                push 16384
-                call Remote
-                return
+                load value;
+                push 1000;
+                push 16384;
+                call Remote;
+                return;
             }
         }
         """);

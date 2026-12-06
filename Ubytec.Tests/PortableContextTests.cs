@@ -18,18 +18,18 @@ public sealed class PortableContextTests
                 {
                     func Hidden() -> t_int64
                     {
-                        push 7
-                        return
+                        push 7;
+                        return;
                     }
                 }
-                call Hidden
-                return
+                call Hidden;
+                return;
             }
 
             func Other() -> t_int64
             {
-                call Owner
-                return
+                call Owner;
+                return;
             }
         }
         """;

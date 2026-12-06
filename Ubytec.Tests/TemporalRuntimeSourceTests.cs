@@ -11,8 +11,8 @@ public sealed class TemporalRuntimeSourceTests
     public void ManifestOrderAndCrossFragmentCallsArePreserved()
     {
         using var fixture = new SourceFixture();
-        fixture.Write("a.ubc", "A", "    func First() -> t_uint64\n    {\n        call Second\n        return\n    }");
-        fixture.Write("b.ubc", "B", "    func Second() -> t_uint64\n    {\n        push 42\n        return\n    }");
+        fixture.Write("a.ubc", "A", "    func First() -> t_uint64\n    {\n        call Second;\n        return;\n    }");
+        fixture.Write("b.ubc", "B", "    func Second() -> t_uint64\n    {\n        push 42;\n        return;\n    }");
         fixture.Manifest("b.ubc\na.ubc\n");
         string composed = TemporalRuntimeSource.Compose(fixture.DirectoryPath);
         var semantic = SourceCompiler.CompileSemantic(composed, processImage: false);
@@ -32,7 +32,7 @@ public sealed class TemporalRuntimeSourceTests
     public void ManifestRejectsInvalidSourceSets(string manifest)
     {
         using var fixture = new SourceFixture();
-        fixture.Write("a.ubc", "A", "    func First() -> t_uint64\n    {\n        push 1\n        return\n    }");
+        fixture.Write("a.ubc", "A", "    func First() -> t_uint64\n    {\n        push 1;\n        return;\n    }");
         fixture.Manifest(manifest);
         Assert.Throws<InvalidDataException>(() => TemporalRuntimeSource.Compose(fixture.DirectoryPath));
     }
@@ -41,8 +41,8 @@ public sealed class TemporalRuntimeSourceTests
     public void ManifestRejectsUnlistedFilesAndMalformedWrappers()
     {
         using var fixture = new SourceFixture();
-        fixture.Write("a.ubc", "A", "    func First() -> t_uint64\n    {\n        push 1\n        return\n    }");
-        fixture.Write("b.ubc", "B", "    func Second() -> t_uint64\n    {\n        push 2\n        return\n    }");
+        fixture.Write("a.ubc", "A", "    func First() -> t_uint64\n    {\n        push 1;\n        return;\n    }");
+        fixture.Write("b.ubc", "B", "    func Second() -> t_uint64\n    {\n        push 2;\n        return;\n    }");
         fixture.Manifest("a.ubc\n");
         Assert.Throws<InvalidDataException>(() => TemporalRuntimeSource.Compose(fixture.DirectoryPath));
         fixture.Manifest("a.ubc\nb.ubc\n");
@@ -61,9 +61,9 @@ public sealed class TemporalRuntimeSourceTests
             Directory.CreateDirectory(runtime);
             Directory.CreateDirectory(libraries);
             File.WriteAllText(Path.Combine(runtime, "main.ubc"),
-                "module (name:\"main\",version:\"1\",author:\"Ubytec\")\n{\n    func Main() -> t_uint64 => Hash()\n}\n");
+                "module (name:\"main\",version:\"1\",author:\"Ubytec\")\n{\n    func Main() -> t_uint64 => Hash();\n}\n");
             File.WriteAllText(Path.Combine(libraries, "hash.ubc"),
-                "module (name:\"hash\",version:\"1\",author:\"Ubytec\")\n{\n    func Hash() -> t_uint64 => 42\n}\n");
+                "module (name:\"hash\",version:\"1\",author:\"Ubytec\")\n{\n    func Hash() -> t_uint64 => 42;\n}\n");
             string manifest = Path.Combine(runtime, "sources.txt");
             File.WriteAllText(manifest, "main.ubc\nlibrary:hash.ubc\n");
             Assert.Contains("func Hash()", TemporalRuntimeSource.Compose(runtime));
@@ -84,11 +84,11 @@ public sealed class TemporalRuntimeSourceTests
                 {
                     func First() -> t_uint64
                     {
-                        return 1
+                        return 1;
                     }
                     func TemporalTypedAffinePoweredFormNative(t_uint64 a,t_uint64 b,t_uint64 c,t_uint64 x,t_uint64 y) -> t_uint64
                     {
-                        return {{expression}}
+                        return {{expression}};
                     }
                 }
                 """, processImage: false);

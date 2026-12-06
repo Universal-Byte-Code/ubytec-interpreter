@@ -13,10 +13,10 @@ public sealed class PortableContractBlockTests
         {
             func Main() -> t_int64
             {
-                block t_int16
-                    push 42
-                end
-                return
+                block t_int16;
+                    push 42;
+                end;
+                return;
             }
         }
         """;

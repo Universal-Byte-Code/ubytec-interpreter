@@ -15,20 +15,20 @@ public class IndexedModuleBoundaryTests
         {
             func Local(t_int64 value) -> t_int64
             {
-                load value
-                push 1
-                add
-                return
+                load value;
+                push 1;
+                add;
+                return;
             }
 
             func Main(t_int64 value) -> t_int64
             {
-                load value
-                call Local
-                push 1000
-                push 16384
-                call Remote
-                return
+                load value;
+                call Local;
+                push 1000;
+                push 16384;
+                call Remote;
+                return;
             }
         }
         """;
@@ -39,15 +39,15 @@ public class IndexedModuleBoundaryTests
         {
             func Main() -> t_int64
             {
-                push 4096
-                push 16
-                push 8192
-                push 16
-                push 16
-                push 1000
-                push 16384
-                call Copy
-                return
+                push 4096;
+                push 16;
+                push 8192;
+                push 16;
+                push 16;
+                push 1000;
+                push 16384;
+                call Copy;
+                return;
             }
         }
         """;
@@ -157,16 +157,16 @@ public class IndexedModuleBoundaryTests
             {
                 func Main(t_int64 value) -> t_int64
                 {
-                    load value
-                    push 1000
-                    push 16384
-                    call First
-                    drop 0
-                    load value
-                    push 1000
-                    push 16384
-                    call Second
-                    return
+                    load value;
+                    push 1000;
+                    push 16384;
+                    call First;
+                    drop 0;
+                    load value;
+                    push 1000;
+                    push 16384;
+                    call Second;
+                    return;
                 }
             }
             """;

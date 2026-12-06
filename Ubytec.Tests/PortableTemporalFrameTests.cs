@@ -127,16 +127,16 @@ public sealed class PortableTemporalFrameTests
         byte[] image = Image("""
             func Main() -> t_int64 {
                 local { t_int64 count 2 }
-                load count
-                dec
-                store count
-                load count
-                if
-                    push 42
-                else
-                    push 7
-                end
-                return
+                load count;
+                dec;
+                store count;
+                load count;
+                if;
+                    push 42;
+                else;
+                    push 7;
+                end;
+                return;
             }
             """);
         var managed = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 2, parallel: true);
@@ -150,14 +150,14 @@ public sealed class PortableTemporalFrameTests
     {
         byte[] image = Image("""
             func Main() -> t_int64 {
-                call Other
-                return
+                call Other;
+                return;
             }
             func Other() -> t_int64 {
-                push 3
-                push 2
-                sub
-                return
+                push 3;
+                push 2;
+                sub;
+                return;
             }
             """);
         Assert.Equal(1UL, Assert.Single(PortableTemporalScalarReference.Run(image, [0]).Results));

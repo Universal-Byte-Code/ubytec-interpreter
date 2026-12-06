@@ -11,9 +11,9 @@ public sealed class PortableTypedSourceContractTests
         {
             func Main() -> t_int64
             {
-                t_int64 x 42
-                t_int64& result = Change(x)
-                return @@result
+                t_int64 x 42;
+                t_int64& result = Change(x);
+                return @@result;
             }
         }
         """;
@@ -23,8 +23,8 @@ public sealed class PortableTypedSourceContractTests
         {
             func Mutate(t_int64& target) -> t_int64&
             {
-                @target = 73
-                return @target
+                @target = 73;
+                return @target;
             }
         }
         """;
@@ -54,8 +54,8 @@ public sealed class PortableTypedSourceContractTests
             {
                 func Main() -> t_uint64
                 {
-                    call Notify(73UL)
-                    return 42UL
+                    call Notify(73UL);
+                    return 42UL;
                 }
             }
             """;
@@ -65,7 +65,7 @@ public sealed class PortableTypedSourceContractTests
             {
                 func Notify(t_uint64 value) -> t_void
                 {
-                    return
+                    return;
                 }
             }
             """;

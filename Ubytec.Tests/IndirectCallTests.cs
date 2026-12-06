@@ -24,17 +24,17 @@ public class IndirectCallTests
     {
         const string funcs = """
         func Apply(t_uint64 target,t_int64 left,t_int64 right) -> t_int64 {
-        load left
-        load right
-        load target
-        calli 2 t_int64
-        return
+        load left;
+        load right;
+        load target;
+        calli 2 t_int64;
+        return;
         }
         func Difference(t_int64 left,t_int64 right) -> t_int64 {
-        load left
-        load right
-        sub
-        return
+        load left;
+        load right;
+        sub;
+        return;
         }
         """;
         Assert.Equal(116, Execute(Source("t_uint64 cb 0\nFNADDR Difference\nstore cb\npush 99\nload cb\npush 20\npush 3\ncall Apply\nadd\nreturn", funcs)));
@@ -47,28 +47,28 @@ public class IndirectCallTests
     public void ExplicitResultsCanonicalizeIntegerWidths(string type,long expected)
     {
         // The caller's explicit result contract canonicalizes the raw returned cell.
-        Assert.Equal(expected,Execute(Source($"push 77\nfnaddr Raw\ncalli 0 {type}\nswap\npop\nreturn", "func Raw() -> t_uint64 { push 18446744073709551615\nreturn\n}")));
+        Assert.Equal(expected,Execute(Source($"push 77\nfnaddr Raw\ncalli 0 {type}\nswap\npop\nreturn", "func Raw() -> t_uint64 { push 18446744073709551615;\nreturn;\n}")));
     }
     [Fact]
     public void VoidCallbackPreservesLowerCellsAndCleansArguments() =>
-        Assert.Equal(42,Execute(Source("push 42\npush 1\npush 2\nfnaddr Consume\ncalli 2 t_void\nreturn", "func Consume(t_uint64 a,t_uint64 b) -> t_void { load a\nload b\nadd\npop\nreturn\n}")));
+        Assert.Equal(42,Execute(Source("push 42\npush 1\npush 2\nfnaddr Consume\ncalli 2 t_void\nreturn", "func Consume(t_uint64 a,t_uint64 b) -> t_void { load a;\nload b;\nadd;\npop;\nreturn;\n}")));
     [Fact]
     public void RecursiveCallbackUsesIndependentFramesWithTailOptimizationEnabled()
     {
         const string f="""
         func Sum(t_uint64 n) -> t_uint64 {
-        if @n == 0
-        push 0
-        return
-        end
-        load n
-        load n
-        push 1
-        sub
-        fnaddr Sum
-        calli 1 t_uint64
-        add
-        return
+        if @n == 0;
+        push 0;
+        return;
+        end;
+        load n;
+        load n;
+        push 1;
+        sub;
+        fnaddr Sum;
+        calli 1 t_uint64;
+        add;
+        return;
         }
         """;
         Assert.Equal(5050,Execute(Source("push 100\nfnaddr Sum\ncalli 1 t_uint64\nreturn",f),true));

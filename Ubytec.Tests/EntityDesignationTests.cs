@@ -108,7 +108,7 @@ public class EntityDesignationTests
     [Fact]
     public void SourceStatementUsesDesignationWithoutAtPrefix()
     {
-        const string source = "module (name:\"designation\",version:\"0.1\",author:\"Ubytec\")\n{\nfunc Main() -> t_int64\n{\nt_int64 x 0\nx = 41\nx++\nreturn @x\n}\n}";
+        const string source = "module (name:\"designation\",version:\"0.1\",author:\"Ubytec\")\n{\nfunc Main() -> t_int64\n{\nt_int64 x 0;\nx = 41;\nx++;\nreturn @x;\n}\n}";
         var compiled = Ubytec.Language.AST.SourceCompiler.Compile(source);
         Assert.Equal(42L, Assert.Single(NativeStack.Run(
             $"call {compiled.GetFunctionLabel("Main")}\n  push rax", 1, compiled.Assembly)));

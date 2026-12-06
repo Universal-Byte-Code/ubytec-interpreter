@@ -18,17 +18,17 @@ public sealed class PortableAggregateProcessSourceTests
         {
             func Producer() -> t_int64
             {
-                [t_int64:2]&[M] d = create_M_int64_2(pack(12, 42))
-                @d = pack(12, 99)
-                call send_B(@d)
-                return 0
+                [t_int64:2]&[M] d = create_M_int64_2(pack(12, 42));
+                @d = pack(12, 99);
+                call send_B(@d);
+                return 0;
             }
             func Consumer() -> t_int64
             {
-                [t_int64:2]&[M] d = receive_A()
-                t_int64 result = project(@@d, 1)
-                call retire_M_int64_2(@d)
-                return @result
+                [t_int64:2]&[M] d = receive_A();
+                t_int64 result = project(@@d, 1);
+                call retire_M_int64_2(@d);
+                return @result;
             }
         }
         """;
@@ -70,14 +70,14 @@ public sealed class PortableAggregateProcessSourceTests
             {
                 func Producer() -> t_int64
                 {
-                    M.Pair[1] = 123
-                    call send_B(M.Pair)
-                    return @N.Pair[1]
+                    M.Pair[1] = 123;
+                    call send_B(M.Pair);
+                    return @N.Pair[1];
                 }
                 func Consumer() -> t_int64
                 {
-                    [t_int64:2]&[M] d = receive_A()
-                    return @(@d)[1]
+                    [t_int64:2]&[M] d = receive_A();
+                    return @(@d)[1];
                 }
             }
             """;
@@ -115,14 +115,14 @@ public sealed class PortableAggregateProcessSourceTests
             {
                 func Writer() -> t_int64
                 {
-                    M.Pair[1] = 123
-                    call send_B(M.Pair)
-                    return 0
+                    M.Pair[1] = 123;
+                    call send_B(M.Pair);
+                    return 0;
                 }
                 func Reader() -> t_int64
                 {
-                    [t_int64:2]&[M] d = receive_A()
-                    return @(@d)[1]
+                    [t_int64:2]&[M] d = receive_A();
+                    return @(@d)[1];
                 }
             }
             """;
@@ -253,14 +253,14 @@ public sealed class PortableAggregateProcessSourceTests
             {
                 func Writer() -> t_int64
                 {
-                    M.Pair[10] = 123
-                    call send_B(M.Pair[10])
-                    return 0
+                    M.Pair[10] = 123;
+                    call send_B(M.Pair[10]);
+                    return 0;
                 }
                 func Reader() -> t_int64
                 {
-                    t_int64&[M] d = receive_A()
-                    return @@d
+                    t_int64&[M] d = receive_A();
+                    return @@d;
                 }
             }
             """;
@@ -318,15 +318,15 @@ public sealed class PortableAggregateProcessSourceTests
             {
                 func Producer() -> t_int64
                 {
-                    [t_int64:2] value = pack(12, 42)
-                    call send_B(@value)
-                    value[1] = 99
-                    return @value[1]
+                    [t_int64:2] value = pack(12, 42);
+                    call send_B(@value);
+                    value[1] = 99;
+                    return @value[1];
                 }
                 func Consumer() -> t_int64
                 {
-                    [t_int64:2] value = receive_A()
-                    return @value[1]
+                    [t_int64:2] value = receive_A();
+                    return @value[1];
                 }
             }
             """.Replace("RELATION", relation);

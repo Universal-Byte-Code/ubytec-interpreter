@@ -88,10 +88,10 @@ public sealed class ManagedPortableConsolidationTests
         Compare(Module("push 40\npush 2\ncall SumPair\nreturn", helpers: """
             func SumPair(t_int64 a, t_int64 b) -> t_int64
             {
-                load a
-                load b
-                add
-                return
+                load a;
+                load b;
+                add;
+                return;
             }
             """), 42);
 

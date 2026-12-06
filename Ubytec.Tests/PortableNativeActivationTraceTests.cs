@@ -123,22 +123,22 @@ public sealed class PortableNativeActivationTraceTests
             {
                 func Main() -> t_int64
                 {
-                    t_int64 count 3
-                    loop
-                        t_int64 x 42
-                        load x
-                        pop
-                        load count
-                        dec
-                        dup
-                        store count
-                        if
-                            continue
-                        end
-                        break
-                    end
-                    push 7
-                    return
+                    t_int64 count 3;
+                    loop;
+                        t_int64 x 42;
+                        load x;
+                        pop;
+                        load count;
+                        dec;
+                        dup;
+                        store count;
+                        if;
+                            continue;
+                        end;
+                        break;
+                    end;
+                    push 7;
+                    return;
                 }
             }
             """, emitProcessEntryPoint: false);

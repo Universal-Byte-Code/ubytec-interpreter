@@ -16,20 +16,20 @@ public class TailCallTests
         func Sum(t_int64 n, t_int64 acc) -> t_int64
         {
             local { t_int64 step 7 }
-            if @n == 0
-                load acc
-                return
-            end
-            load n
-            dec
-            load acc
-            load step
-            add
-            load step
-            inc
-            store step
-            call Sum
-            return
+            if @n == 0;
+                load acc;
+                return;
+            end;
+            load n;
+            dec;
+            load acc;
+            load step;
+            add;
+            load step;
+            inc;
+            store step;
+            call Sum;
+            return;
         }
         """;
 
@@ -57,28 +57,28 @@ public class TailCallTests
         string functions = """
             func Left(t_int64 n, t_int64 a, t_int64 b) -> t_int64
             {
-                if @n == 0
-                    load a
-                    push 100
-                    mul
-                    load b
-                    add
-                    return
-                end
-                load n
-                dec
-                load b
-                load a
-                call Right
-                return
+                if @n == 0;
+                    load a;
+                    push 100;
+                    mul;
+                    load b;
+                    add;
+                    return;
+                end;
+                load n;
+                dec;
+                load b;
+                load a;
+                call Right;
+                return;
             }
             func Right(t_int64 n, t_int64 a, t_int64 b) -> t_int64
             {
-                load n
-                load a
-                load b
-                call Left
-                return
+                load n;
+                load a;
+                load b;
+                call Left;
+                return;
             }
             """;
         Assert.Equal(907, Execute(Module(functions, "push 2001\npush 7\npush 9\ncall Left\nreturn")));
@@ -90,16 +90,16 @@ public class TailCallTests
         string functions = """
             func Count(t_int64 n) -> t_int64
             {
-                if @n == 0
-                    push 0
-                    return
-                end
-                load n
-                dec
-                call Count
-                push 1
-                add
-                return
+                if @n == 0;
+                    push 0;
+                    return;
+                end;
+                load n;
+                dec;
+                call Count;
+                push 1;
+                add;
+                return;
             }
             """;
         var source = Module(functions, "push 100\ncall Count\nreturn");
@@ -115,8 +115,8 @@ public class TailCallTests
         string functions = """
             func Value(t_int64 n) -> t_int64
             {
-                load n
-                return
+                load n;
+                return;
             }
             """;
         var source = Module(functions, "push 42\ncall Value\nreturn");
@@ -130,8 +130,8 @@ public class TailCallTests
         string functions = """
             func Wide() -> t_int64
             {
-                push 256
-                return
+                push 256;
+                return;
             }
             """;
         var source = Module(functions, "call Wide\nreturn", "t_byte");
@@ -154,14 +154,14 @@ public class TailCallTests
     [Fact]
     public void VoidTailReturnIsZero()
     {
-        string functions = "func Done() -> t_void {\nreturn\n}";
+        string functions = "func Done() -> t_void {\nreturn;\n}";
         Assert.Equal(0, Execute(Module(functions, "call Done\nreturn", "t_void")));
     }
 
     [Fact]
     public void ExplicitReturnMismatchStillFails()
     {
-        string functions = "func Value() -> t_int64 {\npush 42\nreturn\n}";
+        string functions = "func Value() -> t_int64 {\npush 42;\nreturn;\n}";
         Assert.Throws<SyntaxException>(() =>
             SourceCompiler.Compile(Module(functions, "call Value\nreturn t_byte"), optimizeTailCalls: true));
     }

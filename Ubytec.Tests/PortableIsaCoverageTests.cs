@@ -80,8 +80,8 @@ public sealed class PortableIsaCoverageTests
             {
                 func Main() -> t_int64
                 {
-                    push 42
-                    return
+                    push 42;
+                    return;
                 }
             }
             """;

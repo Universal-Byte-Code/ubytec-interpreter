@@ -56,8 +56,8 @@ public class DesignationDeclarationTests
                 field [t_int64]?& values
                 func Forward(t_int64&& sourceRef) -> t_int64&
                 {
-                    t_int64& localRef = @sourceRef
-                    return @localRef
+                    t_int64& localRef = @sourceRef;
+                    return @localRef;
                 }
             }
             """;
@@ -84,9 +84,9 @@ public class DesignationDeclarationTests
             {
                 func Main() -> t_int64
                 {
-                    t_int64 x 42
-                    t_int64& ref = x
-                    return @@ref
+                    t_int64 x 42;
+                    t_int64& ref = x;
+                    return @@ref;
                 }
             }
             """;

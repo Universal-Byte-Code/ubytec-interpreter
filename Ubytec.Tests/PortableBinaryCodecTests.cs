@@ -13,20 +13,20 @@ public class PortableBinaryCodecTests
         {
             func Local(t_int64 value) -> t_int64
             {
-                load value
-                push 1
-                add
-                return
+                load value;
+                push 1;
+                add;
+                return;
             }
 
             func Main(t_int64 value) -> t_int64
             {
-                load value
-                call Local
-                push 1000
-                push 16384
-                call Remote
-                return
+                load value;
+                call Local;
+                push 1000;
+                push 16384;
+                call Remote;
+                return;
             }
         }
         """;
@@ -70,8 +70,8 @@ public class PortableBinaryCodecTests
             {
                 func Main() -> t_int64
                 {
-                    push 42
-                    return
+                    push 42;
+                    return;
                 }
             }
             """;

@@ -15,8 +15,8 @@ public sealed class PortableElfProvenanceTests
             {
                 func Main() -> t_int64
                 {
-                    push 1
-                    return
+                    push 1;
+                    return;
                 }
             }
             """, emitProcessEntryPoint: false);

@@ -228,6 +228,7 @@ public class OpcodeTests
             var tokens = new List<SyntaxToken> { Token(instruction.Name.ToLowerInvariant(), 1, "keyword.stack.ubytec") };
             if (instruction.Name is "PUSH" or "DROP" or "PICK" or "ROLL" or "PUSH16" or "DROP16" or "PICK16" or "ROLL16")
                 tokens.Add(Token("2", 1, "constant.numeric.int.ubytec"));
+            tokens.Add(Token(";", 1, "punctuation.semicolon.ubytec"));
             IOpCode parsed = Assert.Single(ASTCompiler.Parse(tokens.ToArray()));
             Assert.Equal(instruction, parsed.GetType());
             var (tree, errors) = ASTCompiler.CompileSyntax([Op(0x02, Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Void), parsed, Op(0x06)], tokens.ToArray());
@@ -241,9 +242,9 @@ public class OpcodeTests
     {
         SyntaxToken[] tokens =
         [
-            Token("push", 1, "keyword.stack.ubytec"), Token("20", 1, "constant.numeric.int.ubytec"),
-            Token("push", 2, "keyword.stack.ubytec"), Token("3", 2, "constant.numeric.int.ubytec"),
-            Token("sub", 3, "keyword.operator.arithmetic.ubytec")
+            Token("push", 1, "keyword.stack.ubytec"), Token("20", 1, "constant.numeric.int.ubytec"), Token(";", 1, "punctuation.semicolon.ubytec"),
+            Token("push", 2, "keyword.stack.ubytec"), Token("3", 2, "constant.numeric.int.ubytec"), Token(";", 2, "punctuation.semicolon.ubytec"),
+            Token("sub", 3, "keyword.operator.arithmetic.ubytec"), Token(";", 3, "punctuation.semicolon.ubytec")
         ];
         var (tree, errors) = ASTCompiler.CompileSyntax(new[] { Op(0x02, Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Void) }.Concat(ASTCompiler.Parse(tokens)).Append(Op(0x06)).ToArray(), tokens);
         Assert.Empty(errors);

@@ -6,13 +6,13 @@ public class HostIOCompilationTests
     private const string Source="""
     module (name:"hostio",version:"0.1",author:"Ubytec") {
     func Main() -> t_int64 {
-    push 257
-    push 0
-    push 0
-    push 0
-    push 0
-    call HostRead
-    return
+    push 257;
+    push 0;
+    push 0;
+    push 0;
+    push 0;
+    call HostRead;
+    return;
     }
     }
     """;

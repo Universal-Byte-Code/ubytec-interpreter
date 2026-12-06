@@ -12,8 +12,8 @@ public sealed class PortableSystemVLibraryAbiTests
         {
             func Pair(t_uint64 first,t_int32 second) -> t_uint64
             {
-                load first
-                return
+                load first;
+                return;
             }
         }
         """;

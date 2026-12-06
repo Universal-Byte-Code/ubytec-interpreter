@@ -13,8 +13,8 @@ public class PortableModuleContractAbiTests
         {
             func Main() -> t_int64
             {
-                push 0
-                return
+                push 0;
+                return;
             }
         }
         """;

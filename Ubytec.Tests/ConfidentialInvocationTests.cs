@@ -19,13 +19,13 @@ public class ConfidentialInvocationTests
         {
             public func Calculate() -> t_int64
             {
-                call HiddenCalculation
-                return
+                call HiddenCalculation;
+                return;
             }
             private secret func HiddenCalculation() -> t_int64
             {
-                push 42
-                return
+                push 42;
+                return;
             }
         }
         """;
