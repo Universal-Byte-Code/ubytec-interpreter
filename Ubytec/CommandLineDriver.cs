@@ -53,6 +53,7 @@ internal static class CommandLineDriver
             ["--scalar-branches"] = options => { options.ScalarRegions = true; options.ScalarBranches = true; },
             ["--scalar-coalescing"] = options => { options.ScalarRegions = true; options.ScalarFrameRegisters = true; options.ScalarCoalescing = true; },
             ["--portable-byte-reductions"] = options => options.PortableByteReductions = true,
+            ["--portable-adaptive-byte-reductions"] = options => { options.PortableByteReductions = true; options.PortableAdaptiveByteReductions = true; },
             ["--library"] = options => options.Library = true,
             ["--no-metadata"] = options => options.EmitMetadata = false
         };
@@ -460,7 +461,8 @@ internal static class CommandLineDriver
             optimizeScalarImmediates: options.ScalarImmediates,
             optimizeScalarBranches: options.ScalarBranches,
             optimizeScalarCoalescing: options.ScalarCoalescing,
-            optimizeByteReductions: options.PortableByteReductions);
+            optimizeByteReductions: options.PortableByteReductions,
+            optimizeAdaptiveByteReductions: options.PortableAdaptiveByteReductions);
 
         string finalAssembly = result.NativeCompilation.Assembly.ReplaceLineEndings(CanonicalLineEnding);
         File.WriteAllText(options.OutputPath, finalAssembly, encoding);
@@ -631,7 +633,7 @@ internal static class CommandLineDriver
 
     private static void PrintHelp()
     {
-        Console.WriteLine("Usage: ubytec <source.ubc> [-o <output.nasm>] [--portable-x64] [--legacy-source-x64] [--portable-module <module.ubcm>] [--indexed-executable] [--grammar <grammar.json>] [--json <module.json>] [--metadata <metadata.json>] [--no-metadata] [--library] [--tail-calls] [--scalar-regions] [--scalar-frame-registers] [--scalar-immediates] [--scalar-branches] [--scalar-coalescing] [--portable-byte-reductions] [--stack-transfers] [--frame-values] [--frame-registers] [--loop-reductions] [--block-reductions] [--block-reductions-native] [--record-reductions] [--lookup-reductions] [--effect-registers] [--module-calls] [--host-io] [--arena-imports] [--generated-source <source.ubc>] [--host-export Function=ubytec_host_symbol]");
+        Console.WriteLine("Usage: ubytec <source.ubc> [-o <output.nasm>] [--portable-x64] [--legacy-source-x64] [--portable-module <module.ubcm>] [--indexed-executable] [--grammar <grammar.json>] [--json <module.json>] [--metadata <metadata.json>] [--no-metadata] [--library] [--tail-calls] [--scalar-regions] [--scalar-frame-registers] [--scalar-immediates] [--scalar-branches] [--scalar-coalescing] [--portable-byte-reductions] [--portable-adaptive-byte-reductions] [--stack-transfers] [--frame-values] [--frame-registers] [--loop-reductions] [--block-reductions] [--block-reductions-native] [--record-reductions] [--lookup-reductions] [--effect-registers] [--module-calls] [--host-io] [--arena-imports] [--generated-source <source.ubc>] [--host-export Function=ubytec_host_symbol]");
         Console.WriteLine("       ubytec --compile-typed source.ubc -o module.ubcm [--library | --entry Name]");
         Console.WriteLine("       ubytec --link-typed entryModule -o output.ubcm name=module.ubcm ...");
         Console.WriteLine("       ubytec --run-typed module.ubcm");
@@ -657,6 +659,7 @@ internal static class CommandLineDriver
         Console.WriteLine("--scalar-branches fuses a terminal scalar comparison with its immediately consuming IF.");
         Console.WriteLine("--scalar-coalescing updates eligible promoted locals directly through single-use scalar chains.");
         Console.WriteLine("--portable-byte-reductions enables exact guarded page-bounded SSE2 reductions over stable ordinary RAM.");
+        Console.WriteLine("--portable-adaptive-byte-reductions selects AVX2 at runtime when CPU and OS state support it, otherwise SSE2.");
         Console.WriteLine("--tail-calls is supported by the canonical x64 path as an explicit post-verification UBCM optimization; it changes physical frame lifetime and remains opt-in.");
         Console.WriteLine("The canonical portable path rejects remaining legacy backend optimization flags rather than silently selecting the legacy compiler.");
         Console.WriteLine("--format-stdin canonicalizes UBC from standard input to standard output without compiling it.");
@@ -691,6 +694,7 @@ internal static class CommandLineDriver
         internal bool ScalarBranches { get; set; }
         internal bool ScalarCoalescing { get; set; }
         internal bool PortableByteReductions { get; set; }
+        internal bool PortableAdaptiveByteReductions { get; set; }
         internal bool StackTransfers { get; set; }
         internal bool FrameValues { get; set; }
         internal bool FrameRegisters { get; set; }

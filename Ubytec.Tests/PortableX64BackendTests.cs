@@ -586,6 +586,33 @@ public class PortableX64BackendTests
             PortableX64Backend.Compile(changed, optimizeByteReductions: true).Assembly);
     }
 
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(16, 16)]
+    [InlineData(16, 32)]
+    [InlineData(3, 17)]
+    [InlineData(15, 4097)]
+    [InlineData(0, 8193)]
+    public void AdaptivePortableByteReductionPreservesResultsAndRbx(int offset, int count)
+    {
+        byte[] bytes = EncodeIndexed(SourceCompiler.Compile(PortableByteSumSource, emitProcessEntryPoint: false));
+        var sse2 = PortableX64Backend.Compile(bytes, optimizeByteReductions: true);
+        var adaptive = PortableX64Backend.Compile(bytes, optimizeAdaptiveByteReductions: true);
+        Assert.Contains("cpuid", adaptive.Assembly);
+        Assert.Contains("xgetbv", adaptive.Assembly);
+        Assert.Contains("vpsadbw", adaptive.Assembly);
+        Assert.Contains("vzeroupper", adaptive.Assembly);
+        Assert.Contains("psadbw xmm", adaptive.Assembly);
+        Assert.DoesNotContain("ymm", sse2.Assembly);
+        long[] Run(PortableX64Compilation compilation) => NativeStack.Run(
+            $"mov rbx, 1234567\nlea rax, [rel fixture+{offset}]\npush rax\npush {count}\ncall {compilation.GetFunctionLabel(0)}\nadd rsp, 16\npush rax\npush rbx",
+            2, compilation.Assembly + "\nalign 4096\nfixture: times 8256 db 255\n");
+        var expected = Run(sse2);
+        Assert.Contains(count * 255L, expected);
+        Assert.Contains(1234567L, expected);
+        Assert.Equal(expected, Run(adaptive));
+    }
+
     private static string ExportedMain(string body) => $$"""
         export Main as Execute () -> t_int64
         module (name:"portable-differential", version:"0.1", author:"Ubytec")

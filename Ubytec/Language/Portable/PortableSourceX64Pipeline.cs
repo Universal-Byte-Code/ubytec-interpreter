@@ -36,7 +36,8 @@ public static class PortableSourceX64Pipeline
         bool optimizeScalarImmediates = false,
         bool optimizeScalarBranches = false,
         bool optimizeScalarCoalescing = false,
-        bool optimizeByteReductions = false)
+        bool optimizeByteReductions = false,
+        bool optimizeAdaptiveByteReductions = false)
     {
         SourceSemanticCompilation frontend = SourceCompiler.CompileSemantic(
             source,
@@ -83,7 +84,7 @@ public static class PortableSourceX64Pipeline
         }
 
         PortableProcessEntrypoint.Verify(moduleBytes);
-        PortableX64Compilation native = PortableProcessX64Backend.Compile(moduleBytes, optimizeTailCalls, optimizeScalarRegions, optimizeScalarFrameRegisters, optimizeScalarImmediates, optimizeScalarBranches, optimizeScalarCoalescing, optimizeByteReductions);
+        PortableX64Compilation native = PortableProcessX64Backend.Compile(moduleBytes, optimizeTailCalls, optimizeScalarRegions, optimizeScalarFrameRegisters, optimizeScalarImmediates, optimizeScalarBranches, optimizeScalarCoalescing, optimizeByteReductions, optimizeAdaptiveByteReductions);
         native = PortableX64RuntimeImports.Attach(moduleBytes, native);
         if (!processImage)
         {

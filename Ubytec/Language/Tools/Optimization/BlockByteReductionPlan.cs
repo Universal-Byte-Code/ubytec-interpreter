@@ -143,7 +143,7 @@ internal static class BlockByteReductionPlan
             add rax, rsi
             """;
 
-    private static string EmitAvx2(string prefix) => $$"""
+    internal static string EmitAvx2(string prefix) => $$"""
             vpxor ymm0, ymm0, ymm0
             vpxor ymm2, ymm2, ymm2
             vpxor ymm3, ymm3, ymm3

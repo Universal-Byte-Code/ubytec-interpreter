@@ -209,12 +209,17 @@ def main():
         targets={name:(exe,i) for i,name in enumerate(names)}
         # Link canonical variants separately: their internal symbols may
         # collide with legacy implementations even with distinct exports.
-        for name,flags in [("ubcm",[]),("ubcm_tail",["--tail-calls"]),("ubcm_regs",["--scalar-regions"]),("ubcm_frame",["--scalar-frame-registers"]),("ubcm_imm",["--scalar-frame-registers","--scalar-immediates"]),("ubcm_branch",["--scalar-frame-registers","--scalar-immediates","--scalar-branches"]),("ubcm_coalesce",["--scalar-frame-registers","--scalar-immediates","--scalar-branches","--scalar-coalescing"]),("ubcm_bytes",["--scalar-frame-registers","--scalar-immediates","--scalar-branches","--scalar-coalescing","--portable-byte-reductions"])]:
+        for name,flags in [("ubcm",[]),("ubcm_tail",["--tail-calls"]),("ubcm_regs",["--scalar-regions"]),("ubcm_frame",["--scalar-frame-registers"]),("ubcm_imm",["--scalar-frame-registers","--scalar-immediates"]),("ubcm_branch",["--scalar-frame-registers","--scalar-immediates","--scalar-branches"]),("ubcm_coalesce",["--scalar-frame-registers","--scalar-immediates","--scalar-branches","--scalar-coalescing"]),("ubcm_bytes",["--scalar-frame-registers","--scalar-immediates","--scalar-branches","--scalar-coalescing","--portable-byte-reductions"]),("ubcm_adaptive_bytes",["--scalar-frame-registers","--scalar-immediates","--scalar-branches","--scalar-coalescing","--portable-adaptive-byte-reductions"])]:
             asm=out/(name+".nasm"); obj=out/(name+".o"); module=out/(name+".ubcm")
             build(name+"_compile",["dotnet",compiler,out/"kernels.ubc","--portable-x64","--library",
                 *flags,"--portable-module",module,"--host-export",f"Mix=ubytec_host_{name}_Mix",
                 "--host-export",f"Sum=ubytec_host_{name}_Sum","-o",asm],asm)
             run(["dotnet",compiler,"--verify-module",module])
+            if name=="ubcm_adaptive_bytes":
+                dispatch_sites=asm.read_text().count("; portable-byte-dispatch:")
+                report["portable_adaptive_byte_reductions"]=dispatch_sites
+                print("native-portable-adaptive-byte-reductions,"+str(dispatch_sites),flush=True)
+                if dispatch_sites!=1: raise RuntimeError("expected one adaptive byte reduction dispatch")
             if name=="ubcm_bytes":
                 reductions=asm.read_text().count("; portable-byte-reduction:")
                 report["portable_byte_reductions"]=reductions

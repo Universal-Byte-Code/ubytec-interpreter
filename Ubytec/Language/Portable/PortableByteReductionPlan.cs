@@ -81,12 +81,60 @@ internal sealed record PortableByteReductionPlan(StackBinding Data, StackBinding
     /// page's first read, restore canonical UBCM's fault-visible scalar ledger.
     /// No vector read spans a page or the admitted input; alias/wrap/empty
     /// cases fall through to the untouched verified implementation.</summary>
-    internal string Emit(ScopeContext frame)
+    internal string Emit(ScopeContext frame, bool adaptiveAvx2 = false)
     {
         string prefix = frame.StartLabel + "_portable_byte_reduce";
         string kernel = BlockByteReductionPlan.EmitSse2(prefix);
+        // CPUID is legal on x64. Preserve RBX without changing the stack
+        // image or frame contents before the alias guard. XGETBV is issued
+        // only after OSXSAVE+AVX have been established. R11 is otherwise
+        // unused by the complete byte reduction.
+        string dispatch = adaptiveAvx2 ? $"""
+            ; portable-byte-dispatch: runtime AVX2 with SSE2 fallback
+            mov r11, rbx
+            xor eax, eax
+            cpuid
+            cmp eax, 7
+            jb {{prefix}}_noavx
+            mov eax, 1
+            cpuid
+            and ecx, 0x18000000
+            cmp ecx, 0x18000000
+            jne {{prefix}}_noavx
+            xor ecx, ecx
+            xgetbv
+            and eax, 6
+            cmp eax, 6
+            jne {{prefix}}_noavx
+            mov eax, 7
+            xor ecx, ecx
+            cpuid
+            test ebx, 32
+            jz {{prefix}}_noavx
+            mov rbx, r11
+            mov r11d, 1
+            jmp {{prefix}}_dispatch_done
+            {{prefix}}_noavx:
+            mov rbx, r11
+            xor r11d, r11d
+            {{prefix}}_dispatch_done:
+            """ : "";
+        if (adaptiveAvx2)
+        {
+            string avx = BlockByteReductionPlan.EmitAvx2(prefix + "_avx");
+            kernel = $"""
+                test r11d, r11d
+                jz {{prefix}}_sse2
+                {{avx}}
+                jmp {{prefix}}_kernel_done
+                {{prefix}}_sse2:
+                {{kernel}}
+                {{prefix}}_kernel_done:
+                """;
+        }
         return $$"""
-            ; portable-byte-reduction: guarded page-bounded SSE2
+            ; portable-byte-reduction: guarded page-bounded {{(adaptiveAvx2 ? "adaptive SSE2/AVX2" : "SSE2")}}
+            {{dispatch}}
             mov rdx, qword {{Data.Address}}
             mov r10, qword {{Length.Address}}
             mov r8, qword {{Index.Address}}

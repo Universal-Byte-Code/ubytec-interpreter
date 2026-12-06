@@ -91,16 +91,16 @@ public static class PortableX64Backend
 {
 
     /// <summary>Verifies, decodes, and compiles canonical UBCM bytes to Linux x86-64 NASM.</summary>
-    public static PortableX64Compilation Compile(ReadOnlySpan<byte> bytes, bool optimizeTailCalls = false, bool optimizeScalarRegions = false, bool optimizeScalarFrameRegisters = false, bool optimizeScalarImmediates = false, bool optimizeScalarBranches = false, bool optimizeScalarCoalescing = false, bool optimizeByteReductions = false)
+    public static PortableX64Compilation Compile(ReadOnlySpan<byte> bytes, bool optimizeTailCalls = false, bool optimizeScalarRegions = false, bool optimizeScalarFrameRegisters = false, bool optimizeScalarImmediates = false, bool optimizeScalarBranches = false, bool optimizeScalarCoalescing = false, bool optimizeByteReductions = false, bool optimizeAdaptiveByteReductions = false)
     {
         PortableBinaryVerifier.Verify(bytes);
-        return Compile(PortableBinaryCodec.Decode(bytes), optimizeTailCalls, optimizeScalarRegions, optimizeScalarFrameRegisters, optimizeScalarImmediates, optimizeScalarBranches, optimizeScalarCoalescing, optimizeByteReductions);
+        return Compile(PortableBinaryCodec.Decode(bytes), optimizeTailCalls, optimizeScalarRegions, optimizeScalarFrameRegisters, optimizeScalarImmediates, optimizeScalarBranches, optimizeScalarCoalescing, optimizeByteReductions, optimizeAdaptiveByteReductions);
     }
 
     /// <summary>Compiles a typed portable module to Linux x86-64 NASM.</summary>
     [CLSCompliant(false)]
-    public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false, bool optimizeScalarRegions = false, bool optimizeScalarFrameRegisters = false, bool optimizeScalarImmediates = false, bool optimizeScalarBranches = false, bool optimizeScalarCoalescing = false, bool optimizeByteReductions = false) =>
-        CompileCore(module, optimizeTailCalls, null, 0, null, null, optimizeScalarRegions || optimizeScalarFrameRegisters || optimizeScalarImmediates || optimizeScalarBranches || optimizeScalarCoalescing, optimizeScalarFrameRegisters || optimizeScalarCoalescing, optimizeScalarImmediates, optimizeScalarBranches, optimizeScalarCoalescing, optimizeByteReductions);
+    public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false, bool optimizeScalarRegions = false, bool optimizeScalarFrameRegisters = false, bool optimizeScalarImmediates = false, bool optimizeScalarBranches = false, bool optimizeScalarCoalescing = false, bool optimizeByteReductions = false, bool optimizeAdaptiveByteReductions = false) =>
+        CompileCore(module, optimizeTailCalls, null, 0, null, null, optimizeScalarRegions || optimizeScalarFrameRegisters || optimizeScalarImmediates || optimizeScalarBranches || optimizeScalarCoalescing, optimizeScalarFrameRegisters || optimizeScalarCoalescing, optimizeScalarImmediates, optimizeScalarBranches, optimizeScalarCoalescing, optimizeByteReductions || optimizeAdaptiveByteReductions, optimizeAdaptiveByteReductions);
 
     /// <summary>Emit unoptimized NASM with object-local marker symbols for each verified instruction
     /// and each emitted UD2. The returned map must still be resolved and bound to the assembled artifact.</summary>
@@ -112,7 +112,7 @@ public static class PortableX64Backend
         var sites = new List<PortableNativeSite>();
         var markers = traceActivations ? new List<PortableNativeActivationMarker>() : null;
         var scopeMarkers = traceActivations ? new List<PortableNativeScopeMarker>() : null;
-        var compilation = CompileCore(PortableBinaryCodec.Decode(bytes), false, sites, maxInstructions, markers, scopeMarkers, false, false, false, false, false, false);
+        var compilation = CompileCore(PortableBinaryCodec.Decode(bytes), false, sites, maxInstructions, markers, scopeMarkers, false, false, false, false, false, false, false);
         string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compilation.Assembly)));
         return new PortableX64Provenance(compilation, digest, sites.AsReadOnly())
         {
@@ -123,7 +123,7 @@ public static class PortableX64Backend
 
     private static PortableX64Compilation CompileCore(PortableBinaryModule module, bool optimizeTailCalls,
         List<PortableNativeSite>? sites, int maxInstructions, List<PortableNativeActivationMarker>? markers,
-        List<PortableNativeScopeMarker>? scopeMarkers, bool optimizeScalarRegions, bool optimizeScalarFrameRegisters, bool optimizeScalarImmediates, bool optimizeScalarBranches, bool optimizeScalarCoalescing, bool optimizeByteReductions)
+        List<PortableNativeScopeMarker>? scopeMarkers, bool optimizeScalarRegions, bool optimizeScalarFrameRegisters, bool optimizeScalarImmediates, bool optimizeScalarBranches, bool optimizeScalarCoalescing, bool optimizeByteReductions, bool optimizeAdaptiveByteReductions)
     {
         ArgumentNullException.ThrowIfNull(module);
         if (module.Executable is not { } executable)
@@ -163,7 +163,7 @@ public static class PortableX64Backend
 
         for (int index = 0; index < executable.Functions.Count; index++)
             EmitFunction(output, executable, index, functionLabels, moduleScope, optimizeTailCalls, ref dispatchBudget,
-                occurrences?.GetValueOrDefault((uint)index) ?? Array.Empty<PortableInstructionOccurrence>(), sites, markers, scopeMarkers, optimizeScalarRegions, optimizeScalarFrameRegisters, optimizeScalarImmediates, optimizeScalarBranches, optimizeScalarCoalescing, optimizeByteReductions);
+                occurrences?.GetValueOrDefault((uint)index) ?? Array.Empty<PortableInstructionOccurrence>(), sites, markers, scopeMarkers, optimizeScalarRegions, optimizeScalarFrameRegisters, optimizeScalarImmediates, optimizeScalarBranches, optimizeScalarCoalescing, optimizeByteReductions, optimizeAdaptiveByteReductions);
 
         for (int index = 0; index < executable.Exports.Count; index++)
         {
@@ -233,7 +233,7 @@ public static class PortableX64Backend
         ref int dispatchBudget,
         IReadOnlyList<PortableInstructionOccurrence> occurrences,
         List<PortableNativeSite>? sites, List<PortableNativeActivationMarker>? markers,
-        List<PortableNativeScopeMarker>? scopeMarkers, bool optimizeScalarRegions, bool optimizeScalarFrameRegisters, bool optimizeScalarImmediates, bool optimizeScalarBranches, bool optimizeScalarCoalescing, bool optimizeByteReductions)
+        List<PortableNativeScopeMarker>? scopeMarkers, bool optimizeScalarRegions, bool optimizeScalarFrameRegisters, bool optimizeScalarImmediates, bool optimizeScalarBranches, bool optimizeScalarCoalescing, bool optimizeByteReductions, bool optimizeAdaptiveByteReductions)
     {
         PortableExecutableFunction function = executable.Functions[functionIndex];
         UType returnType = ResolveType(executable, function.ReturnTypeIndex);
@@ -354,7 +354,7 @@ public static class PortableX64Backend
             // path branches to the common epilogue or falls through to the
             // original LOOP, with no stack writes before its alias guard.
             if (index == 2 && byteReduction is not null)
-                AppendIndented(output, byteReduction.Emit(frame));
+                AppendIndented(output, byteReduction.Emit(frame, optimizeAdaptiveByteReductions));
             if (regions is not null && regions.TryGetValue(index, out var region))
             {
                 int next = index + region.InstructionCount;
