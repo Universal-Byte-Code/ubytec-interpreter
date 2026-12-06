@@ -836,3 +836,21 @@ not the managed shared provisional-join budget. Unlike the managed
 solver this implementation recomputes intersections on traversal.
 Tests compare CRT against managed finite progressions and verify
 general coverage of large-period overlaps and endpoint gaps. CI pending.
+
+## SH-C2d1: immutable normalized topology plans for sealed leaves
+
+The explicit owner-controlled memo profile interns sorted normalized
+packed geometries of four to sixteen rows in the same append-only
+arena as the hierarchy. Placement (anchor and positive GCD scale)
+and canonical counter slots remain in each distinct leaf (tag 5).
+Exact structural comparison, not hash equality, establishes reuse.
+A plan stores 64 residue candidate masks; a query follows the mask
+with exact interval and congruence checks. Plan offsets survive
+catalog reset, root forks and identity union. The caller-owned index
+holds sixteen plans; full index or insufficient memo allocation
+falls back to ordinary packed leaves. Scratch is bounded and disjoint.
+Explicit CompositeSealMemo exposes the profile; default automatic
+rotation is unchanged until owner/scheduler integration. This is
+leaf-plan memoization, not yet a full topology DAG or TJIT integration.
+The regression checks permuted, translated and scaled plans, distinct
+values, exact merged history, catalog reset and rejection. CI pending.

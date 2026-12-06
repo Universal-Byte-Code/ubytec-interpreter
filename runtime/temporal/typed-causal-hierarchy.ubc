@@ -242,16 +242,20 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
                             if TemporalCellGet(@arena, @tree) == 4
                                 known = TemporalTypedCausalHierarchyPackedCounter(TemporalCellAddress(@arena, @tree + 9), TemporalCellGet(@arena, @tree + 6), @dimension, @known)
                             else
-                                left = TemporalCellGet(@arena, @tree + 6)
-                                right = TemporalCellGet(@arena, @tree + 7)
-                                if TemporalCellGet(@arena, @left + 4) < TemporalCellGet(@arena, @right + 4)
-                                    temporaryChild = @left
-                                    left = @right
-                                    right = @temporaryChild
+                                if TemporalCellGet(@arena, @tree) == 5
+                                    known = TemporalTypedCausalTopologyMemoCounter(@arena, @tree, @dimension, @known)
+                                else
+                                    left = TemporalCellGet(@arena, @tree + 6)
+                                    right = TemporalCellGet(@arena, @tree + 7)
+                                    if TemporalCellGet(@arena, @left + 4) < TemporalCellGet(@arena, @right + 4)
+                                        temporaryChild = @left
+                                        left = @right
+                                        right = @temporaryChild
+                                    end
+                                    call TemporalCellSet(@scratch, @top, @right)
+                                    call TemporalCellSet(@scratch, @top + 1, @left)
+                                    top = @top + 2
                                 end
-                                call TemporalCellSet(@scratch, @top, @right)
-                                call TemporalCellSet(@scratch, @top + 1, @left)
-                                top = @top + 2
                             end
                         end
                     end

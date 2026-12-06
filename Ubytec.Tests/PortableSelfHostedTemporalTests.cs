@@ -8543,6 +8543,80 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalTopologyMemoSharesGeometryButNotValuesPlacementOrLeafIdentity()
+    {
+        const int extent = 4096;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), catalog = Marshal.AllocHGlobal(17 * 8),
+            input = Marshal.AllocHGlobal(16 * 8), scratch = Marshal.AllocHGlobal(128 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausal" + name], args.AsSpan());
+            ulong Read(nint p, ulong i) => unchecked((ulong)Marshal.ReadInt64(p, checked((int)i * 8)));
+            void Write(int i, ulong value) => Marshal.WriteInt64(input, i * 8, unchecked((long)value));
+            ulong Append(ulong root, ulong origin, ulong factor, bool reverse)
+            {
+                ulong[] geometry = [0, 12, 3, 2, 14, 4, 5, 5, 1, 6, 18, 6];
+                for (int i = 0; i < 4; i++)
+                {
+                    int j = reverse ? 3 - i : i;
+                    Write(i * 4, origin + factor * geometry[j * 3]);
+                    Write(i * 4 + 1, origin + factor * geometry[j * 3 + 1]);
+                    Write(i * 4 + 2, factor * geometry[j * 3 + 2]);
+                    Write(i * 4 + 3, (ulong)j + (reverse ? 20UL : 1UL));
+                }
+                return Invoke("TopologyMemoAppend", Addr(arena), extent, root, Addr(input), 16, 4, Addr(catalog), 17, Addr(scratch), 128);
+            }
+            ulong Counter(ulong root, ulong d) => Invoke("HierarchyCounter", Addr(arena), extent, root, d, Addr(scratch), 128);
+            ulong Used() => Invoke("HierarchyUsed", Addr(arena), extent);
+            ulong Tree(ulong root) => Read(arena, root + 1);
+            Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), extent));
+            Assert.Equal(1UL, Invoke("TopologyMemoInit", Addr(catalog), 17));
+            ulong lhs = Append(0, 100, 1, false);
+            Assert.NotEqual(0UL, lhs);
+            ulong used = Used();
+            ulong rhs = Append(0, 1000, 7, true);
+            Assert.NotEqual(0UL, rhs);
+            Assert.Equal(1UL, Read(catalog, 0));
+            Assert.Equal(5UL, Read(arena, Tree(lhs)));
+            Assert.Equal(5UL, Read(arena, Tree(rhs)));
+            Assert.Equal(Read(arena, Tree(lhs) + 7), Read(arena, Tree(rhs) + 7));
+            Assert.NotEqual(Tree(lhs), Tree(rhs));
+            Assert.Equal(17UL, Used() - used); // fourteen leaf cells, three root cells
+            ulong Expected(ulong d, ulong origin, ulong factor, ulong baseValue)
+            {
+                if (d < origin || (d - origin) % factor != 0) return 0;
+                ulong q = (d - origin) / factor, v = 0;
+                if (q <= 12 && q % 3 == 0) v = baseValue;
+                if (q >= 2 && q <= 14 && (q - 2) % 4 == 0) v = Math.Max(v, baseValue + 1);
+                if (q == 5) v = Math.Max(v, baseValue + 2);
+                if (q >= 6 && q <= 18 && (q - 6) % 6 == 0) v = Math.Max(v, baseValue + 3);
+                return v;
+            }
+            ulong merged = Invoke("HierarchyJoin", Addr(arena), extent, lhs, rhs, Addr(scratch), 128) - 1;
+            Assert.Equal(2UL, Invoke("HierarchyBlocks", Addr(arena), merged));
+            for (ulong d = 0; d < 1150; d++)
+            {
+                ulong a = Expected(d, 100, 1, 1), b = Expected(d, 1000, 7, 20);
+                Assert.Equal(a, Counter(lhs, d));
+                Assert.Equal(b, Counter(rhs, d));
+                Assert.Equal(Math.Max(a, b), Counter(merged, d));
+            }
+            // Dropping the catalog index does not invalidate any root.
+            Assert.Equal(1UL, Invoke("TopologyMemoInit", Addr(catalog), 17));
+            Assert.Equal(4UL, Counter(lhs, 106));
+            Assert.Equal(23UL, Counter(rhs, 1042));
+            used = Used();
+            Write(2, 0);
+            Assert.Equal(0UL, Invoke("TopologyMemoAppend", Addr(arena), extent, 0, Addr(input), 16, 4, Addr(catalog), 17, Addr(scratch), 128));
+            Assert.Equal(used, Used());
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(catalog); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeCausalCollectiveGeneralCrtMatchesFiniteIntersectionsAndLargePeriods()
     {
         const int extent = 4096;

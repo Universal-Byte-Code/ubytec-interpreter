@@ -1,0 +1,282 @@
+module (name:"temporal_typed_causal_topology_memo",version:"0.1",author:"Ubytec")
+{
+    // Private arena-owned immutable plans; caller-owned bounded index.
+    // Index: count followed by 16 plan offsets. No persistent pointers.
+    // Plan: row count, canonical normalized triples, 64 candidate masks.
+    // Leaf tag 5: normal 9-cell header, plan offset in cell 7,
+    // positive placement scale in cell 9, then canonical counter slots.
+    // All handles and the index belong to the same exclusive arena owner.
+    func TemporalTypedCausalTopologyMemoInit(t_uint64 catalog,t_uint64 catalogExtent) -> t_uint64
+    {
+        if @catalogExtent < 17 || !TemporalTypedVectorExtent(@catalog, @catalogExtent)
+            return 0
+        end
+        call TemporalCellSet(@catalog, 0, 0)
+        return 1
+    }
+
+    // Lexicographic comparison ignores counters. Stable insertion sort
+    // leaves equal geometry in input order but never interns values.
+    func TemporalTypedCausalTopologyMemoBefore(t_uint64 rows,t_uint64 i,t_uint64 j) -> t_uint64
+    {
+        local
+        {
+            t_uint64 col 0 t_uint64 lhs 0 t_uint64 rhs 0
+        }
+        while @col < 3
+            lhs = TemporalCellGet(@rows, @i * 4 + @col)
+            rhs = TemporalCellGet(@rows, @j * 4 + @col)
+            if @lhs != @rhs
+                return @lhs < @rhs
+            end
+            ++col
+        end
+        return 0
+    }
+
+    func TemporalTypedCausalTopologyMemoSort(t_uint64 rows,t_uint64 count) -> t_void
+    {
+        local
+        {
+            t_uint64 i 1 t_uint64 j 0 t_uint64 col 0 t_uint64 temporaryValue 0
+        }
+        while @i < @count
+            j = @i
+            while @j != 0 && TemporalTypedCausalTopologyMemoBefore(@rows, @j, @j - 1)
+                col = 0
+                while @col < 4
+                    temporaryValue = TemporalCellGet(@rows, @j * 4 + @col)
+                    call TemporalCellSet(@rows, @j * 4 + @col, TemporalCellGet(@rows, (@j - 1) * 4 + @col))
+                    call TemporalCellSet(@rows, (@j - 1) * 4 + @col, @temporaryValue)
+                    ++col
+                end
+                --j
+            end
+            ++i
+        end
+    }
+
+    func TemporalTypedCausalTopologyMemoMatches(t_uint64 arena,t_uint64 plan,t_uint64 rows,t_uint64 count) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 col 0
+        }
+        if TemporalCellGet(@arena, @plan) != @count
+            return 0
+        end
+        while @i < @count
+            col = 0
+            while @col < 3
+                if TemporalCellGet(@arena, @plan + 1 + @i * 3 + @col) != TemporalCellGet(@rows, @i * 4 + @col)
+                    return 0
+                end
+                ++col
+            end
+            ++i
+        end
+        return 1
+    }
+
+    func TemporalTypedCausalTopologyMemoBuild(t_uint64 arena,t_uint64 plan,t_uint64 rows,t_uint64 count) -> t_void
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 col 0 t_uint64 masks 0 t_uint64 first 0
+            t_uint64 last 0 t_uint64 step 0 t_uint64 projection 0 t_uint64 bitIndex 0
+        }
+        call TemporalCellSet(@arena, @plan, @count)
+        masks = @plan + 1 + @count * 3
+        while @i < 64
+            call TemporalCellSet(@arena, @masks + @i, 0)
+            ++i
+        end
+        i = 0
+        while @i < @count
+            col = 0
+            while @col < 3
+                call TemporalCellSet(@arena, @plan + 1 + @i * 3 + @col, TemporalCellGet(@rows, @i * 4 + @col))
+                ++col
+            end
+            first = TemporalCellGet(@rows, @i * 4)
+            last = TemporalCellGet(@rows, @i * 4 + 1)
+            step = TemporalCellGet(@rows, @i * 4 + 2)
+            projection = TemporalTypedCausalHierarchyRunMask(@first / @step, @last / @step, @step, @first % @step)
+            bitIndex = 0
+            while @projection != 0
+                if (@projection & 1) != 0
+                    call TemporalCellSet(@arena, @masks + @bitIndex, TemporalCellGet(@arena, @masks + @bitIndex) | (1UL << @i))
+                end
+                projection = @projection / 2
+                ++bitIndex
+            end
+            ++i
+        end
+    }
+
+    // Exact indexed maximum, with placement and counters supplied only
+    // by this immutable leaf. Outer hierarchy checks bounds and hull.
+    func TemporalTypedCausalTopologyMemoCounter(t_uint64 arena,t_uint64 tree,t_uint64 dimension,t_uint64 known) -> t_uint64
+    {
+        local
+        {
+            t_uint64 plan 0 t_uint64 count 0 t_uint64 anchor 0 t_uint64 placementScale 0
+            t_uint64 coordinate 0 t_uint64 candidates 0 t_uint64 i 0 t_uint64 first 0
+            t_uint64 value 0
+        }
+        anchor = TemporalCellGet(@arena, @tree + 2)
+        placementScale = TemporalCellGet(@arena, @tree + 9)
+        if @dimension < @anchor || (@dimension - @anchor) % @placementScale != 0
+            return @known
+        end
+        coordinate = (@dimension - @anchor) / @placementScale
+        plan = TemporalCellGet(@arena, @tree + 7)
+        count = TemporalCellGet(@arena, @tree + 6)
+        candidates = TemporalCellGet(@arena, @plan + 1 + @count * 3 + (@coordinate & 63))
+        while @candidates != 0
+            if (@candidates & 1) != 0
+                value = TemporalCellGet(@arena, @tree + 10 + @i)
+                first = TemporalCellGet(@arena, @plan + 1 + @i * 3)
+                if @value > @known && @coordinate >= @first && @coordinate <= TemporalCellGet(@arena, @plan + 2 + @i * 3)
+                    if (@coordinate - @first) % TemporalCellGet(@arena, @plan + 3 + @i * 3) == 0
+                        known = @value
+                    end
+                end
+            end
+            candidates = @candidates / 2
+            ++i
+        end
+        return @known
+    }
+
+    // Admit packed rows exactly as the ordinary hierarchy does. Optional
+    // memo profile is limited to 4..16 rows and 16 cached geometries.
+    // On cache exhaustion or insufficient arena capacity use ordinary
+    // packed leaf fallback. All live allocation is preflighted.
+    func TemporalTypedCausalTopologyMemoAppend(t_uint64 arena,t_uint64 extent,t_uint64 root,t_uint64 rows,t_uint64 rowExtent,t_uint64 count,t_uint64 catalog,t_uint64 catalogExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 used 0 t_uint64 entries 0 t_uint64 i 0 t_uint64 first 0
+            t_uint64 last 0 t_uint64 step 0 t_uint64 value 0 t_uint64 min 0 t_uint64 max 0
+            t_uint64 ceiling 0 t_uint64 anchor 0 t_uint64 hull 0 t_uint64 mask 0
+            t_uint64 delta 0 t_uint64 placementScale 0 t_uint64 plan 0 t_uint64 candidate 0
+            t_uint64 planCells 0 t_uint64 leafCells 0 t_uint64 tree 0 t_uint64 resultRoot 0
+        }
+        if @count < 4 || @count > 16
+            return TemporalTypedCausalHierarchyAppendPacked(@arena, @extent, @root, @rows, @rowExtent, @count)
+        end
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
+        if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @root) || !TemporalTypedVectorExtent(@rows, @rowExtent) || @count > @rowExtent / 4 || !TemporalTypedJournalDisjoint(@arena, @extent, @rows, @rowExtent)
+            return 0
+        end
+        if @catalogExtent < 17 || !TemporalTypedVectorExtent(@catalog, @catalogExtent) || @scratchExtent < @count * 4 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @catalog, @catalogExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@catalog, @catalogExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @catalog, @catalogExtent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @scratch, @scratchExtent)
+            return 0
+        end
+        entries = TemporalCellGet(@catalog, 0)
+        if @entries > 16
+            return 0
+        end
+        min = 0xFFFF_FFFF_FFFF_FFFF
+        anchor = TemporalCellGet(@rows, 0)
+        while @i < @count
+            first = TemporalCellGet(@rows, @i * 4)
+            last = TemporalCellGet(@rows, @i * 4 + 1)
+            step = TemporalCellGet(@rows, @i * 4 + 2)
+            value = TemporalCellGet(@rows, @i * 4 + 3)
+            if @step == 0 || @first > @last || @value == 0 || (@last - @first) % @step != 0
+                return 0
+            end
+            if @first < @min
+                min = @first
+            end
+            if @last > @max
+                max = @last
+            end
+            if @value > @ceiling
+                ceiling = @value
+            end
+            if @first >= @anchor
+                delta = @first - @anchor
+            else
+                delta = @anchor - @first
+            end
+            hull = TemporalTypedCausalHierarchyGcd(@hull, @delta)
+            if @first != @last
+                hull = TemporalTypedCausalHierarchyGcd(@hull, @step)
+            end
+            if @mask != 0xFFFF_FFFF_FFFF_FFFF
+                mask = @mask | TemporalTypedCausalHierarchyRunMask(@first / @step, @last / @step, @step, @first % @step)
+            end
+            ++i
+        end
+        placementScale = @hull
+        if @placementScale == 0
+            placementScale = 1
+        end
+        i = 0
+        while @i < @count
+            first = (TemporalCellGet(@rows, @i * 4) - @min) / @placementScale
+            last = (TemporalCellGet(@rows, @i * 4 + 1) - @min) / @placementScale
+            step = 1
+            if @first != @last
+                step = TemporalCellGet(@rows, @i * 4 + 2) / @placementScale
+            end
+            call TemporalCellSet(@scratch, @i * 4, @first)
+            call TemporalCellSet(@scratch, @i * 4 + 1, @last)
+            call TemporalCellSet(@scratch, @i * 4 + 2, @step)
+            call TemporalCellSet(@scratch, @i * 4 + 3, TemporalCellGet(@rows, @i * 4 + 3))
+            ++i
+        end
+        call TemporalTypedCausalTopologyMemoSort(@scratch, @count)
+        i = 0
+        while @i < @entries
+            candidate = TemporalCellGet(@catalog, @i + 1)
+            if @candidate < 2 || @candidate >= @used
+                return 0
+            end
+            if TemporalTypedCausalTopologyMemoMatches(@arena, @candidate, @scratch, @count)
+                plan = @candidate
+                break
+            end
+            ++i
+        end
+        if @plan == 0
+            if @entries == 16
+                return TemporalTypedCausalHierarchyAppendPacked(@arena, @extent, @root, @rows, @rowExtent, @count)
+            end
+            planCells = 65 + @count * 3
+            plan = @used
+        end
+        leafCells = 10 + @count
+        if @planCells + @leafCells > @extent - @used || !TemporalTypedCausalHierarchyUnionFits(TemporalTypedCausalHierarchyBlocks(@arena, @root), 1, @extent - @used - @planCells - @leafCells)
+            return TemporalTypedCausalHierarchyAppendPacked(@arena, @extent, @root, @rows, @rowExtent, @count)
+        end
+        if @planCells != 0
+            call TemporalTypedCausalTopologyMemoBuild(@arena, @plan, @scratch, @count)
+        end
+        tree = @used + @planCells
+        call TemporalCellSet(@arena, @tree, 5)
+        call TemporalCellSet(@arena, @tree + 1, 0)
+        call TemporalCellSet(@arena, @tree + 2, @min)
+        call TemporalCellSet(@arena, @tree + 3, @max)
+        call TemporalCellSet(@arena, @tree + 4, @ceiling)
+        call TemporalCellSet(@arena, @tree + 5, @hull)
+        call TemporalCellSet(@arena, @tree + 6, @count)
+        call TemporalCellSet(@arena, @tree + 7, @plan)
+        call TemporalCellSet(@arena, @tree + 8, @mask)
+        call TemporalCellSet(@arena, @tree + 9, @placementScale)
+        i = 0
+        while @i < @count
+            call TemporalCellSet(@arena, @tree + 10 + @i, TemporalCellGet(@scratch, @i * 4 + 3))
+            ++i
+        end
+        call TemporalCellSet(@arena, 1, @tree + @leafCells)
+        resultRoot = TemporalTypedCausalHierarchyCarryExisting(@arena, @root, @tree)
+        if @planCells != 0
+            call TemporalCellSet(@catalog, @entries + 1, @plan)
+            call TemporalCellSet(@catalog, 0, @entries + 1)
+        end
+        return @resultRoot
+    }
+}

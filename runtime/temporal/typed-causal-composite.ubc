@@ -62,6 +62,13 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
     // Failed sealing leaves both live cursor and arena unchanged.
     func TemporalTypedCausalCompositeSeal(t_uint64 state,t_uint64 stateExtent,t_uint64 arena,t_uint64 extent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
     {
+        return TemporalTypedCausalCompositeSealMemo(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent, 0, 0)
+    }
+
+    // Explicit owner-selected memo profile; default rotation retains
+    // ordinary packing until scheduler custody is integrated.
+    func TemporalTypedCausalCompositeSealMemo(t_uint64 state,t_uint64 stateExtent,t_uint64 arena,t_uint64 extent,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 catalog,t_uint64 catalogExtent) -> t_uint64
+    {
         local
         {
             t_uint64 root 0 t_uint64 count 0 t_uint64 i 0 t_uint64 j 0
@@ -107,7 +114,14 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
                 end
                 ++i
             end
-            root = TemporalTypedCausalHierarchyAppendPacked(@arena, @extent, @root, @scratch, @scratchExtent, @rows)
+            if @catalog != 0 && @rows >= 4 && @rows <= 16 && @scratchExtent >= @rows * 8
+                if !TemporalTypedJournalDisjoint(@catalog, @catalogExtent, @state, @stateExtent)
+                    return 0
+                end
+                root = TemporalTypedCausalTopologyMemoAppend(@arena, @extent, @root, @scratch, @rows * 4, @rows, @catalog, @catalogExtent, TemporalCellAddress(@scratch, @rows * 4), @scratchExtent - @rows * 4)
+            else
+                root = TemporalTypedCausalHierarchyAppendPacked(@arena, @extent, @root, @scratch, @scratchExtent, @rows)
+            end
         end
         if @root == 0
             return 0

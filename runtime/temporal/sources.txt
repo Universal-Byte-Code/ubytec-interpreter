@@ -63,3 +63,4 @@ typed-causal-hierarchy.ubc
 typed-causal-active.ubc
 typed-causal-composite.ubc
 typed-causal-collective.ubc
+typed-causal-topology-memo.ubc
