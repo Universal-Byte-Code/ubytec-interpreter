@@ -717,3 +717,21 @@ persistent-format compatibility claim. Capacity accounting includes
 the new node width in both append and union. Differential fixtures
 cover random finite residues, full UInt64 intervals, singleton hulls,
 historical roots and branch mask union. CI pending.
+
+## SH-C2c2a: bounded active lattice before sealing
+
+The private 52-cell working cursor holds a sealed forest handle plus
+up to sixteen canonical quotient strips. Same-lattice updates sweep
+only strip discontinuities and coalesce the exact pointwise maximum;
+the arena is untouched while the result fits. A different lattice or
+run-budget overflow seals the old active block and installs the new
+one. Explicit Seal returns an immutable snapshot handle (root+1).
+The mutable cursor is exclusive to its owner; fork via a sealed root
+or an owner-controlled copy. A valid input larger than sixteen runs
+returns a distinct fallback status without discarding history; the
+owner must route it through the exact large-block path. Mixed-lattice
+coalescence, collective coverage, normalized topology reuse, and
+scheduler integration are separate next steps. Capacity failures
+leave the active cursor and arena unchanged. Regression covers 128
+coalesced updates without arena growth, overflow rotation, exact
+historical queries, and large-input/capacity rejection. CI pending.

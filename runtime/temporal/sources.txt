@@ -60,3 +60,4 @@ typed-causal-strips.ubc
 typed-causal-affine.ubc
 typed-causal-periodic.ubc
 typed-causal-hierarchy.ubc
+typed-causal-active.ubc

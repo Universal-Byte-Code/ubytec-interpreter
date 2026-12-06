@@ -8543,6 +8543,81 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalActiveCoalescesBeforeSealingAndPreservesHistoricalRoots()
+    {
+        const int extent = 4096;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), state = Marshal.AllocHGlobal(52 * 8),
+            input = Marshal.AllocHGlobal(51 * 8), scratch = Marshal.AllocHGlobal(64 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausal" + name], args.AsSpan());
+            ulong Used(int size = extent) => Invoke("HierarchyUsed", Addr(arena), (ulong)size);
+            ulong Read(int i) => unchecked((ulong)Marshal.ReadInt64(state, i * 8));
+            void Write(int i, ulong value) => Marshal.WriteInt64(input, i * 8, unchecked((long)value));
+            ulong Add(ulong first, ulong last, ulong value, ulong stride = 1, ulong residue = 0, int size = extent)
+            {
+                Write(0, first); Write(1, last); Write(2, value);
+                return Invoke("ActiveJoin", Addr(state), 52, Addr(arena), (ulong)size, Addr(input), 51, 1, stride, residue, Addr(scratch), 64);
+            }
+            ulong Counter(ulong dimension, int size = extent) =>
+                Invoke("ActiveCounter", Addr(state), 52, Addr(arena), (ulong)size, dimension, Addr(scratch), 64);
+            Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), extent));
+            Assert.Equal(1UL, Invoke("ActiveInit", Addr(state), 52, Addr(arena), extent, 0));
+            var session = Guid.NewGuid();
+            var expected = PortableCausalBoundary.Empty(session);
+            for (ulong i = 0; i < 128; i++)
+            {
+                Assert.Equal(1UL, Add(i, i, 7));
+                expected = expected.JoinSymbolic(1, 0, [new(i, (UInt128)i + 1, 7)]);
+            }
+            Assert.Equal(2UL, Used());
+            Assert.Equal(1UL, Read(1));
+            Assert.Equal(1UL, Add(40, 80, 11));
+            expected = expected.JoinSymbolic(1, 0, [new(40, 81, 11)]);
+            Assert.Equal(3UL, Read(1));
+            for (ulong d = 0; d < 140; d++) Assert.Equal(expected.Counter(d), Counter(d));
+            ulong snapshot = Invoke("ActiveSeal", Addr(state), 52, Addr(arena), extent);
+            Assert.True(snapshot > 1);
+            ulong sealedUsed = Used();
+            Assert.Equal(1UL, Add(2, 10, 20, 3, 1));
+            Assert.Equal(2UL, Add(8, 12, 30, 2, 0));
+            var after = expected.JoinSymbolic(3, 1, [new(2, 11, 20)]).JoinSymbolic(2, 0, [new(8, 13, 30)]);
+            Assert.True(Used() > sealedUsed);
+            for (ulong d = 0; d < 140; d++)
+            {
+                Assert.Equal(after.Counter(d), Counter(d));
+                Assert.Equal(expected.Counter(d), Invoke("HierarchyCounter", Addr(arena), extent, snapshot - 1, d, Addr(scratch), 64));
+            }
+            // Seventeen nonadjacent runs trigger exactly one rotation.
+            Assert.Equal(1UL, Invoke("ActiveInit", Addr(state), 52, Addr(arena), extent, 0));
+            for (ulong i = 0; i < 16; i++) Assert.Equal(1UL, Add(i * 2, i * 2, 1));
+            Assert.Equal(16UL, Read(1));
+            Assert.Equal(2UL, Add(32, 32, 1));
+            Assert.Equal(1UL, Read(1));
+            for (ulong d = 0; d <= 33; d++) Assert.Equal(d <= 32 && d % 2 == 0 ? 1UL : 0UL, Counter(d));
+            // An oversized valid input requests an exact fallback without
+            // changing the active block or arena.
+            for (int i = 0; i < 17; i++) { Write(i * 3, (ulong)i * 2); Write(i * 3 + 1, (ulong)i * 2); Write(i * 3 + 2, 1); }
+            ulong used = Used(), root = Read(0);
+            Assert.Equal(3UL, Invoke("ActiveJoin", Addr(state), 52, Addr(arena), extent, Addr(input), 51, 17, 1, 0, Addr(scratch), 64));
+            Assert.Equal(used, Used()); Assert.Equal(root, Read(0)); Assert.Equal(1UL, Read(1));
+            // Capacity failure while rotating must not erase the active data.
+            Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), 16));
+            Assert.Equal(1UL, Invoke("ActiveInit", Addr(state), 52, Addr(arena), 16, 0));
+            Assert.Equal(1UL, Add(0, 9, 7, size: 16));
+            Assert.Equal(0UL, Add(0, 1, 5, 2, 1, 16));
+            Assert.Equal(2UL, Used(16)); Assert.Equal(0UL, Read(0)); Assert.Equal(1UL, Read(1));
+            Assert.Equal(7UL, Counter(5, 16));
+            Assert.Equal(0UL, Add(ulong.MaxValue, ulong.MaxValue, 9, 2, 1, 16));
+            Assert.Equal(7UL, Counter(5, 16));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(state); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeCausalHierarchyResiduesAndFiniteHullsAreExact()
     {
         const int extent = 1024;
