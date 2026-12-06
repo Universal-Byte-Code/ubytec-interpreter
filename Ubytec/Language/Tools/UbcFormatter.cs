@@ -204,7 +204,7 @@ public static class UbcFormatter
         int length = 0;
         while (length < line.Length && !char.IsWhiteSpace(line[length]))
             length++;
-        return line[..length];
+        return line[..length].TrimEnd(';');
     }
 
     private static void AppendIndented(List<string> output, int depth, string line) =>
