@@ -8543,6 +8543,66 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalCompositeBoundedRebasePreservesExactMaxAndRejectsExpansion()
+    {
+        const int extent = 4096;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), state = Marshal.AllocHGlobal(410 * 8),
+            input = Marshal.AllocHGlobal(48 * 8), scratch = Marshal.AllocHGlobal(512 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausal" + name], args.AsSpan());
+            ulong Add(ulong stride, ulong residue, params ulong[] triples)
+            {
+                for (int i = 0; i < triples.Length; i++)
+                    Marshal.WriteInt64(input, i * 8, unchecked((long)triples[i]));
+                return Invoke("CompositeJoin", Addr(state), 410, Addr(arena), extent, Addr(input), 48, (ulong)triples.Length / 3, stride, residue, Addr(scratch), 512);
+            }
+            ulong Read(int i) => unchecked((ulong)Marshal.ReadInt64(state, i * 8));
+            ulong Counter(ulong d) => Invoke("CompositeCounter", Addr(state), 410, Addr(arena), extent, d, Addr(scratch), 512);
+            Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), extent));
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            Assert.Equal(1UL, Add(4, 1, 0, 2, 7, 4, 5, 11));
+            Assert.Equal(1UL, Add(6, 3, 0, 2, 9));
+            Assert.Equal(1UL, Read(1));
+            Assert.Equal(2UL, Read(3));
+            Assert.Equal(1UL, Read(4));
+            var session = Guid.NewGuid();
+            var expected = PortableCausalBoundary.Empty(session)
+                .JoinSymbolic(4, 1, [new(0, 3, 7), new(4, 6, 11)])
+                .JoinSymbolic(6, 3, [new(0, 3, 9)]);
+            for (ulong d = 0; d < 50; d++) Assert.Equal(expected.Counter(d), Counter(d));
+            Assert.Equal(2UL, Invoke("HierarchyUsed", Addr(arena), extent));
+            // A dense singleton lattice may rebase to a larger step.
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            Assert.Equal(1UL, Add(1, 0, 1, 1, 4, 9, 9, 4));
+            Assert.Equal(1UL, Add(3, 2, 1, 1, 6));
+            Assert.Equal(1UL, Read(1));
+            Assert.Equal(4UL, Read(3));
+            Assert.Equal(4UL, Counter(1)); Assert.Equal(6UL, Counter(5)); Assert.Equal(4UL, Counter(9));
+            Assert.Equal(0UL, Counter(3));
+            // Seventeen separated points exceed the intermediate budget;
+            // both operands must remain intact, not a truncated surface.
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            Assert.Equal(1UL, Add(2, 0, 0, 16, 7));
+            Assert.Equal(1UL, Add(2, 1, 0, 16, 8));
+            Assert.Equal(2UL, Read(1));
+            for (ulong d = 0; d < 36; d++) Assert.Equal(d < 34 ? d % 2 == 0 ? 7UL : 8UL : 0UL, Counter(d));
+            // UInt64 endpoint, no exclusive bound or overflow.
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            Assert.Equal(1UL, Add(1, 0, ulong.MaxValue - 8, ulong.MaxValue - 8, 3, ulong.MaxValue, ulong.MaxValue, 3));
+            Assert.Equal(1UL, Add(4, 3, ulong.MaxValue / 4 - 1, ulong.MaxValue / 4 - 1, 5));
+            Assert.Equal(1UL, Read(1));
+            Assert.Equal(3UL, Counter(ulong.MaxValue));
+            Assert.Equal(5UL, Counter(ulong.MaxValue - 4));
+            Assert.Equal(0UL, Counter(ulong.MaxValue - 1));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(state); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeCausalCompositeCardinalityFusionPreservesExactFiniteAndFullDomainUnions()
     {
         const int extent = 1024;

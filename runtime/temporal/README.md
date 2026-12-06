@@ -785,3 +785,19 @@ counters or incomplete coverage retains the exact composite fallback.
 This is the bounded one-run proof, not general rebasing or collective
 coverage. Differential tests cover four-to-one fusion, full-domain
 even/odd fusion, differing values and random finite exactness. CI pending.
+
+## SH-C2c3c: bounded occupied-hull rebase
+
+After cheap pairwise dominance, one-run cardinality fusion and
+same-lattice sweeps, the active composite may rebase two operands
+onto their common occupied affine hull. Singleton constraints and
+non-singleton strides determine the exact GCD. Dense intervals stay
+symbolic, while separated points expand only within a fixed 16-run
+intermediate budget. Three disjoint 48-cell scratch regions hold the
+two candidate surfaces and their exact max; live state is published
+only when all three fit. A rejected candidate retains the ordinary
+exact composite/rotation path. No unbounded enumeration or partial
+publication. This is pairwise rebase, not the full managed repeated
+pair/collective reduction; fixed scratch is optional. Regression
+covers different strides, singleton hulls, budget rejection and
+UInt64 endpoints. CI pending.

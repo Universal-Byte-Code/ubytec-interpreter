@@ -306,6 +306,138 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
         end
     }
 
+    // Constrain the common lattice by actual occupied coordinates.
+    // Singleton runs impose no stride constraint.
+    func TemporalTypedCausalCompositeConstrain(t_uint64 strips,t_uint64 count,t_uint64 stride,t_uint64 residue,t_uint64 origin,t_uint64 step) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 first 0
+        }
+        while @i < @count && @step != 1
+            first = TemporalCellGet(@strips, @i * 3) * @stride + @residue
+            step = TemporalTypedCausalHierarchyGcd(@step, @first - @origin)
+            if TemporalCellGet(@strips, @i * 3) != TemporalCellGet(@strips, @i * 3 + 1)
+                step = TemporalTypedCausalHierarchyGcd(@step, @stride)
+            end
+            ++i
+        end
+        return @step
+    }
+
+    // Append canonical ordered quotient interval to private 48-cell
+    // scratch. Coalesce before testing capacity. Return count+1 or 0.
+    func TemporalTypedCausalCompositeRebaseEmit(t_uint64 output,t_uint64 used,t_uint64 first,t_uint64 last,t_uint64 value) -> t_uint64
+    {
+        if @used != 0 && @first - TemporalCellGet(@output, (@used - 1) * 3 + 1) == 1 && @value == TemporalCellGet(@output, (@used - 1) * 3 + 2)
+            call TemporalCellSet(@output, (@used - 1) * 3 + 1, @last)
+            return @used + 1
+        end
+        if @used == 16
+            return 0
+        end
+        call TemporalCellSet(@output, @used * 3, @first)
+        call TemporalCellSet(@output, @used * 3 + 1, @last)
+        call TemporalCellSet(@output, @used * 3 + 2, @value)
+        return @used + 2
+    }
+
+    // Admitted input and disjoint scratch. Exact rebase onto a common
+    // occupied affine hull. Dense runs stay symbolic; separated points
+    // are emitted only within the fixed 16-run budget. Scratch may
+    // contain partial work on failure; no active state is changed.
+    func TemporalTypedCausalCompositeRebaseCore(t_uint64 strips,t_uint64 count,t_uint64 stride,t_uint64 residue,t_uint64 step,t_uint64 targetResidue,t_uint64 output) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 used 0 t_uint64 first 0 t_uint64 last 0
+            t_uint64 distance 0 t_uint64 value 0 t_uint64 q 0
+            t_uint64 increment 0 t_uint64 emitted 0
+        }
+        while @i < @count
+            first = TemporalCellGet(@strips, @i * 3)
+            last = TemporalCellGet(@strips, @i * 3 + 1)
+            distance = @last - @first
+            value = TemporalCellGet(@strips, @i * 3 + 2)
+            first = @first * @stride + @residue
+            if @first % @step != @targetResidue || (@distance != 0 && @stride % @step != 0)
+                return 0
+            end
+            q = @first / @step
+            if @distance == 0 || @stride == @step
+                emitted = TemporalTypedCausalCompositeRebaseEmit(@output, @used, @q, @q + @distance, @value)
+                if @emitted == 0
+                    return 0
+                end
+                used = @emitted - 1
+            else
+                if @distance >= 16
+                    return 0
+                end
+                increment = @stride / @step
+                while 1
+                    emitted = TemporalTypedCausalCompositeRebaseEmit(@output, @used, @q, @q, @value)
+                    if @emitted == 0
+                        return 0
+                    end
+                    used = @emitted - 1
+                    if @distance == 0
+                        break
+                    end
+                    --distance
+                    q = @q + @increment
+                end
+            end
+            ++i
+        end
+        return @used + 1
+    }
+
+    // Three 48-cell scratch regions, all disjoint from live operands.
+    // Only publish after both exact rebases and the final max sweep fit.
+    func TemporalTypedCausalCompositeRebaseSlot(t_uint64 slot,t_uint64 strips,t_uint64 count,t_uint64 stride,t_uint64 residue,t_uint64 scratch) -> t_uint64
+    {
+        local
+        {
+            t_uint64 lhs 0 t_uint64 lhsCount 0 t_uint64 lhsStride 0 t_uint64 lhsResidue 0
+            t_uint64 origin 0 t_uint64 first 0 t_uint64 step 0 t_uint64 targetResidue 0
+            t_uint64 rightWork 0 t_uint64 resultWork 0 t_uint64 leftSize 0
+            t_uint64 rightSize 0 t_uint64 needed 0
+        }
+        lhs = TemporalCellAddress(@slot, 3)
+        lhsCount = TemporalCellGet(@slot, 0)
+        lhsStride = TemporalCellGet(@slot, 1)
+        lhsResidue = TemporalCellGet(@slot, 2)
+        origin = TemporalCellGet(@lhs, 0) * @lhsStride + @lhsResidue
+        first = TemporalCellGet(@strips, 0) * @stride + @residue
+        if @first < @origin
+            origin = @first
+        end
+        step = TemporalTypedCausalCompositeConstrain(@lhs, @lhsCount, @lhsStride, @lhsResidue, @origin, 0)
+        step = TemporalTypedCausalCompositeConstrain(@strips, @count, @stride, @residue, @origin, @step)
+        if @step == 0
+            step = 1
+        end
+        targetResidue = @origin % @step
+        rightWork = TemporalCellAddress(@scratch, 48)
+        resultWork = TemporalCellAddress(@scratch, 96)
+        leftSize = TemporalTypedCausalCompositeRebaseCore(@lhs, @lhsCount, @lhsStride, @lhsResidue, @step, @targetResidue, @scratch)
+        if @leftSize == 0
+            return 0
+        end
+        rightSize = TemporalTypedCausalCompositeRebaseCore(@strips, @count, @stride, @residue, @step, @targetResidue, @rightWork)
+        if @rightSize == 0
+            return 0
+        end
+        needed = TemporalTypedCausalStripsSweep(@scratch, @leftSize - 1, @rightWork, @rightSize - 1, 0, 0)
+        if @needed > 17
+            return 0
+        end
+        call TemporalTypedCausalStripsSweep(@scratch, @leftSize - 1, @rightWork, @rightSize - 1, @resultWork, 0)
+        call TemporalTypedCausalCompositeReplace(@slot, @resultWork, @needed - 1, @step, @targetResidue)
+        return 1
+    }
+
     // Same-lattice components fuse when their result fits sixteen runs.
     // Otherwise retain another component, rotating only when all eight
     // slots are occupied. Status 1 active, 2 rotated, 3 large fallback,
@@ -381,6 +513,19 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
                 end
             end
             ++i
+        end
+        // Optional bounded rebase: insufficient scratch simply keeps
+        // the exact existing composite/rotation path.
+        if @scratchExtent >= 144 && TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent) && TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @strips, @stripExtent)
+            i = 0
+            while @i < @parts
+                slot = TemporalTypedCausalCompositeSlot(@state, @i)
+                if TemporalTypedCausalCompositeRebaseSlot(@slot, @strips, @count, @stride, @residue, @scratch)
+                    call TemporalTypedCausalCompositeReduceRuns(@state)
+                    return 1
+                end
+                ++i
+            end
         end
         if @parts == 8
             if !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @strips, @stripExtent) || !TemporalTypedCausalCompositeSeal(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent)
