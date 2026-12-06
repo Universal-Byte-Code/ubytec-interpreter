@@ -1953,6 +1953,78 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             throw new InvalidOperationException("Publication resource limit reached.");
     }
 
+    private bool _regionalNopPublication;
+    internal int PublishedNopSegments { get; private set; }
+    internal long PublishedVirtualNops { get; private set; }
+    internal int StoredOrderReferences => _events.StoredReferences;
+
+    // Trusted experimental configuration, before any semantic admission.
+    // Sparse and Verify remain independent scalar publication oracles.
+    internal void EnableRegionalNopPublication()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (domain != PortableEventDomain.Semantic || _events.Count != 0)
+            throw new InvalidOperationException("Configure regional semantic publication before admission.");
+        _events.EnableSegments();
+        _regionalNopPublication = true;
+    }
+
+    // Only the trusted coordinator may supply this already certified NOP
+    // extent. This is a storage/admission primitive, not an instruction
+    // verifier or authority receipt. The caller must separately prove the
+    // live activation, static NOPs, observation boundary and fuel budget.
+    // Unsupported configurations fall back without modifying the ledger.
+    internal bool TryPublishNopInterval(PortableRuntimeEventId first, ulong firstRound,
+        PortableTypedActivationSite activation, int firstPc, int count)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_regionalNopPublication || _causal is not { } causal ||
+            _disableLocalCausalAdvance || _disableCausalPlanningFeedback ||
+            !_contextHeadCoordinates || _eagerOrderProjection || _eagerInstructionEvents ||
+            _individualInstructionRows || _secretPages is not null || _creation.ContainsKey(first.Context))
+            return false;
+        if (count is < 2 or > 256)
+            throw new ArgumentOutOfRangeException(nameof(count));
+        if (first.Context.Session != session || first.Context.Ordinal == 0)
+            throw new InvalidDataException("Foreign virtual instruction interval.");
+        RequireCapacity(count);
+        if (!_indices.TryGetValue(first.Context.Ordinal, out var index) ||
+            first.Sequence < 3)
+            return false;
+        var previous = new PortableRuntimeEventId(first.Context, (ulong)index.Count);
+        if (first.Sequence != checked(previous.Sequence + 1))
+            throw new InvalidDataException("Virtual instruction sequence is duplicated or has a gap.");
+        int start = _events.Count;
+        ulong firstCommit = (ulong)start + 1;
+        ulong previousCommit = (ulong)index.Last + 1;
+        if (!causal.TryPrepareLocalInterval(first, firstCommit, previous, previousCommit, count))
+            return false;
+        ulong logical = checked(index.CommittedLogicalTime + 1);
+        var segment = new PortableDeferredNopSegment(start, count, first, logical, firstRound,
+            activation, firstPc);
+        int nextSegments = checked(PublishedNopSegments + 1);
+        long nextVirtual = checked(PublishedVirtualNops + count);
+        // Close the scalar page even when the interval starts in its
+        // interior. No later scalar append may reuse that sealed page.
+        SealInstructionPage();
+        _instructionPage = null;
+        _instructionPageStart = -1;
+        _lastAffinePage = null;
+        _suggestedInstructionPeriod = 0;
+        _events.AddSegment(segment);
+        index.AppendContiguous(start, count);
+        index.CommittedLogicalTime = segment.LogicalTime(count - 1);
+        if (!_disableLastEventIdentity)
+        {
+            _lastContextOrdinal = first.Context.Ordinal;
+            _lastSequence = segment.Id(count - 1).Sequence;
+        }
+        causal.AppendLocalInterval(first, firstCommit, previous, previousCommit, count);
+        PublishedNopSegments = nextSegments;
+        PublishedVirtualNops = nextVirtual;
+        return true;
+    }
+
     // Only the coordinator's already-admitted public instruction path may
     // use this entrypoint. First-context creation, explicit policy edges
     // and eager differential mode use the ordinary semantic admission path.
