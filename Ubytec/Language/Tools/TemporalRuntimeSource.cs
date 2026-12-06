@@ -1,3 +1,6 @@
+using Ubytec.Language.AST;
+using Ubytec.Language.Portable;
+
 namespace Ubytec.Language.Tools;
 
 /// <summary>Composes the trusted temporal runtime source fragments into one source module.
@@ -40,5 +43,53 @@ public static class TemporalRuntimeSource
             source.AppendLine(string.Join('\n', lines[2..^1]));
         }
         return source.AppendLine("}").ToString().ReplaceLineEndings("\n");
+    }
+
+    // Explicit trusted-runtime build path only. Never use for guest PMF:
+    // private evaluator calls cannot observe the canonical helper's dead
+    // physical evaluation-stack bytes. Match the entire verified canonical
+    // function body against an independently compiled arithmetic reference,
+    // not the source name alone. All other functions retain normal lowering.
+    internal static PortableX64Compilation CompileWithAffineForm(ReadOnlySpan<byte> runtime, int functionIndex)
+    {
+        const string referenceSource = """
+            module (name:"affine_reference",version:"0.1",author:"Ubytec")
+            {
+                func TemporalTypedAffinePoweredFormNative(t_uint64 a,t_uint64 b,t_uint64 c,t_uint64 x,t_uint64 y) -> t_uint64
+                {
+                    return @a * @x + @b * @y + @c
+                }
+            }
+            """;
+        var reference = SourceCompiler.CompileSemantic(referenceSource, processImage: false);
+        byte[] referenceBytes = PortableModuleFormat.Encode(reference.Module,
+            contractManifest: null, includeIndexedExecutable: true, portableContracts: reference.PortableContracts,
+            executionProfile: PortableExecutionProfile.UnsafeCells, omitSyntaxTokens: true);
+        var expected = PortableX64Backend.Compile(referenceBytes);
+        var candidate = PortableX64Backend.Compile(runtime);
+        if (expected.FunctionLabels.Count != 1 || candidate.ImportLabels.Count != 0 ||
+            (uint)functionIndex >= (uint)candidate.FunctionLabels.Count)
+            throw new InvalidDataException("Invalid trusted affine helper image.");
+        static (int Start, int Length, string Normalized) Body(PortableX64Compilation compilation, int index)
+        {
+            string label = compilation.GetFunctionLabel(index);
+            string startMarker = "\n" + label + ":\n";
+            string endMarker = label + "__end:\n  mov rsp, rbp\n  pop rbp\n  ret\n";
+            int start = compilation.Assembly.IndexOf(startMarker, StringComparison.Ordinal);
+            if (start < 0) throw new InvalidDataException("Missing affine helper entry.");
+            start += startMarker.Length;
+            int end = compilation.Assembly.IndexOf(endMarker, start, StringComparison.Ordinal);
+            if (end < 0) throw new InvalidDataException("Missing affine helper epilogue.");
+            end += endMarker.Length;
+            return (start, end - start, compilation.Assembly[start..end].Replace(label, "__affine_form", StringComparison.Ordinal));
+        }
+        var actual = Body(candidate, functionIndex);
+        if (actual.Normalized != Body(expected, 0).Normalized)
+            throw new InvalidDataException("Affine helper differs from the verified arithmetic reference.");
+        return candidate with
+        {
+            Assembly = candidate.Assembly[..actual.Start] + PortableAffineX64Kernel.EmitDynamicFormBody()
+                + candidate.Assembly[(actual.Start + actual.Length)..]
+        };
     }
 }

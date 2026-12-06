@@ -29,6 +29,22 @@ internal readonly record struct PortableAffineX64Kernel(int Period, int Iteratio
         return asm.ToString().ReplaceLineEndings("\n");
     }
 
+    // Dynamic coefficient variant for the trusted, private UBC runtime
+    // helper. UBC pushes arguments a,b,c,x,y in that order. The return
+    // address is at rsp; the caller owns argument cleanup. No guest
+    // memory, temporal state or nonvolatile registers are accessed.
+    // Like EmitBody, low 64-bit IMUL implements multiplication in Z/2^64.
+    internal static string EmitDynamicFormBody() => """
+          ; certified affine dynamic form; trusted runtime helper
+          mov rax, [rsp + 40]
+          imul rax, [rsp + 16]
+          mov rdx, [rsp + 32]
+          imul rdx, [rsp + 8]
+          add rax, rdx
+          add rax, [rsp + 24]
+          ret
+        """ + "\n";
+
     private static void EmitForm(StringBuilder asm, string output, PortableAffinePair.Form form)
     {
         asm.AppendLine($"mov {output}, 0x{form.Constant:X16}");

@@ -4581,6 +4581,8 @@ public sealed partial class PortableSelfHostedTemporalTests
         var runtime = NativeRuntime.Value;
         int entry = runtime.AuthorityEntries["TemporalTypedAffinePairPowerApply"];
         int directPower = runtime.AuthorityEntries["TemporalTypedAffinePairMemoPowerDirect"];
+        int form = runtime.AuthorityEntries["TemporalTypedAffinePoweredForm"];
+        int nativeForm = runtime.AuthorityEntries["TemporalTypedAffinePoweredFormNative"];
         nint output = Marshal.AllocHGlobal(16);
         nint memo = Marshal.AllocHGlobal(25 * 8);
         try
@@ -4608,6 +4610,11 @@ public sealed partial class PortableSelfHostedTemporalTests
                     var power = map.Power(n);
                     var expected = power.Apply(x, y);
                     Assert.Equal(expected, (Read(0), Read(1)));
+                    ulong[] formArgs = [power.X.X, power.X.Y, power.X.Constant, x, y];
+                    Assert.Equal(expected.X, runtime.Image.Invoke(form, formArgs.AsSpan()));
+                    Assert.Equal(expected.X, runtime.Image.Invoke(nativeForm, formArgs.AsSpan()));
+                    formArgs[0] = power.Y.X; formArgs[1] = power.Y.Y; formArgs[2] = power.Y.Constant;
+                    Assert.Equal(expected.Y, runtime.Image.Invoke(nativeForm, formArgs.AsSpan()));
                     ulong[] directArgs = [a, b, c, d, e, f, n, Addr(memo)];
                     Assert.Equal(1UL, runtime.Image.Invoke(directPower, directArgs.AsSpan()));
                     ulong ReadMemo(int index) => unchecked((ulong)Marshal.ReadInt64(memo, index * 8));
@@ -4871,6 +4878,8 @@ public sealed partial class PortableSelfHostedTemporalTests
                     int fusedEntry = Entry("MediumExecuteAffinePairVirtualMemoFused");
                     int rootEntry = Entry("MediumExecuteAffinePairVirtualMemoRoot");
                     int directPowerEntry = Entry("MediumExecuteAffinePairVirtualMemoDirectPower");
+                    int formEntry = Entry("MediumExecuteAffinePairVirtualMemoForm");
+                    int nativeFormEntry = Entry("MediumExecuteAffinePairVirtualMemoNative");
                     int directEntry = Entry("MediumExecuteAffinePairVirtual");
                     int virtualMemoEntry = Entry("ScheduleMediumPagedVirtualMemo");
                     int publishEntry = Entry("ScheduleMediumPagedVirtualPublish");
@@ -4880,11 +4889,11 @@ public sealed partial class PortableSelfHostedTemporalTests
                     ulong[] cached = [.. direct, Addr(memo), 17UL];
                     output("native-pair-memo,mode,sample,turns,windows,first_schedule_ns,mean_hot_schedule_ns,total_ns_per_window,hits,power_hits");
                     for (int sample = -1; sample < 5; sample++)
-                    for (int variant = 0; variant < 10; variant++)
+                    for (int variant = 0; variant < 12; variant++)
                     {
-                        int mode = (variant + sample + 1) % 10;
-                        bool useMemo = mode is 1 or 2 or 3 or 5 or 6 or 7 or 8 or 9;
-                        bool usePower = mode is 2 or 3 or 5 or 6 or 7 or 8 or 9;
+                        int mode = (variant + sample + 1) % 12;
+                        bool useMemo = mode is not (0 or 4);
+                        bool usePower = mode is not (0 or 1 or 4);
                         ulong extent = usePower ? 25UL : 17UL;
                         cached[7] = extent;
                         Start(turns);
@@ -4906,6 +4915,8 @@ public sealed partial class PortableSelfHostedTemporalTests
                                 7 => Native(directPowerEntry, cached),
                                 8 => Native(virtualMemoEntry, virtualMemo),
                                 9 => Native(publishEntry, virtualMemo),
+                                10 => Native(formEntry, cached),
+                                11 => Native(nativeFormEntry, cached),
                                 _ => useMemo ? Native(mode == 3 ? fusedEntry : memoEntry, cached) : Native(directEntry, direct)
                             };
                             double scheduleNs = Ns(mark);
@@ -4927,7 +4938,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                         ulong powerHits = usePower ? Read(memo, 24) : 0;
                         if (usePower) Assert.Equal(windows - 2, powerHits);
                         if (sample >= 0)
-                            output(FormattableString.Invariant($"native-pair-memo,{(mode == 9 ? "scheduler-publish" : mode == 8 ? "scheduler-fast-catch" : mode == 7 ? "direct-power" : mode == 6 ? "root-fused" : mode == 5 ? "scheduler-memo" : mode == 4 ? "scheduler" : mode == 3 ? "fused" : mode == 2 ? "powered" : useMemo ? "cached" : "uncached")},{sample},{turns},{windows},{first:F1},{hot / (windows - 1):F1},{total / windows:F1},{Read(memo, 16)},{powerHits}"));
+                            output(FormattableString.Invariant($"native-pair-memo,{(mode == 11 ? "native-form" : mode == 10 ? "ubc-form" : mode == 9 ? "scheduler-publish" : mode == 8 ? "scheduler-fast-catch" : mode == 7 ? "direct-power" : mode == 6 ? "root-fused" : mode == 5 ? "scheduler-memo" : mode == 4 ? "scheduler" : mode == 3 ? "fused" : mode == 2 ? "powered" : useMemo ? "cached" : "uncached")},{sample},{turns},{windows},{first:F1},{hot / (windows - 1):F1},{total / windows:F1},{Read(memo, 16)},{powerHits}"));
                     }
                 }
 
@@ -5246,7 +5257,7 @@ public sealed partial class PortableSelfHostedTemporalTests
             foreach (int budget in new[] { 16, 16, 32 })
             {
                 long prior = 3 + consumed;
-                Assert.Equal(6L, Invoke("TemporalTypedMediumExecuteAffinePairVirtualMemoDirectPower",
+                Assert.Equal(6L, Invoke("TemporalTypedMediumExecuteAffinePairVirtualMemoNative",
                     Address(control), "20", prior.ToString(), budget.ToString(), Address(memoWindow), "234", Address(powerMemo), "25"));
                 Assert.Equal(consumed == 0 ? 0L : 1L, Marshal.ReadInt64(powerMemo, 24 * 8));
                 Assert.Equal((long)(budget / 8), Marshal.ReadInt64(powerMemo, 17 * 8));
@@ -12472,7 +12483,8 @@ public sealed partial class PortableSelfHostedTemporalTests
         // The immutable RX mapping is owned by this process-wide lazy fixture. Each call
         // retains the original caller-owned state and stack ABI. The OS retires the mapping
         // at test-host exit; no mutable session memory is stored in the image.
-        var native = PortableX64Backend.Compile(runtime);
+        var native = TemporalRuntimeSource.CompileWithAffineForm(runtime, Entry("TemporalTypedAffinePoweredFormNative"));
+        Assert.Contains("; certified affine dynamic form; trusted runtime helper", native.Assembly);
         return new RuntimeCompilation(new NativeStack.Resident(native, minimalAssemblyOptimization: true), Entry("TemporalRun"), Entry("TemporalRunModule"), Entry("TemporalAdmit"), authorityEntries);
     });
 

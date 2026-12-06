@@ -1632,6 +1632,36 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return TemporalTypedMediumExecuteAffinePairCycleCore(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 1, @memo, @memoExtent, 3)
     }
 
+    // Private arithmetic helpers, reachable only after the same
+    // certified recurrence, live-value and output-admission checks.
+    // The trusted runtime build may specialize the Native copy.
+    func TemporalTypedAffinePoweredForm(t_uint64 a,t_uint64 b,t_uint64 c,t_uint64 x,t_uint64 y) -> t_uint64
+    {
+        return @a * @x + @b * @y + @c
+    }
+
+    func TemporalTypedAffinePoweredFormNative(t_uint64 a,t_uint64 b,t_uint64 c,t_uint64 x,t_uint64 y) -> t_uint64
+    {
+        return @a * @x + @b * @y + @c
+    }
+
+    // Matched UBC/x64 A/B entry points: same calls, guards and journal.
+    func TemporalTypedMediumExecuteAffinePairVirtualMemoForm(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent,t_uint64 memo,t_uint64 memoExtent) -> t_uint64
+    {
+        if @memoExtent != 25 || !TemporalTypedVectorExtent(@memo, @memoExtent)
+            return 0
+        end
+        return TemporalTypedMediumExecuteAffinePairCycleCore(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 1, @memo, @memoExtent, 4)
+    }
+
+    func TemporalTypedMediumExecuteAffinePairVirtualMemoNative(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent,t_uint64 memo,t_uint64 memoExtent) -> t_uint64
+    {
+        if @memoExtent != 25 || !TemporalTypedVectorExtent(@memo, @memoExtent)
+            return 0
+        end
+        return TemporalTypedMediumExecuteAffinePairCycleCore(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 1, @memo, @memoExtent, 5)
+    }
+
     // Equivalent to two JournalDisjoint predicates on the same range.
     // Preserve subtraction-based comparisons (including zero rejection)
     // and the existing cell-count arithmetic. No pointer dereferences.
@@ -1838,7 +1868,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                     return 0
                 end
                 hit = 1
-                if @fused != 3
+                if @fused < 3
                     a = TemporalCellGet(@memo, 10)
                     b = TemporalCellGet(@memo, 11)
                     c = TemporalCellGet(@memo, 12)
@@ -1869,7 +1899,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         // result to the same unpublished scratch window.
         if @memoExtent == 25
             if !@hit || TemporalCellGet(@memo, 17) != @repetitions
-                if @fused == 3
+                if @fused >= 3
                     if @hit
                         a = TemporalCellGet(@memo, 10)
                         b = TemporalCellGet(@memo, 11)
@@ -1893,8 +1923,18 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             end
             t_uint64 x = TemporalCellGet(@values, @height - 1)
             t_uint64 y = TemporalCellGet(@values, @height)
-            call TemporalCellSet(@window, 0, TemporalCellGet(@memo, 18) * @x + TemporalCellGet(@memo, 19) * @y + TemporalCellGet(@memo, 20))
-            call TemporalCellSet(@window, 1, TemporalCellGet(@memo, 21) * @x + TemporalCellGet(@memo, 22) * @y + TemporalCellGet(@memo, 23))
+            if @fused == 5
+                call TemporalCellSet(@window, 0, TemporalTypedAffinePoweredFormNative(TemporalCellGet(@memo, 18), TemporalCellGet(@memo, 19), TemporalCellGet(@memo, 20), @x, @y))
+                call TemporalCellSet(@window, 1, TemporalTypedAffinePoweredFormNative(TemporalCellGet(@memo, 21), TemporalCellGet(@memo, 22), TemporalCellGet(@memo, 23), @x, @y))
+            else
+                if @fused == 4
+                    call TemporalCellSet(@window, 0, TemporalTypedAffinePoweredForm(TemporalCellGet(@memo, 18), TemporalCellGet(@memo, 19), TemporalCellGet(@memo, 20), @x, @y))
+                    call TemporalCellSet(@window, 1, TemporalTypedAffinePoweredForm(TemporalCellGet(@memo, 21), TemporalCellGet(@memo, 22), TemporalCellGet(@memo, 23), @x, @y))
+                else
+                    call TemporalCellSet(@window, 0, TemporalCellGet(@memo, 18) * @x + TemporalCellGet(@memo, 19) * @y + TemporalCellGet(@memo, 20))
+                    call TemporalCellSet(@window, 1, TemporalCellGet(@memo, 21) * @x + TemporalCellGet(@memo, 22) * @y + TemporalCellGet(@memo, 23))
+                end
+            end
         else
             if !TemporalTypedAffinePairPowerApply(@a, @b, @c, @d, @e, @f, TemporalCellGet(@values, @height - 1), TemporalCellGet(@values, @height), @repetitions, @window, 2)
                 return 0
