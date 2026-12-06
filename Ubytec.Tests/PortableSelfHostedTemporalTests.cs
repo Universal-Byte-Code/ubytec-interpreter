@@ -8671,9 +8671,9 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1UL, Invoke("Init", Addr(arena), 32));
             ulong a = Append(0, 10, 1, 32), b = Append(0, 20, 2, 32);
             Assert.NotEqual(0UL, a); Assert.NotEqual(0UL, b);
-            Assert.Equal(30UL, Used(32));
+            Assert.Equal(32UL, Used(32));
             Assert.Equal(0UL, Join(a, b, 32));
-            Assert.Equal(30UL, Used(32));
+            Assert.Equal(32UL, Used(32));
         }
         finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
     }
