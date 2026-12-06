@@ -59,6 +59,8 @@ internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exce
     internal long VirtualNopIntervals { get; init; }
     internal long VirtualScalarInstructions { get; init; }
     internal long VirtualScalarIntervals { get; init; }
+    internal long RegionalCertificateHits { get; init; }
+    internal long RegionalCertificateMisses { get; init; }
     internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
     internal IReadOnlyList<PortableLifecycleEvent> Activations { get; init; } = [];
 }
@@ -90,7 +92,7 @@ internal static class PortableTypedTemporal
         bool unchangedLocalStack = true, bool localStackSuffix = true,
         bool bindingStackSuffix = true, bool extendedStackSuffix = true, bool localStackRotation = true,
         bool indexedStackEdits = true, bool publicSmallIntegerMemo = false,
-        bool inlineOperandStack = false, bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = true, bool fusedPredecessorRead = true, bool generalPredecessorReuse = true, bool lastEventIdentity = true, bool contextHeadCoordinates = true, bool generalContextHead = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false, bool regionalNopExecution = false, bool regionalNopPublication = false, bool regionalScalarPublication = false)
+        bool inlineOperandStack = false, bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = true, bool fusedPredecessorRead = true, bool generalPredecessorReuse = true, bool lastEventIdentity = true, bool contextHeadCoordinates = true, bool generalContextHead = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false, bool regionalNopExecution = false, bool regionalNopPublication = false, bool regionalScalarPublication = false, bool regionalCertificates = false)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -148,7 +150,7 @@ internal static class PortableTypedTemporal
             publicSmallIntegerMemo: publicSmallIntegerMemo, inlineOperandStack: inlineOperandStack,
             inlineMaterializationElision: inlineMaterializationElision, directLocalCommit: directLocalCommit, directOrdinaryCommit: directOrdinaryCommit, structuralCommitQueries: structuralCommitQueries, certifiedRegionAdmission: certifiedRegionAdmission, certifiedRegionContinuation: certifiedRegionContinuation, directRegionEventIdentity: directRegionEventIdentity, prevalidatedLocalCommit: prevalidatedLocalCommit,
             regionalNopExecution: regionalNopExecution, regionalNopPublication: regionalNopPublication,
-            regionalScalarPublication: regionalScalarPublication);
+            regionalScalarPublication: regionalScalarPublication, regionalCertificates: regionalCertificates);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -454,7 +456,7 @@ internal static class PortableTypedTemporal
         bool publicBooleanMemo = false, bool swapLocalScratch = false, bool unchangedLocalStack = false, bool localStackSuffix = false,
         bool bindingStackSuffix = false, bool extendedStackSuffix = false, bool localStackRotation = false,
         bool indexedStackEdits = false, bool publicSmallIntegerMemo = false, bool inlineOperandStack = false,
-        bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false, bool regionalNopExecution = false, bool regionalNopPublication = false, bool regionalScalarPublication = false)
+        bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false, bool regionalNopExecution = false, bool regionalNopPublication = false, bool regionalScalarPublication = false, bool regionalCertificates = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -595,7 +597,7 @@ internal static class PortableTypedTemporal
                 !ownedAdmission && linked is null && persistent is null && runtimeAuthority is null &&
                 grants.Length == 0 && admittedMedia.Length == 0 && aggregates.Length == 0 &&
                 valuePipes.Length == 0
-                ? state => state.TryRunNopRegion(regionalNopPublication || regionalScalarPublication, regionalScalarPublication) : null);
+                ? state => state.TryRunNopRegion(regionalNopPublication || regionalScalarPublication, regionalScalarPublication, regionalCertificates) : null);
     }
 
     private sealed class Frame(int function, IReadOnlyList<Operand> arguments, bool memoizeDesignations, bool swapLocalScratch) : RuntimeFrame<int, Operand>(function, arguments, reuseManagedScratch: true, swapLocalScratch: swapLocalScratch)
@@ -633,12 +635,12 @@ internal static class PortableTypedTemporal
             PrepareUnchangedLocalWorkspace(nextPc);
 
         internal (LocalWorkspaceReceipt Receipt, bool Result) PrepareScalarInterval(
-            PortableTypedRegionPlan regions, int count, int maxStack) =>
-            PrepareLocalWorkspace<(PortableTypedRegionPlan Plan, int Pc, int Count, int Limit), bool>(
-                (regions, Pc, count, maxStack), static (state, stack) =>
+            PortableTypedRegionPlan regions, int count, int maxStack, bool certified) =>
+            PrepareLocalWorkspace<(PortableTypedRegionPlan Plan, int Pc, int Count, int Limit, bool Certified), bool>(
+                (regions, Pc, count, maxStack, certified), static (state, stack) =>
                 {
                     bool accepted = state.Plan.TryApplyPublicScalarInterval(
-                        state.Pc, state.Count, stack, state.Limit);
+                        state.Pc, state.Count, stack, state.Limit, state.Certified);
                     return (accepted ? state.Pc + state.Count : state.Pc, accepted);
                 });
 
@@ -966,6 +968,8 @@ internal static class PortableTypedTemporal
                 VirtualNopIntervals = virtualNopIntervals,
                 VirtualScalarInstructions = virtualScalarInstructions,
                 VirtualScalarIntervals = virtualScalarIntervals,
+                RegionalCertificateHits = coordinator.Identity.RegionalCertificateHits,
+                RegionalCertificateMisses = coordinator.Identity.RegionalCertificateMisses,
                 Residences = dispatch.Residences,
                 Activations = Array.AsReadOnly(activations.ToArray())
             };
@@ -1012,7 +1016,7 @@ internal static class PortableTypedTemporal
         // prerequisites. Existing hot continuation proves the live frame,
         // lexical path and execution phase; neither historical heat nor a
         // region alone authorizes skipping a logical round.
-        internal bool TryRunNopRegion(bool publishVirtual, bool publishScalar)
+        internal bool TryRunNopRegion(bool publishVirtual, bool publishScalar, bool certified)
         {
             if (fuel < 2 || fault is not null || !dispatch.UnchangedLocalStack ||
                 !dispatch.FastLocalCommit || !TryHotContinuation() || hotFrame is not { } frame ||
@@ -1021,10 +1025,11 @@ internal static class PortableTypedTemporal
             int startPc = frame.Pc;
             var activation = frame.Live;
             int budget = coordinator.GetExclusiveTypedRegionBudget(context, 256, fuel);
-            int length = regions.GetCanonicalNopPrefix(startPc, budget);
+            var extents = certified ? regions.GetCertifiedPrefixes(startPc, budget) : default;
+            int length = certified ? extents.Nop : regions.GetCanonicalNopPrefix(startPc, budget);
             if (publishScalar)
             {
-                int mixed = regions.GetPublicScalarPrefix(startPc, budget);
+                int mixed = certified ? extents.Scalar : regions.GetPublicScalarPrefix(startPc, budget);
                 if (mixed >= 2 && mixed > length)
                 {
                     // Speculation never publishes or touches live operands.
@@ -1033,7 +1038,7 @@ internal static class PortableTypedTemporal
                     bool prepared = false;
                     try
                     {
-                        (receipt, prepared) = frame.PrepareScalarInterval(regions, mixed, maxStack);
+                        (receipt, prepared) = frame.PrepareScalarInterval(regions, mixed, maxStack, certified);
                     }
                     catch (Exception error) when (error is SyntaxException or InvalidDataException)
                     {
@@ -1042,7 +1047,7 @@ internal static class PortableTypedTemporal
                     if (prepared)
                     {
                         frame.ValidateLocalWorkspace(receipt);
-                        int admitted = coordinator.TryCommitExclusiveLocalInterval(activation, regions, startPc, mixed, fuel);
+                        int admitted = coordinator.TryCommitExclusiveLocalInterval(activation, regions, startPc, mixed, fuel, certified ? regions : null);
                         if (admitted != 0)
                         {
                             if (admitted != mixed)
@@ -1069,7 +1074,7 @@ internal static class PortableTypedTemporal
                 // change between this preparation and synchronous admission.
                 var receipt = frame.PrepareNopInterval(checked(startPc + length));
                 frame.ValidateLocalWorkspace(receipt);
-                int admitted = coordinator.TryCommitExclusiveNopInterval(activation, startPc, length, fuel);
+                int admitted = coordinator.TryCommitExclusiveNopInterval(activation, startPc, length, fuel, certified ? regions : null);
                 if (admitted != 0)
                 {
                     if (admitted != length)

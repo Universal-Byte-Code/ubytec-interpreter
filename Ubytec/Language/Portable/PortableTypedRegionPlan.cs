@@ -195,6 +195,22 @@ internal sealed class PortableTypedRegionPlan
         return length;
     }
 
+    // Bounded, session-plan-local memo. Its keys contain the exact PC,
+    // and its values contain static extents only, never execution state.
+    private const int RegionalExtentSlots = 32;
+    private readonly record struct RegionalExtent(int Pc, int Nop, int Scalar, bool Present);
+    private RegionalExtent[]? regionalExtents;
+    internal (int Nop, int Scalar) GetCertifiedPrefixes(int pc, int budget)
+    {
+        if (budget < 0) throw new ArgumentOutOfRangeException(nameof(budget));
+        if (budget == 0) return default;
+        var entries = regionalExtents ??= new RegionalExtent[RegionalExtentSlots];
+        ref var entry = ref entries[(int)((uint)pc % RegionalExtentSlots)];
+        if (!entry.Present || entry.Pc != pc)
+            entry = new(pc, GetCanonicalNopPrefix(pc, 256), GetPublicScalarPrefix(pc, 256), true);
+        return (Math.Min(budget, entry.Nop), Math.Min(budget, entry.Scalar));
+    }
+
     private static class RegionalOpcodes
     {
         internal static readonly string Nop = Convert.ToHexString(
@@ -222,9 +238,9 @@ internal sealed class PortableTypedRegionPlan
     // Work only on the adapter's generation-guarded private stack. A failed
     // guard discards the entire proposal; an ordinary turn then establishes
     // the precise first fault and its individual publication boundary.
-    internal bool TryApplyPublicScalarInterval(int pc, int count, List<Operand> stack, int maxStack)
+    internal bool TryApplyPublicScalarInterval(int pc, int count, List<Operand> stack, int maxStack, bool certified = false)
     {
-        if (count < 2 || GetPublicScalarPrefix(pc, count) != count || stack.Count > maxStack)
+        if (count < 2 || (certified ? GetCertifiedPrefixes(pc, count).Scalar : GetPublicScalarPrefix(pc, count)) != count || stack.Count > maxStack)
             return false;
         for (int i = 0; i < count; ++i)
         {

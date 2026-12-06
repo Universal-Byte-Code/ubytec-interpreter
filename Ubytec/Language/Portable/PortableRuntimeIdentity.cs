@@ -121,11 +121,21 @@ public sealed class PortableRuntimeIdentity
         string[][]? TypedOpcodes = null)
     {
         internal bool ManagedSource => SourceStatementCounts is not null;
+        // A resident-specific cache survives activation changes but never
+        // confers activation authority. Exact plan and function guards
+        // prevent hits from merely similar opcode shapes.
+        internal RegionalIdentityCertificate[]? RegionalCertificates;
 
         internal bool TryFind(uint function, uint offset, out PortableInstructionOccurrence occurrence) =>
             Guarded is not null ? Guarded.TryFind(function, offset, out occurrence) :
                 Sites!.TryGetValue((function, offset), out occurrence);
     }
+    private const int RegionalIdentitySlots = 32;
+    private readonly record struct RegionalIdentityCertificate(PortableTypedRegionPlan Plan,
+        uint Function, int Pc, bool Scalar, int Length);
+    internal long RegionalCertificateHits { get; private set; }
+    internal long RegionalCertificateMisses { get; private set; }
+
     private sealed record Activation(PortableActivationId Id, PortableLoadedInstanceId Instance, uint Function)
     {
         // Private, activation-local cache. Neither static opcode metadata nor
@@ -350,6 +360,47 @@ public sealed class PortableRuntimeIdentity
         _ = checked(previous + (ulong)count);
         first = new(activation.Context, checked(previous + 1));
         regionOpcodes = opcodes.AsMemory(pc, count);
+        return site;
+    }
+
+    // Certify a bounded static extent once per exact resident function,
+    // plan object and starting PC. Shorter fuel/observation cuts reuse the
+    // proof, but always reserve fresh local identities and recheck activation.
+    internal PortableTypedActivationSite PreviewTypedCertifiedInterval(PortableActivationId activation,
+        PortableTypedRegionPlan plan, int pc, int count, bool scalar,
+        out PortableRuntimeEventId first, out ReadOnlyMemory<string> regionOpcodes)
+    {
+        var active = RequireCurrentTyped(activation);
+        var loaded = Instance(active.Instance);
+        var site = TypedSite(active, loaded);
+        var opcodes = loaded.TypedOpcodes![active.Function];
+        if (count is < 2 or > 256 || pc < 0 || count > opcodes.Length - pc)
+            throw new InvalidDataException("Invalid certified instruction interval.");
+        var entries = loaded.RegionalCertificates ??= new RegionalIdentityCertificate[RegionalIdentitySlots];
+        uint hash = unchecked((uint)pc * 2654435761U ^ active.Function * 2246822519U ^ (scalar ? 1U : 0U));
+        ref var entry = ref entries[(int)(hash % RegionalIdentitySlots)];
+        if (ReferenceEquals(entry.Plan, plan) && entry.Function == active.Function &&
+            entry.Pc == pc && entry.Scalar == scalar && entry.Length >= count)
+        {
+            RegionalCertificateHits++;
+        }
+        else
+        {
+            var extents = plan.GetCertifiedPrefixes(pc, 256);
+            int length = scalar ? extents.Scalar : extents.Nop;
+            if (length < count || length > opcodes.Length - pc)
+                throw new InvalidDataException("Invalid certified region extent.");
+            for (int i = 0; i < length; ++i)
+                if (scalar ? !plan.MatchesPublicScalarOpcode(pc + i, opcodes[pc + i]) :
+                    opcodes[pc + i] != CanonicalNopOpcode)
+                    throw new InvalidDataException("Certified regional opcode differs from resident identity.");
+            entry = new(plan, active.Function, pc, scalar, length);
+            RegionalCertificateMisses++;
+        }
+        ulong previous = GetContext(activation.Context).LastEvent;
+        _ = checked(previous + (ulong)count);
+        first = new(activation.Context, checked(previous + 1));
+        regionOpcodes = scalar ? opcodes.AsMemory(pc, count) : default;
         return site;
     }
 
