@@ -294,6 +294,46 @@ public sealed partial class PortableSelfHostedTemporalTests
                             output(FormattableString.Invariant($"native-history-certified-publication,{events},{sample},{publishNs:F1},{publishNs / (events - 1):F6}"));
                     }
 
+                    // The coordinator-proved periodic extent benchmark
+                    // measures publication only, not instruction execution.
+                    if ((mode == "periodic" && pattern == "ring") ||
+                        (mode == "adaptive" && pattern is "ring" or "unequal"))
+                    {
+                        const int seed = 12;
+                        Assert.Equal(1UL, runtime.Image.Invoke(Entry(initName), init.AsSpan()));
+                        ulong[] initial = (ulong[])batch.Clone();
+                        initial[5] = seed * 39; initial[6] = seed;
+                        Assert.Equal((ulong)seed, runtime.Image.Invoke(batchEntry, initial.AsSpan()));
+                        ulong descriptors = Read(owner, 866);
+                        int tail = mode == "adaptive" ? 867 + (int)(descriptors - 1) * 5 :
+                            868 + (int)(descriptors - 1) * period * 4;
+                        ulong first = Read(owner, tail + 3);
+                        if (mode == "adaptive")
+                        {
+                            ulong meta = Read(owner, tail + 4);
+                            Assert.Equal((ulong)period, meta & 31);
+                            first -= (meta / 32) & 15;
+                        }
+                        ulong[] extentArgs = [Addr(owner), (ulong)ownerCells, Addr(arena), (ulong)arenaCells,
+                            seed, first, period, (ulong)(events - seed)];
+                        int publishEntry = Entry("MediumCausalPeriodicPublishExtent");
+                        start = Stopwatch.GetTimestamp();
+                        ulong published = runtime.Image.Invoke(publishEntry, extentArgs.AsSpan());
+                        double publishNs = Elapsed(start, 1);
+                        Assert.Equal((ulong)(events - seed), published);
+                        Assert.Equal((ulong)events, Read(owner, 2));
+                        Assert.Equal(descriptors, Read(owner, 866));
+                        Assert.Equal(2UL, Read(arena, 1));
+                        for (int i = 1; i <= events; i++)
+                        for (int d = 1; d <= dimensions; d++)
+                        {
+                            counter[4] = (ulong)i; counter[5] = (ulong)d;
+                            Assert.Equal(expected[i, d], runtime.Image.Invoke(counterEntry, counter.AsSpan()));
+                        }
+                        if (sample >= 0)
+                            output(FormattableString.Invariant($"native-history-periodic-publication,{pattern},{events},{mode},{sample},{publishNs:F1},{publishNs / (events - seed):F6}"));
+                    }
+
                     // Isolated adaptive detector: the private action only stages scratch.
                     // Compare a two-cycle hit and a cold miss on the identical five-row
                     // independent ring prefix, not a repeatedly mutated published state.
@@ -629,6 +669,101 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Assert.Equal(ulong.MaxValue, Read(owner, 2));
                 Assert.Equal(1UL, Read(owner, 866));
                 Assert.Equal(2UL, Read(arena, 1));
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(scratch); Marshal.FreeHGlobal(rows);
+            Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(owner);
+        }
+    }
+
+    [Fact]
+    public void NativeCertifiedPeriodicExtentProvesPhaseTransitionsWithoutRows()
+    {
+        const int seed = 12, ownerCells = 2048, extent = 8192, scratchCells = 512;
+        var runtime = NativeRuntime.Value;
+        ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+        ulong Invoke(string name, params ulong[] args) =>
+            runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTyped" + name], args.AsSpan());
+        ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+        void Put(nint p, int i, ulong value) => Marshal.WriteInt64(p, i * 8, unchecked((long)value));
+        nint owner = 0, arena = 0, rows = 0, scratch = 0;
+        try
+        {
+            owner = Marshal.AllocHGlobal(ownerCells * 8);
+            arena = Marshal.AllocHGlobal(extent * 8);
+            rows = Marshal.AllocHGlobal(seed * 39 * 8);
+            scratch = Marshal.AllocHGlobal(scratchCells * 8);
+            foreach (bool adaptive in new[] { false, true })
+            {
+                string init = adaptive ? "MediumCausalCompactAdaptiveInit" : "MediumCausalCompactPeriodicInit";
+                int Context(int i) => adaptive ? (i % 3 == 2 ? 2 : 1) : i % 3 + 1;
+                void Init()
+                {
+                    ulong[] args = [Addr(owner), ownerCells, Addr(arena), extent, 32, 3];
+                    if (!adaptive) args = [.. args, 3UL];
+                    Assert.Equal(1UL, Invoke(init, args));
+                    Assert.Equal((ulong)seed, Invoke("MediumCausalProjectBatch", Addr(owner), ownerCells,
+                        Addr(arena), extent, Addr(rows), seed * 39, seed, Addr(scratch), scratchCells, 0));
+                }
+                ulong Publish(ulong ordinal, ulong first, ulong period, ulong count) =>
+                    Invoke("MediumCausalPeriodicPublishExtent", Addr(owner), ownerCells, Addr(arena), extent,
+                        ordinal, first, period, count);
+                ulong Counter(ulong ordinal, ulong context) => Invoke("MediumCausalCompactCounter",
+                    Addr(owner), ownerCells, Addr(arena), extent, ordinal, context, Addr(scratch), scratchCells);
+                var heads = new int[4]; var ticks = new int[4];
+                for (int i = 0; i < seed * 39; i++) Put(rows, i, 0);
+                for (int i = 0; i < seed; i++)
+                {
+                    int d = Context(i), at = i * 39;
+                    Put(rows, at + 1, (ulong)d); Put(rows, at + 2, (ulong)++ticks[d]);
+                    Put(rows, at + 3, (ulong)i + 1); Put(rows, at + 4, (ulong)i + 1);
+                    Put(rows, at + 13, (ulong)heads[d]); heads[d] = i + 1;
+                }
+                Init();
+                ulong descriptorCount = Read(owner, 866), used = Read(arena, 1);
+                int tail = adaptive ? 867 + (int)(descriptorCount - 1) * 5 : 868 + (int)(descriptorCount - 1) * 12;
+                ulong first = Read(owner, tail + 3);
+                if (adaptive)
+                {
+                    ulong meta = Read(owner, tail + 4);
+                    Assert.Equal(3UL, meta & 31);
+                    first -= (meta / 32) & 15;
+                }
+                Assert.Equal(2UL, used);
+                foreach (var bad in new (ulong Ordinal, ulong First, ulong Period, ulong Count)[]
+                    { (seed - 1, first, 3, 1), (seed, first + 1, 3, 1),
+                      (seed, first, 2, 1), (seed, first, 3, 0), (seed, first, 3, ulong.MaxValue) })
+                {
+                    Assert.Equal(0UL, Publish(bad.Ordinal, bad.First, bad.Period, bad.Count));
+                    Assert.Equal((ulong)seed, Read(owner, 2));
+                }
+                for (int count = 1; count <= 36; count++)
+                {
+                    Init();
+                    Assert.Equal((ulong)count, Publish(seed, first, 3, (ulong)count));
+                    Assert.Equal((ulong)(seed + count), Read(owner, 2));
+                    Assert.Equal(descriptorCount, Read(owner, 866));
+                    Assert.Equal(used, Read(arena, 1));
+                    Array.Clear(ticks);
+                    for (int i = 0; i < seed + count; i++)
+                    {
+                        int d = Context(i); ticks[d]++;
+                        for (int k = 1; k <= 3; k++)
+                            Assert.Equal(k == d ? (ulong)ticks[k] : 0UL, Counter((ulong)i + 1, (ulong)k));
+                    }
+                }
+                Init();
+                const ulong large = 1_000_000_000;
+                Assert.Equal(large, Publish(seed, first, 3, large));
+                ulong last = seed + large;
+                int context = Context((int)(last - 1));
+                ulong expected = adaptive ? (context == 1 ? last / 3 * 2 + last % 3 : last / 3) : (last + 2) / 3;
+                Assert.Equal(expected, Counter(last, (ulong)context));
+                Assert.Equal(descriptorCount, Read(owner, 866));
+                Assert.Equal(used, Read(arena, 1));
+                Assert.Equal(0UL, Publish(seed, first, 3, 1));
             }
         }
         finally

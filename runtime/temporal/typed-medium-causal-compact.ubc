@@ -682,6 +682,93 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         return @count
     }
 
+    // Private symbolic continuation of an already admitted periodic tail.
+    // The exclusive coordinator must certify the occurrence schedule and
+    // absence of new remote edges. This bounded proof checks that the
+    // stored phase geometry can actually generate that local history.
+    // No instruction, fuel, observation or durability decision is made here.
+    func TemporalTypedMediumCausalPeriodicPublishExtent(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 expectedFirst,t_uint64 expectedPeriod,t_uint64 count) -> t_uint64
+    {
+        local
+        {
+            t_uint64 item 0 t_uint64 first 0 t_uint64 period 0 t_uint64 adaptive 0 t_uint64 meta 0
+            t_uint64 i 0 t_uint64 ordinal 0 t_uint64 phase 0 t_uint64 prior 0 t_uint64 distance 0
+            t_uint64 previous 0 t_uint64 increment 0 t_uint64 priorIncrement 0
+            t_uint64 tickValue 0 t_uint64 oldTick 0 t_uint64 cycles 0 t_uint64 finalOrdinal 0
+        }
+        if @count == 0 || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent)
+            return 0
+        end
+        adaptive = TemporalTypedMediumCausalCompactIsAdaptive(@owner)
+        if (!@adaptive && !TemporalTypedMediumCausalCompactIsPeriodic(@owner)) || TemporalCellGet(@owner, 866) == 0 || @expectedOrdinal == 0 || TemporalCellGet(@owner, 2) != @expectedOrdinal || @count > 0xFFFF_FFFF_FFFF_FFFF - @expectedOrdinal
+            return 0
+        end
+        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1)
+        first = TemporalCellGet(@item, 3)
+        if @adaptive
+            meta = TemporalCellGet(@item, 4)
+            period = @meta & 31
+            if @period < 2 || @period > 16 || @first <= ((@meta / 32) & 15)
+                return 0
+            end
+            first = @first - ((@meta / 32) & 15)
+        else
+            period = TemporalCellGet(@owner, 867)
+        end
+        if @first == 0 || @first != @expectedFirst || @period != @expectedPeriod || @first > @expectedOrdinal || @expectedOrdinal - @first < @period - 1
+            return 0
+        end
+        finalOrdinal = @expectedOrdinal + @count
+        // At most one cycle of phases. For each phase, find the preceding
+        // occurrence of its context, then verify its base and tick law.
+        // Equal increments and the first exact transition prove every
+        // later transition. Check the last occurrence for overflow.
+        while @i < @period && @i < @count
+            ordinal = @expectedOrdinal + @i + 1
+            phase = TemporalTypedMediumCausalCompactPhase(@owner, @item, @ordinal)
+            distance = 1
+            while @distance <= @period
+                prior = @ordinal - @distance
+                previous = TemporalTypedMediumCausalCompactPhase(@owner, @item, @prior)
+                if TemporalCellGet(@previous, 1) == TemporalCellGet(@phase, 1)
+                    break
+                end
+                ++distance
+            end
+            if @distance > @period || TemporalCellGet(@phase, 1) == 0 || TemporalCellGet(@previous, 0) != TemporalCellGet(@phase, 0)
+                return 0
+            end
+            increment = 1
+            priorIncrement = 1
+            if @adaptive
+                increment = TemporalCellGet(@phase, 4) / 512 + 1
+                priorIncrement = TemporalCellGet(@previous, 4) / 512 + 1
+            end
+            if @increment != @priorIncrement || @increment > @period
+                return 0
+            end
+            tickValue = TemporalCellGet(@phase, 2)
+            cycles = (@finalOrdinal - (@finalOrdinal - @ordinal) % @period - TemporalCellGet(@phase, 3)) / @period
+            if @tickValue == 0 || @cycles > (0xFFFF_FFFF_FFFF_FFFF - @tickValue) / @increment
+                return 0
+            end
+            cycles = (@ordinal - TemporalCellGet(@phase, 3)) / @period
+            tickValue = @tickValue + @cycles * @increment
+            oldTick = TemporalCellGet(@previous, 2)
+            cycles = (@prior - TemporalCellGet(@previous, 3)) / @period
+            if @oldTick == 0 || @cycles > (0xFFFF_FFFF_FFFF_FFFF - @oldTick) / @priorIncrement
+                return 0
+            end
+            oldTick = @oldTick + @cycles * @priorIncrement
+            if @oldTick == 0xFFFF_FFFF_FFFF_FFFF || @tickValue != @oldTick + 1
+                return 0
+            end
+            ++i
+        end
+        call TemporalCellSet(@owner, 2, @finalOrdinal)
+        return @count
+    }
+
     // Admit the longest exact unit-affine continuation of the current
     // tail. Every input row is authenticated by the private caller; this
     // proves the causal shape, not instruction execution or durability.
