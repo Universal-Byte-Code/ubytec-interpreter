@@ -664,3 +664,18 @@ binary-search the selected phase without reconstructing the row.
 This subset requires a constant positive strip count across phases;
 empty and variable-width phases, residuals, and VBPB/VBP8 wire formats
 remain unported. No scheduler admission or archive ownership is implied.
+
+## SH-C2a: symbolic lattice surface algebra
+
+A private immutable symbolic surface contains stride, residue and run
+count followed by canonical quotient strips. Dimension coordinates are
+checked against the full u64 domain before use. Point queries normalize
+exactly and binary-search the quotient. Coverage projects available
+intervals onto the requested lattice; singleton queries and exact
+divisibility prove containment without lane expansion. Same-lattice
+joins reuse the strip sweep. Different lattices can be joined directly
+when one covers the other or two disjoint constant runs exactly fill a
+common GCD lattice; cardinality minus one handles the full 2^64 domain.
+Other joins return zero without modifying the output, requiring an exact
+composite or radix fallback. This is a conservative subset of the
+managed symbolic operations, not a complete hierarchical index.

@@ -8543,6 +8543,83 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeSymbolicLatticeJoinsAndCoverageMatchManagedExactCounters()
+    {
+        const int extent = 64;
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc() { nint p=Marshal.AllocHGlobal(extent*8);buffers.Add(p);return p; }
+        try
+        {
+            nint a=Alloc(),b=Alloc(),result=Alloc();
+            ulong Addr(nint p)=>unchecked((ulong)(nuint)p);
+            void Write(nint p,int i,ulong v)=>Marshal.WriteInt64(p,i*8,unchecked((long)v));
+            ulong Read(nint p,int i)=>unchecked((ulong)Marshal.ReadInt64(p,i*8));
+            ulong Invoke(string name,params ulong[] args)=>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausalLattice"+name],args.AsSpan());
+            var session=Guid.NewGuid();
+            PortableSymbolicCausalBoundary Put(nint p,ulong stride,ulong residue,
+                params PortableCausalBoundary.UniformInterval[] runs)
+            {
+                Write(p,0,stride);Write(p,1,residue);Write(p,2,(ulong)runs.Length);
+                for(int i=0;i<runs.Length;i++)
+                {
+                    Write(p,3+i*3,(ulong)runs[i].Start);
+                    Write(p,4+i*3,(ulong)(runs[i].End-1));
+                    Write(p,5+i*3,runs[i].Counter);
+                }
+                Assert.Equal(1UL,Invoke("Validate",Addr(p),extent));
+                return PortableSymbolicCausalBoundary.Create(session,stride,residue,runs);
+            }
+            void Check(PortableSymbolicCausalBoundary lhs,PortableSymbolicCausalBoundary rhs,
+                ulong[] dimensions,bool requireJoin)
+            {
+                ulong[] args=[Addr(a),extent,Addr(b),extent];
+                bool covers=dimensions.All(d=>lhs.Counter(d)>=rhs.Counter(d));
+                Assert.Equal(covers?1UL:2UL,Invoke("Covers",args));
+                Write(result,0,1234567);
+                ulong used=Invoke("TryJoin",[..args,Addr(result),extent]);
+                if(requireJoin)Assert.NotEqual(0UL,used);
+                if(used==0){Assert.Equal(1234567UL,Read(result,0));return;}
+                Assert.Equal(1UL,Invoke("Validate",Addr(result),used));
+                foreach(ulong d in dimensions)
+                    Assert.Equal(Math.Max(lhs.Counter(d),rhs.Counter(d)),Invoke("CounterCore",Addr(result),d));
+                Assert.Equal(0UL,Invoke("TryJoin",[..args,Addr(a),extent]));
+            }
+            var rng=new Random(55072);
+            ulong[] small=Enumerable.Range(0,128).Select(x=>(ulong)x).ToArray();
+            for(int trial=0;trial<96;trial++)
+            {
+                ulong stride=(ulong)rng.Next(1,5), residue=(ulong)rng.Next((int)stride);
+                var lhs=Put(a,stride,residue,new(0,8,(ulong)rng.Next(1,8)),new(12,20,2));
+                var rhs=Put(b,stride,residue,new(3,14,(ulong)rng.Next(1,8)));
+                Check(lhs,rhs,small,true);
+                rhs=Put(b,stride*2,residue,new(0,5,1));
+                Check(lhs,rhs,small,false);
+            }
+            // Even and odd lanes cover the full u64 domain together.
+            UInt128 half=(UInt128)1<<63;
+            var even=Put(a,2,0,new(0,half,7));
+            var odd=Put(b,2,1,new(0,half,7));
+            Check(even,odd,[0,1,2,3,ulong.MaxValue-1,ulong.MaxValue],true);
+            Assert.Equal(1UL,Read(result,0));
+            Assert.Equal(ulong.MaxValue,Read(result,4));
+            // Sparse progression with millions of coordinates: no radix expansion.
+            var large=Put(a,7,3,new(0,10000000,9));
+            var subset=Put(b,14,3,new(0,5000000,8));
+            Check(large,subset,[3,10,17,69999996,70000003,ulong.MaxValue],true);
+            // Incompatible overlapping lattices deliberately request fallback.
+            var x=Put(a,2,0,new(0,12,1));
+            var y=Put(b,3,0,new(0,9,2));
+            Check(x,y,small,false);
+            Write(a,4,ulong.MaxValue);
+            Assert.Equal(0UL,Invoke("Validate",Addr(a),extent));
+            Assert.Equal(0UL,Invoke("Covers",Addr(a),extent,Addr(b),extent));
+        }
+        finally { foreach(nint p in buffers)Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
     public void NativePeriodicStripsFitAllPhasesAndMatchManagedRadix()
     {
         const int count = 97, period = 3, strips = 2, extent = count * strips * 3;

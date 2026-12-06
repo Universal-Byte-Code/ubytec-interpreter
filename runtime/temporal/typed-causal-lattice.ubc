@@ -1,0 +1,251 @@
+module (name:"temporal_typed_causal_lattice",version:"0.1",author:"Ubytec")
+{
+    // Private immutable symbolic surface. Three header cells (stride,
+    // residue, run count), then canonical inclusive quotient strips.
+    // d = residue + stride*q. Absent coordinates are exactly zero in
+    // the admitted finite occurrence regime. Session ownership is external.
+    func TemporalTypedCausalLatticeValidate(t_uint64 table,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedVectorExtent(@table, @extent) || @extent < 3
+            return 0
+        end
+        t_uint64 stride = TemporalCellGet(@table, 0)
+        t_uint64 residue = TemporalCellGet(@table, 1)
+        t_uint64 count = TemporalCellGet(@table, 2)
+        if @stride == 0 || @residue >= @stride || @count > (@extent - 3) / 3
+            return 0
+        end
+        if @count == 0
+            return 1
+        end
+        if !TemporalTypedCausalStripsValidate(TemporalCellAddress(@table, 3), @extent - 3, @count)
+            return 0
+        end
+        return TemporalCellGet(@table, @count * 3 + 1) <= (0xFFFF_FFFF_FFFF_FFFF - @residue) / @stride
+    }
+
+    func TemporalTypedCausalLatticeCounterCore(t_uint64 table,t_uint64 dimension) -> t_uint64
+    {
+        t_uint64 stride = TemporalCellGet(@table, 0)
+        t_uint64 residue = TemporalCellGet(@table, 1)
+        if @dimension < @residue || @dimension % @stride != @residue
+            return 0
+        end
+        return TemporalTypedCausalStripsCounterCore(TemporalCellAddress(@table, 3), TemporalCellGet(@table, 2), (@dimension - @residue) / @stride)
+    }
+
+    func TemporalTypedCausalLatticeGcd(t_uint64 a,t_uint64 b) -> t_uint64
+    {
+        while @b != 0
+            t_uint64 rem = @a % @b
+            a = @b
+            b = @rem
+        end
+        return @a
+    }
+
+    // Safe ceiling projection, called only when dimension >= residue.
+    // Quotient plus one cannot overflow: a nonzero remainder requires
+    // stride >= 2. Inclusive upper endpoints use ordinary floor.
+    func TemporalTypedCausalLatticeCeil(t_uint64 dimension,t_uint64 stride,t_uint64 residue) -> t_uint64
+    {
+        if @dimension <= @residue
+            return 0
+        end
+        t_uint64 delta = @dimension - @residue
+        t_uint64 q = @delta / @stride
+        if @delta % @stride != 0
+            ++q
+        end
+        return @q
+    }
+
+    // Exact cross-lattice domination over already admitted tables.
+    // Multi-point requested runs must lie entirely on the available
+    // lattice. Project only available run extents, detecting holes.
+    // O(available runs + requested runs) amortized, not lane count.
+    func TemporalTypedCausalLatticeCoversCore(t_uint64 available,t_uint64 requested) -> t_uint64
+    {
+        local
+        {
+            t_uint64 astride 0 t_uint64 ar 0 t_uint64 ac 0
+            t_uint64 bstride 0 t_uint64 br 0 t_uint64 bc 0
+            t_uint64 a 0 t_uint64 b 0 t_uint64 cursor 0 t_uint64 last 0
+            t_uint64 firstDimension 0 t_uint64 need 0
+            t_uint64 af 0 t_uint64 al 0 t_uint64 lo 0 t_uint64 hi 0
+            t_uint64 done 0
+        }
+        astride = TemporalCellGet(@available, 0)
+        ar = TemporalCellGet(@available, 1)
+        ac = TemporalCellGet(@available, 2)
+        bstride = TemporalCellGet(@requested, 0)
+        br = TemporalCellGet(@requested, 1)
+        bc = TemporalCellGet(@requested, 2)
+        while @b < @bc
+            cursor = TemporalCellGet(@requested, 3 + @b * 3)
+            last = TemporalCellGet(@requested, 4 + @b * 3)
+            need = TemporalCellGet(@requested, 5 + @b * 3)
+            firstDimension = @br + @bstride * @cursor
+            if @cursor == @last
+                if TemporalTypedCausalLatticeCounterCore(@available, @firstDimension) < @need
+                    return 0
+                end
+            else
+                if @bstride % @astride != 0 || @firstDimension % @astride != @ar
+                    return 0
+                end
+                done = 0
+                while @a < @ac
+                    af = @ar + @astride * TemporalCellGet(@available, 3 + @a * 3)
+                    al = @ar + @astride * TemporalCellGet(@available, 4 + @a * 3)
+                    if @al < @br
+                        ++a
+                    else
+                        lo = TemporalTypedCausalLatticeCeil(@af, @bstride, @br)
+                        hi = (@al - @br) / @bstride
+                        if @lo > @hi || @hi < @cursor
+                            ++a
+                        else
+                            if @lo > @cursor || TemporalCellGet(@available, 5 + @a * 3) < @need
+                                return 0
+                            end
+                            if @hi >= @last
+                                done = 1
+                                break
+                            end
+                            cursor = @hi + 1
+                            ++a
+                        end
+                    end
+                end
+                if @done == 0
+                    return 0
+                end
+            end
+            ++b
+        end
+        return 1
+    }
+
+    // 0 invalid; 1 covers; 2 does not cover. No probabilistic result.
+    func TemporalTypedCausalLatticeCovers(t_uint64 available,t_uint64 availableExtent,t_uint64 requested,t_uint64 requestedExtent) -> t_uint64
+    {
+        if !TemporalTypedCausalLatticeValidate(@available, @availableExtent) || !TemporalTypedCausalLatticeValidate(@requested, @requestedExtent)
+            return 0
+        end
+        if TemporalTypedCausalLatticeCoversCore(@available, @requested)
+            return 1
+        end
+        return 2
+    }
+
+    func TemporalTypedCausalLatticeCopy(t_uint64 sourceTable,t_uint64 output) -> t_uint64
+    {
+        t_uint64 cells = 3 + TemporalCellGet(@sourceTable, 2) * 3
+        t_uint64 i = 0
+        while @i < @cells
+            call TemporalCellSet(@output, @i, TemporalCellGet(@sourceTable, @i))
+            ++i
+        end
+        return @cells
+    }
+
+    // Exact two-run coalescence on their common GCD lattice.
+    // Disjointness by range or congruence, then cardinality equality.
+    // Store cardinality minus one to handle all 2^64 coordinates.
+    // Zero means retain both surfaces via the future composite fallback.
+    func TemporalTypedCausalLatticeMergePair(t_uint64 lhs,t_uint64 rhs,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        if @extent < 6 || TemporalCellGet(@lhs, 2) != 1 || TemporalCellGet(@rhs, 2) != 1 || TemporalCellGet(@lhs, 5) != TemporalCellGet(@rhs, 5)
+            return 0
+        end
+        local
+        {
+            t_uint64 sa 0 t_uint64 sb 0 t_uint64 ra 0 t_uint64 rb 0
+            t_uint64 af 0 t_uint64 al 0 t_uint64 bf 0 t_uint64 bl 0
+            t_uint64 na 0 t_uint64 nb 0 t_uint64 divisor 0
+            t_uint64 first 0 t_uint64 last 0 t_uint64 step 0 t_uint64 residue 0
+        }
+        sa = TemporalCellGet(@lhs, 0)
+        sb = TemporalCellGet(@rhs, 0)
+        ra = TemporalCellGet(@lhs, 1)
+        rb = TemporalCellGet(@rhs, 1)
+        af = @ra + @sa * TemporalCellGet(@lhs, 3)
+        al = @ra + @sa * TemporalCellGet(@lhs, 4)
+        bf = @rb + @sb * TemporalCellGet(@rhs, 3)
+        bl = @rb + @sb * TemporalCellGet(@rhs, 4)
+        divisor = TemporalTypedCausalLatticeGcd(@sa, @sb)
+        if @al >= @bf && @bl >= @af && @af % @divisor == @bf % @divisor
+            return 0
+        end
+        first = @af
+        if @bf < @first
+            first = @bf
+        end
+        last = @al
+        if @bl > @last
+            last = @bl
+        end
+        step = TemporalTypedCausalAffineDelta(@af, @bf)
+        na = TemporalCellGet(@lhs, 4) - TemporalCellGet(@lhs, 3)
+        nb = TemporalCellGet(@rhs, 4) - TemporalCellGet(@rhs, 3)
+        if @na != 0
+            step = TemporalTypedCausalLatticeGcd(@step, @sa)
+        end
+        if @nb != 0
+            step = TemporalTypedCausalLatticeGcd(@step, @sb)
+        end
+        if @step == 0 || @na >= 0xFFFF_FFFF_FFFF_FFFF - @nb
+            return 0
+        end
+        if (@last - @first) / @step != @na + @nb + 1
+            return 0
+        end
+        residue = @first % @step
+        call TemporalCellSet(@output, 0, @step)
+        call TemporalCellSet(@output, 1, @residue)
+        call TemporalCellSet(@output, 2, 1)
+        call TemporalCellSet(@output, 3, (@first - @residue) / @step)
+        call TemporalCellSet(@output, 4, (@last - @residue) / @step)
+        call TemporalCellSet(@output, 5, TemporalCellGet(@lhs, 5))
+        return 6
+    }
+
+    // Bounded exact union. Return used cells or zero (unsupported shape,
+    // invalid input or capacity). Zero never means the union is empty.
+    // No write on failure; retain both inputs for exact fallback.
+    func TemporalTypedCausalLatticeTryJoin(t_uint64 lhs,t_uint64 lhsExtent,t_uint64 rhs,t_uint64 rhsExtent,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if !TemporalTypedCausalLatticeValidate(@lhs, @lhsExtent) || !TemporalTypedCausalLatticeValidate(@rhs, @rhsExtent) || !TemporalTypedVectorExtent(@output, @outputExtent) || @outputExtent < 3 || !TemporalTypedJournalDisjoint(@output, @outputExtent, @lhs, @lhsExtent) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @rhs, @rhsExtent)
+            return 0
+        end
+        t_uint64 lc = TemporalCellGet(@lhs, 2)
+        t_uint64 rc = TemporalCellGet(@rhs, 2)
+        if TemporalTypedCausalLatticeCoversCore(@lhs, @rhs)
+            if @lc > (@outputExtent - 3) / 3
+                return 0
+            end
+            return TemporalTypedCausalLatticeCopy(@lhs, @output)
+        end
+        if TemporalTypedCausalLatticeCoversCore(@rhs, @lhs)
+            if @rc > (@outputExtent - 3) / 3
+                return 0
+            end
+            return TemporalTypedCausalLatticeCopy(@rhs, @output)
+        end
+        if TemporalCellGet(@lhs, 0) != TemporalCellGet(@rhs, 0) || TemporalCellGet(@lhs, 1) != TemporalCellGet(@rhs, 1)
+            return TemporalTypedCausalLatticeMergePair(@lhs, @rhs, @output, @outputExtent)
+        end
+        t_uint64 left = TemporalCellAddress(@lhs, 3)
+        t_uint64 right = TemporalCellAddress(@rhs, 3)
+        t_uint64 needed = TemporalTypedCausalStripsSweep(@left, @lc, @right, @rc, 0, 0) - 1
+        if @needed > (@outputExtent - 3) / 3 || @needed > 16
+            return 0
+        end
+        t_uint64 written = TemporalTypedCausalStripsSweep(@left, @lc, @right, @rc, TemporalCellAddress(@output, 3), 0)
+        call TemporalCellSet(@output, 0, TemporalCellGet(@lhs, 0))
+        call TemporalCellSet(@output, 1, TemporalCellGet(@lhs, 1))
+        call TemporalCellSet(@output, 2, @needed)
+        return 3 + @needed * 3
+    }
+}
