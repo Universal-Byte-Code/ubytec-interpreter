@@ -66,20 +66,6 @@ internal static class CommandLineDriver
             return 0;
         }
 
-        if (args.Length == 1 && string.Equals(args[0], "--migrate-terminators-stdin", StringComparison.Ordinal))
-        {
-            try
-            {
-                Console.Write(SourceCompiler.MigrateStatementTerminators(Console.In.ReadToEnd()));
-                return 0;
-            }
-            catch (Exception error)
-            {
-                Console.Error.WriteLine(error.Message);
-                return 1;
-            }
-        }
-
         if (args.Length == 2 && string.Equals(args[0], "--verify-module", StringComparison.Ordinal))
             return VerifyPortableModule(args[1]);
         if (args.Length == 2 && string.Equals(args[0], "--verify-direct-only", StringComparison.Ordinal))
@@ -660,7 +646,6 @@ internal static class CommandLineDriver
         Console.WriteLine("       ubytec --verify-callable-local <module.ubcm>");
         Console.WriteLine("--direct-only selects the restricted scalar execution profile: no indirect calls, raw memory, imports or loan exports. Not a full memory-safety guarantee.");
         Console.WriteLine("       ubytec --format-stdin < input.ubc > output.ubc");
-        Console.WriteLine("       ubytec --migrate-terminators-stdin < input.ubc > output.ubc");
         Console.WriteLine("Portable x64 is the default native path: source -> semantic frontend -> indexed UBCM -> independent verifier -> typed decoder -> x64.");
         Console.WriteLine("--portable-x64 is retained as a compatibility alias for the canonical default pipeline.");
         Console.WriteLine("--legacy-source-x64 opts into the deprecated direct source -> x64 path during migration; it bypasses the canonical UBCM backend boundary.");

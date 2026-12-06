@@ -37,7 +37,7 @@ public class ConfidentialInvocationTests
         var link = ExtensionOpcodeLinker.Link(Registry, [Manifest]);
         const ConfidentialProtectionProfile profile = ConfidentialProtectionProfile.SoftwareDual;
         string source = Source.Replace("push 42", "call Leaf").Replace(
-            "    private secret func HiddenCalculation", "    private secret func Leaf() -> t_int64 {\n push 42\n return\n }\n    private secret func HiddenCalculation");
+            "    private secret func HiddenCalculation", "    private secret func Leaf() -> t_int64 {\n push 42;\n return;\n }\n    private secret func HiddenCalculation");
         var declarations = Ubytec.Language.AST.SourceCompiler.ParseReferenceDeclarations(source);
         Guid caller = declarations.Functions.Single(x => x.Name == "HiddenCalculation").ID;
         Guid target = declarations.Functions.Single(x => x.Name == "Leaf").ID;

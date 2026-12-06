@@ -163,7 +163,7 @@ public sealed class PortableAggregateProcessSourceTests
             .Replace("resolve read+retire : [t_int64:2]", "resolve identity : [t_int64:2] leaves 1:read")
             .Replace("@d = pack(12, 99)", "(@d)[1] = 99")
             .Replace("t_int64 result = project(@@d, 1)", "t_int64 result = @(@d)[1]")
-            .Replace("call retire_M_int64_2(@d)", "");
+            .Replace("call retire_M_int64_2(@d);", "");
         var batch = PortableTypedProcessSource.Compile(source);
         var plan = PortableTypedBinary.DecodeModule(batch.Image);
         var medium = Assert.Single(plan.Topology!.AllAggregateMedia());
@@ -213,7 +213,7 @@ public sealed class PortableAggregateProcessSourceTests
             .Replace("call send_B(@d)", "call send_B((@d)[1])")
             .Replace("[t_int64:2]&[M] d = receive_A()", "t_int64&[M] d = receive_A()")
             .Replace("t_int64 result = project(@@d, 1)", "t_int64 result = @@d")
-            .Replace("call retire_M_int64_2(@d)", "");
+            .Replace("call retire_M_int64_2(@d);", "");
         var batch = PortableTypedProcessSource.Compile(source);
         var plan = PortableTypedBinary.DecodeModule(batch.Image);
         Assert.True(Assert.Single(Assert.Single(plan.Topology!.AllAggregateMedia()).Edges).Component);
@@ -292,7 +292,7 @@ public sealed class PortableAggregateProcessSourceTests
 
         // A component channel transports identity, not the sender's write grant.
         var deniedWrite = PortableTypedProcessSource.Run(PortableTypedProcessSource.Compile(
-            source.Replace("return @@d", "(@d) = 456\n                    return 0")));
+            source.Replace("return @@d", "(@d) = 456;\n                    return 0")));
         using var deniedWriteSnapshot = deniedWrite.Snapshot;
         Assert.IsType<InvalidDataException>(deniedWrite.Results[1].Fault);
         Assert.Single(deniedWrite.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateWrite);

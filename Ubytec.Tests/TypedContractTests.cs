@@ -29,5 +29,5 @@ Assert.Throws<ArgumentException>(()=>SourceCompiler.Compile(Source.Replace("t_ui
 [Fact] public void LoanExportMustHavePointerCellABI() =>
 Assert.Throws<ArgumentException>(()=>SourceCompiler.Compile(Source.Replace("export Main as Main","export Main as Main (t_loan_rw) -> t_int64"),emitProcessEntryPoint:false,enableModuleCalls:true));
 [Fact] public void MissingLoanLengthIsRejected() =>
-Assert.ThrowsAny<Exception>(()=>SourceCompiler.Compile(Source.Replace("push 8192",""),emitProcessEntryPoint:false,enableModuleCalls:true));
+Assert.ThrowsAny<Exception>(()=>SourceCompiler.Compile(Source.Replace("push 8192;",""),emitProcessEntryPoint:false,enableModuleCalls:true));
 }

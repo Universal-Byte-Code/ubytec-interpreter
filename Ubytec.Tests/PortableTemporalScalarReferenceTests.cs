@@ -79,10 +79,10 @@ public sealed class PortableTemporalScalarReferenceTests
     [Fact]
     public void BinaryReplayDigestIsDeterministicAndDomainSeparatedAcrossProtectionModes()
     {
-        using var outcome = PortableTemporalScalarReference.RunCore(Image("push 42\nreturn"),
+        using var outcome = PortableTemporalScalarReference.RunCore(Image("push 42;\nreturn;"),
             [0, 0], 1, 1000, 1000, true, 32, 8, PortableExecutionProfile.DirectOnly, null,
             isSecretFunction: _ => true);
-        using var again = PortableTemporalScalarReference.RunCore(Image("push 42\nreturn"),
+        using var again = PortableTemporalScalarReference.RunCore(Image("push 42;\nreturn;"),
             [0, 0], 1, 1000, 1000, false, 32, 8, PortableExecutionProfile.DirectOnly, null,
             isSecretFunction: _ => true);
         var result = new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42);
@@ -183,7 +183,7 @@ public sealed class PortableTemporalScalarReferenceTests
         Assert.Throws<ObjectDisposedException>(() =>
             PortableProtectedSequence<string>.Copy(empty, _ => true));
 
-        using var outcome = PortableTemporalScalarReference.RunCore(Image("push 42\nreturn"),
+        using var outcome = PortableTemporalScalarReference.RunCore(Image("push 42;\nreturn;"),
             [0], 1, 1000, 1000, false, 32, 8, PortableExecutionProfile.DirectOnly, null,
             isSecretFunction: _ => true);
         Assert.IsType<PortableProtectedSequence<PortableScalarBoundary>>(outcome.Trace);
@@ -203,7 +203,7 @@ public sealed class PortableTemporalScalarReferenceTests
     [Fact]
     public void ObservationCapabilitiesRevealOnlyExactGrantedEventsAndPreserveOrder()
     {
-        byte[] image = Image("push 42\nreturn");
+        byte[] image = Image("push 42;\nreturn;");
         PortableScalarOutcome Run() => PortableTemporalScalarReference.RunCore(image,
             [0, 0], 1, 1000, 1000, true, 32, 8, PortableExecutionProfile.DirectOnly, null,
             isSecretFunction: _ => true);
@@ -250,7 +250,7 @@ public sealed class PortableTemporalScalarReferenceTests
     [Fact]
     public void EncryptedObservationPayloadAuthenticatesOrderAndRetirementInvalidatesGrants()
     {
-        byte[] image = Image("push 42\nreturn");
+        byte[] image = Image("push 42;\nreturn;");
         var outcome = PortableTemporalScalarReference.RunCore(image,
             [0], 1, 1000, 1000, false, 32, 8, PortableExecutionProfile.DirectOnly, null,
             isSecretFunction: _ => true);
@@ -277,7 +277,7 @@ public sealed class PortableTemporalScalarReferenceTests
     [Fact]
     public void SecretEventsKeepOrderAndDependenciesWithoutPublicPayload()
     {
-        byte[] image = Image("push 42\nreturn");
+        byte[] image = Image("push 42;\nreturn;");
         PortableScalarOutcome Run(bool parallel) => PortableTemporalScalarReference.RunCore(image,
             [0, 0], 1, 1000, 1000, parallel, 32, 8, PortableExecutionProfile.DirectOnly, null,
             isSecretFunction: slot => slot == 0);
@@ -310,19 +310,19 @@ public sealed class PortableTemporalScalarReferenceTests
     public void CommonCorePreservesResultsAcrossSourceAndVerifiedPortablePlans()
     {
         const string body = """
-            t_int64 x 42
-            t_int64 y 73
-            load x
-            dup
-            swap
-            pop
-            store x
-            if @x == 42
-                load x
-            else
-                load y
-            end
-            return
+            t_int64 x 42;
+            t_int64 y 73;
+            load x;
+            dup;
+            swap;
+            pop;
+            store x;
+            if @x == 42;
+                load x;
+            else;
+                load y;
+            end;
+            return;
             """;
         var source = Ubytec.Language.Operations.ManagedReferenceProgram.Compile(
             "module (name:\"common-core\", version:\"0.1\", author:\"Ubytec\")\n{\nfunc Main() -> t_int64\n{\n" +
@@ -335,7 +335,7 @@ public sealed class PortableTemporalScalarReferenceTests
     [Fact]
     public void ActualPortableInstructionsConsumeFuelAndShareStaticNotDynamicIdentity()
     {
-        byte[] image = Image("push 20\npush 22\nadd\nreturn");
+        byte[] image = Image("push 20;\npush 22;\nadd;\nreturn;");
         var outcome = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 2);
         Assert.Equal(new ulong?[] { 42, 42 }, outcome.Results.ToArray());
         var kinds = new[] { PortableScalarBoundaryKind.Enter, PortableScalarBoundaryKind.ScopeEnter,
@@ -365,7 +365,7 @@ public sealed class PortableTemporalScalarReferenceTests
     [Fact]
     public void ExplicitTrapConsumesFuelAndAbortsOnSeparateBoundary()
     {
-        var outcome = PortableTemporalScalarReference.Run(Image("trap"), [0], quantum: 1);
+        var outcome = PortableTemporalScalarReference.Run(Image("trap;"), [0], quantum: 1);
         Assert.Null(Assert.Single(outcome.Results));
         Assert.Equal(new[] { PortableScalarBoundaryKind.Enter, PortableScalarBoundaryKind.ScopeEnter,
             PortableScalarBoundaryKind.Trap, PortableScalarBoundaryKind.ScopeLeave,
@@ -379,7 +379,7 @@ public sealed class PortableTemporalScalarReferenceTests
     public void LoopTransfersChargeOnlyAttemptedInstructionsAndReturnBeatsBudget()
     {
         var outcome = PortableTemporalScalarReference.Run(
-            Image("loop\nnop\nbreak\nend\npush 42\nreturn"), [0], quantum: 2);
+            Image("loop;\nnop;\nbreak;\nend;\npush 42;\nreturn;"), [0], quantum: 2);
         Assert.Equal(42UL, Assert.Single(outcome.Results));
         Assert.Equal(new[] { PortableScalarBoundaryKind.Enter, PortableScalarBoundaryKind.ScopeEnter,
             PortableScalarBoundaryKind.ScopeTransfer, PortableScalarBoundaryKind.ScopeEnter,
@@ -388,17 +388,17 @@ public sealed class PortableTemporalScalarReferenceTests
             PortableScalarBoundaryKind.Return, PortableScalarBoundaryKind.Terminate }, outcome.Trace.Select(e => e.Kind));
         Assert.Equal(new ulong[] { 0, 0, 1, 1, 3, 3, 5, 5, 5, 5 }, outcome.Trace.Select(e => e.Fuel));
 
-        var exact = PortableTemporalScalarReference.Run(Image("nop\npush 42\nreturn"), [0], quantum: 3);
+        var exact = PortableTemporalScalarReference.Run(Image("nop;\npush 42;\nreturn;"), [0], quantum: 3);
         Assert.DoesNotContain(exact.Trace, e => e.Kind == PortableScalarBoundaryKind.Budget);
         Assert.Equal(3UL, exact.Trace.Single(e => e.Kind == PortableScalarBoundaryKind.Return).Fuel);
     }
 
     [Theory]
-    [InlineData("push 2\nswitch\nbranch 1\npush 7\nend\nbranch 2\npush 42\nend\ndefault\npush 9\nend\nreturn", 42, 5)]
-    [InlineData("push 3\nswitch\nbranch 1\npush 7\nend\ndefault\npush 42\nend\nreturn", 42, 5)]
-    [InlineData("push 42\npush 3\nswitch\nbranch 1\nnop\nend\nend\nreturn", 42, 4)]
-    [InlineData("push 42\npush 1\nswitch\nbranch 1\nbreak\nend\nend\nreturn", 42, 5)]
-    [InlineData("default\nreturn", 1, 2)]
+    [InlineData("push 2;\nswitch;\nbranch 1;\npush 7;\nend;\nbranch 2;\npush 42;\nend;\ndefault;\npush 9;\nend;\nreturn;", 42, 5)]
+    [InlineData("push 3;\nswitch;\nbranch 1;\npush 7;\nend;\ndefault;\npush 42;\nend;\nreturn;", 42, 5)]
+    [InlineData("push 42;\npush 3;\nswitch;\nbranch 1;\nnop;\nend;\nend;\nreturn;", 42, 4)]
+    [InlineData("push 42;\npush 1;\nswitch;\nbranch 1;\nbreak;\nend;\nend;\nreturn;", 42, 5)]
+    [InlineData("default;\nreturn;", 1, 2)]
     public void SwitchDispatchChargesOnlyExecutedInstructions(string body, long expected, int fuel)
     {
         byte[] image = Image(body);
@@ -413,9 +413,9 @@ public sealed class PortableTemporalScalarReferenceTests
     [Fact]
     public void PureLoopAndContinueCannotEscapeEventBudget()
     {
-        foreach (string body in new[] { "loop\nnop\nend", "loop\ncontinue\nend" })
+        foreach (string body in new[] { "loop;\nnop;\nend;", "loop;\ncontinue;\nend;" })
         {
-            byte[] image = Image(body + "\npush 42\nreturn");
+            byte[] image = Image(body + "\npush 42;\nreturn;");
             var error = Assert.Throws<InvalidOperationException>(() =>
                 PortableTemporalScalarReference.Run(image, [0], quantum: 2, maxEvents: 5));
             Assert.Contains("Publication resource limit", error.Message);
@@ -425,7 +425,7 @@ public sealed class PortableTemporalScalarReferenceTests
     [Fact]
     public void LexicalInspectionDistinguishesLoopTemplateFromIteration()
     {
-        var image = Image("loop\nt_int64 x 42\nload x\npop\ncontinue\nend\npush 42\nreturn");
+        var image = Image("loop;\nt_int64 x 42;\nload x;\npop;\ncontinue;\nend;\npush 42;\nreturn;");
         var plan = PortableTemporalScalarReference.InspectLexicalScopes(image, 0);
         int declaration = Assert.Single(plan.DeclarationSites);
         int region = plan.Owner(0)[^1];
@@ -452,9 +452,9 @@ public sealed class PortableTemporalScalarReferenceTests
     [InlineData(true)]
     public void ScopedLoopCommitsFreshInstancesWithoutChargingScopeFuel(bool useContinue)
     {
-        string transfer = useContinue ? "continue" : "nop";
-        byte[] image = Image("t_int64 count 3\nloop\nt_int64 x 42\nload x\npop\nload count\ndec\ndup\nstore count\nif\n" +
-            transfer + "\nelse\nbreak\nend\nend\npush 42\nreturn");
+        string transfer = useContinue ? "continue;" : "nop;";
+        byte[] image = Image("t_int64 count 3;\nloop;\nt_int64 x 42;\nload x;\npop;\nload count;\ndec;\ndup;\nstore count;\nif;\n" +
+            transfer + "\nelse;\nbreak;\nend;\nend;\npush 42;\nreturn;");
         var baseline = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 1);
         var scoped = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 3);
         var parallel = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 3, parallel: true);
@@ -491,7 +491,7 @@ public sealed class PortableTemporalScalarReferenceTests
     [Fact]
     public void ScopedTrapRetiresAllScopesBeforeAborting()
     {
-        var outcome = PortableTemporalScalarReference.Run(Image("loop\nt_int64 x 42\ntrap\nend"), [0]);
+        var outcome = PortableTemporalScalarReference.Run(Image("loop;\nt_int64 x 42;\ntrap;\nend;"), [0]);
         Assert.Null(Assert.Single(outcome.Results));
         Assert.Equal(new[] { PortableScalarBoundaryKind.Trap, PortableScalarBoundaryKind.ScopeLeave,
             PortableScalarBoundaryKind.ScopeLeave, PortableScalarBoundaryKind.Abort, PortableScalarBoundaryKind.Terminate },
@@ -515,8 +515,8 @@ public sealed class PortableTemporalScalarReferenceTests
     [Fact]
     public void UnsupportedAndInvalidImagesFailClosed()
     {
-        Assert.Equal(1UL, Assert.Single(PortableTemporalScalarReference.Run(Image("push 3\npush 2\nsub\nreturn"), [0]).Results));
-        byte[] image = Image("push 1\nreturn");
+        Assert.Equal(1UL, Assert.Single(PortableTemporalScalarReference.Run(Image("push 3;\npush 2;\nsub;\nreturn;"), [0]).Results));
+        byte[] image = Image("push 1;\nreturn;");
         Assert.Throws<InvalidDataException>(() => PortableTemporalScalarReference.Run(image, [1]));
         Assert.Throws<InvalidDataException>(() => PortableTemporalScalarReference.Run(image[..^1], [0]));
         Assert.Throws<InvalidOperationException>(() => PortableTemporalScalarReference.Run(image, [0], maxEvents: 1));

@@ -61,22 +61,22 @@ public class ObservableContractTests
     [InlineData(false, true, true, false)] [InlineData(false, true, true, true)] [InlineData(true, true, true, false)] [InlineData(true, true, true, true)]
     public void DirectAndIndirectCallsCanMutateAliasedArgument(bool transfers, bool frames, bool indirect, bool registers)
     {
-        string call = indirect ? "fnaddr Mutate\ncalli 1 t_void" : "call Mutate";
+        string call = indirect ? "fnaddr Mutate;\ncalli 1 t_void;" : "call Mutate;";
         string source = """
         module (name:"observable_call",version:"0.1",author:"Ubytec") {
         func Mutate(t_uint64 pointer) -> t_void {
-        load pointer
-        push 99
-        store t_uint64
-        return
+        load pointer;
+        push 99;
+        store t_uint64;
+        return;
         }
         func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
-        load value
-        pop
-        load pointer
+        load value;
+        pop;
+        load pointer;
         """ + "\n" + call + "\n" + """
-        load value
-        return
+        load value;
+        return;
         }
         }
         """;

@@ -65,7 +65,7 @@ public sealed class ContextGrammarTests
     {
         var module = Parse("global field " + type + " y");
         Assert.Equal(expected, Assert.Single(module.Fields).Type.Modifiers);
-        var tokens = LexicalAnalyst.Tokenize(type + " x 0");
+        var tokens = LexicalAnalyst.Tokenize(type + " x 0;");
         var declaration = Assert.IsType<Ubytec.Language.Operations.CoreOperations.VAR>(Assert.Single(ASTCompiler.Parse([.. tokens])));
         Assert.Equal(expected, declaration.Variable.Type.Modifiers);
     }

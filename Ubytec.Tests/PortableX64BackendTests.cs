@@ -65,11 +65,11 @@ public class PortableX64BackendTests
     }
 
     [Theory]
-    [InlineData("push 10\npush 3\nswap\nsub\npush 2\nmul\nreturn", -14L)]
-    [InlineData("t_int64 value 5\nload value\npush 7\nadd\nstore value\nload value\nreturn", 12L)]
-    [InlineData("readonly local t_int64 a 19\nlocal t_int64 b 23\nt_int64 c = @a + @b\nreturn @c", 42L)]
-    [InlineData("local readonly t_int64 a 19\nlocal t_int64 b 23\nt_int64 c = @a + @b\nreturn @c", 42L)]
-    [InlineData("push 11\npush 22\npush 33\npick 2\nadd\nroll 2\nsub\nreturn", 33L)]
+    [InlineData("push 10;\npush 3;\nswap;\nsub;\npush 2;\nmul;\nreturn;", -14L)]
+    [InlineData("t_int64 value 5;\nload value;\npush 7;\nadd;\nstore value;\nload value;\nreturn;", 12L)]
+    [InlineData("readonly local t_int64 a 19;\nlocal t_int64 b 23;\nt_int64 c = @a + @b;\nreturn @c;", 42L)]
+    [InlineData("local readonly t_int64 a 19;\nlocal t_int64 b 23;\nt_int64 c = @a + @b;\nreturn @c;", 42L)]
+    [InlineData("push 11;\npush 22;\npush 33;\npick 2;\nadd;\nroll 2;\nsub;\nreturn;", 33L)]
     public void PortableBinaryBackendMatchesSourceForStackAndFrameSemantics(string body, long expected)
     {
         string sourceText = ExportedMain(body);
@@ -88,11 +88,11 @@ public class PortableX64BackendTests
     }
 
     [Theory]
-    [InlineData("push 2\nswitch\nbranch 1\npush 10\nend\nbranch 2\npush 42\nend\ndefault\npush 99\nend\nreturn", 42L)]
-    [InlineData("push 3\nswitch\nbranch 1\npush 10\nend\ndefault\npush 99\nend\nreturn", 99L)]
-    [InlineData("push 2\nswitch\nbranch 2\npush 3\nswitch\nbranch 3\npush 42\nend\ndefault\npush 0\nend\nend\ndefault\npush 99\nend\nreturn", 42L)]
-    [InlineData("push 42\npush 1\nswitch\nbranch 1\nbreak\nend\nbranch 1\npop\npush 99\nend\nend\nreturn", 42L)]
-    [InlineData("push 42\npush 9\nswitch\nbranch 1\npop\npush 99\nend\nend\nreturn", 42L)]
+    [InlineData("push 2;\nswitch;\nbranch 1;\npush 10;\nend;\nbranch 2;\npush 42;\nend;\ndefault;\npush 99;\nend;\nreturn;", 42L)]
+    [InlineData("push 3;\nswitch;\nbranch 1;\npush 10;\nend;\ndefault;\npush 99;\nend;\nreturn;", 99L)]
+    [InlineData("push 2;\nswitch;\nbranch 2;\npush 3;\nswitch;\nbranch 3;\npush 42;\nend;\ndefault;\npush 0;\nend;\nend;\ndefault;\npush 99;\nend;\nreturn;", 42L)]
+    [InlineData("push 42;\npush 1;\nswitch;\nbranch 1;\nbreak;\nend;\nbranch 1;\npop;\npush 99;\nend;\nend;\nreturn;", 42L)]
+    [InlineData("push 42;\npush 9;\nswitch;\nbranch 1;\npop;\npush 99;\nend;\nend;\nreturn;", 42L)]
     public void PortableSwitchMatchesLegacy(string body, long expected)
     {
         SourceCompilation source = SourceCompiler.Compile(ExportedMain(body), emitProcessEntryPoint: false);
@@ -111,7 +111,7 @@ public class PortableX64BackendTests
     [InlineData(0x1E, 1, 7L)]
     public void PortableExtendedStackWireRoundTripsAndExecutes(int opcode, int index, long expected)
     {
-        SourceCompilation source = SourceCompiler.Compile(ExportedMain("push 42\nreturn"), emitProcessEntryPoint: false);
+        SourceCompilation source = SourceCompiler.Compile(ExportedMain("push 42;\nreturn;"), emitProcessEntryPoint: false);
         PortableBinaryModule binary = PortableBinaryCodec.Decode(EncodeIndexed(source));
         PortableExecutableModule executable = binary.Executable!;
         PortableInstruction[] initial = opcode == 0x11
@@ -136,7 +136,7 @@ public class PortableX64BackendTests
     [InlineData(0x1E, 1)]
     public void IndependentVerifierRejectsExtendedAccessOutsideEvaluationStack(int opcode, int index)
     {
-        SourceCompilation source = SourceCompiler.Compile(ExportedMain("push 42\nreturn"), emitProcessEntryPoint: false);
+        SourceCompilation source = SourceCompiler.Compile(ExportedMain("push 42;\nreturn;"), emitProcessEntryPoint: false);
         PortableBinaryModule binary = PortableBinaryCodec.Decode(EncodeIndexed(source));
         PortableExecutableModule executable = binary.Executable!;
         var functions = executable.Functions.ToArray();
@@ -262,7 +262,7 @@ public class PortableX64BackendTests
     public void ScalarValueGraphPreservesNonCommutativeDataDependencies()
     {
         SourceCompilation source = SourceCompiler.Compile(
-            ExportedMain("push 10\npush 3\nsub\npush 2\nmul\nreturn"),
+            ExportedMain("push 10;\npush 3;\nsub;\npush 2;\nmul;\nreturn;"),
             emitProcessEntryPoint: false);
         var region = Assert.Single(PortableScalarValueGraph.Analyze(EncodeIndexed(source)));
         Assert.Empty(region.LiveIns);
@@ -296,7 +296,7 @@ public class PortableX64BackendTests
     public void ScalarValueGraphRetainsOrderedFrameWrites()
     {
         SourceCompilation source = SourceCompiler.Compile(
-            ExportedMain("t_int64 value 5\nload value\npush 7\nadd\nstore value\nload value\nreturn"),
+            ExportedMain("t_int64 value 5;\nload value;\npush 7;\nadd;\nstore value;\nload value;\nreturn;"),
             emitProcessEntryPoint: false);
         var regions = PortableScalarValueGraph.Analyze(EncodeIndexed(source));
         var region = Assert.Single(regions.Where(r => r.Nodes.Any(n => n.Kind == PortableScalarValueKind.FrameWrite)));
@@ -313,11 +313,11 @@ public class PortableX64BackendTests
     }
 
     [Theory]
-    [InlineData("push 10\npush 3\nsub\npush 2\nmul\nreturn", 14L)]
-    [InlineData("t_int64 value 5\nload value\npush 7\nadd\nstore value\nload value\nreturn", 12L)]
-    [InlineData("push 3\npush 10\nsub\nreturn", -7L)]
-    [InlineData("push 11\npush 22\npush 33\nadd\nadd\nreturn", 66L)]
-    [InlineData("push 10\npush 3\ngt\nreturn", 1L)]
+    [InlineData("push 10;\npush 3;\nsub;\npush 2;\nmul;\nreturn;", 14L)]
+    [InlineData("t_int64 value 5;\nload value;\npush 7;\nadd;\nstore value;\nload value;\nreturn;", 12L)]
+    [InlineData("push 3;\npush 10;\nsub;\nreturn;", -7L)]
+    [InlineData("push 11;\npush 22;\npush 33;\nadd;\nadd;\nreturn;", 66L)]
+    [InlineData("push 10;\npush 3;\ngt;\nreturn;", 1L)]
     public void ScalarRegionLoweringMatchesOriginal(string body, long expected)
     {
         var source = SourceCompiler.Compile(ExportedMain(body), emitProcessEntryPoint: false);
@@ -326,7 +326,7 @@ public class PortableX64BackendTests
         var optimized = PortableX64Backend.Compile(bytes, optimizeScalarRegions: true);
         Assert.Equal(expected, RunNoArguments(original.Assembly, original.GetFunctionLabel(0)));
         Assert.Equal(expected, RunNoArguments(optimized.Assembly, optimized.GetFunctionLabel(0)));
-        if (body.StartsWith("push 10\npush 3\nsub", StringComparison.Ordinal))
+        if (body.StartsWith("push 10;\npush 3;\nsub;", StringComparison.Ordinal))
         {
             Assert.Contains("sub rax, rcx", optimized.Assembly);
             Assert.True(optimized.Assembly.Split("push ").Length < original.Assembly.Split("push ").Length);
@@ -388,7 +388,7 @@ public class PortableX64BackendTests
     [Fact]
     public void ScalarRegionLoweringKeepsPermutationBoundariesAndUsesThirdRegister()
     {
-        const string body = "push 10\npush 20\npush 30\nadd\nadd\ndup\nadd\nreturn";
+        const string body = "push 10;\npush 20;\npush 30;\nadd;\nadd;\ndup;\nadd;\nreturn;";
         var source = SourceCompiler.Compile(ExportedMain(body), emitProcessEntryPoint: false);
         byte[] bytes = EncodeIndexed(source);
         var original = PortableX64Backend.Compile(bytes);
@@ -443,12 +443,12 @@ public class PortableX64BackendTests
     }
 
     [Theory]
-    [InlineData("push 123\npush 33\nmul\nreturn", 4059L, true)]
-    [InlineData("push 123\npush 3\nsub\nreturn", 120L, true)]
-    [InlineData("push 123\npush 2147483647\nand\nreturn", 123L, true)]
-    [InlineData("push 1\npush 2147483648\nadd\nreturn", 2147483649L, false)]
-    [InlineData("push 1\npush 4294967295\nadd\nreturn", 4294967296L, false)]
-    [InlineData("push 123\npush 123\neq\nreturn", 1L, true)]
+    [InlineData("push 123;\npush 33;\nmul;\nreturn;", 4059L, true)]
+    [InlineData("push 123;\npush 3;\nsub;\nreturn;", 120L, true)]
+    [InlineData("push 123;\npush 2147483647;\nand;\nreturn;", 123L, true)]
+    [InlineData("push 1;\npush 2147483648;\nadd;\nreturn;", 2147483649L, false)]
+    [InlineData("push 1;\npush 4294967295;\nadd;\nreturn;", 4294967296L, false)]
+    [InlineData("push 123;\npush 123;\neq;\nreturn;", 1L, true)]
     public void ScalarImmediateLoweringPreservesExactCellBits(string body, long expected, bool usesImmediate)
     {
         byte[] bytes = EncodeIndexed(SourceCompiler.Compile(ExportedMain(body), emitProcessEntryPoint: false));
@@ -460,17 +460,17 @@ public class PortableX64BackendTests
     }
 
     [Theory]
-    [InlineData("push 3\npush 5\nlt", 11L)]
-    [InlineData("push 5\npush 3\nlt", 22L)]
-    [InlineData("push 3\npush 5\nlt\npush 0\neq", 22L)]
-    [InlineData("push 5\npush 3\nlt\npush 0\neq", 11L)]
-    [InlineData("push 3\npush 5\nlt\npush 0\nneq", 11L)]
-    [InlineData("push 5\npush 3\nlt\npush 0\nneq", 22L)]
-    [InlineData("push 0\npush 1\nsub\npush 1\nlt", 11L)]
-    [InlineData("push 0\npush 1\nsub\npush 1\nult", 22L)]
+    [InlineData("push 3;\npush 5;\nlt;", 11L)]
+    [InlineData("push 5;\npush 3;\nlt;", 22L)]
+    [InlineData("push 3;\npush 5;\nlt;\npush 0;\neq;", 22L)]
+    [InlineData("push 5;\npush 3;\nlt;\npush 0;\neq;", 11L)]
+    [InlineData("push 3;\npush 5;\nlt;\npush 0;\nneq;", 11L)]
+    [InlineData("push 5;\npush 3;\nlt;\npush 0;\nneq;", 22L)]
+    [InlineData("push 0;\npush 1;\nsub;\npush 1;\nlt;", 11L)]
+    [InlineData("push 0;\npush 1;\nsub;\npush 1;\nult;", 22L)]
     public void ScalarBranchLoweringPreservesSignedUnsignedAndInvertedPredicates(string condition, long expected)
     {
-        string body = condition + "\nif\npush 11\nelse\npush 22\nend\nreturn";
+        string body = condition + "\nif;\npush 11;\nelse;\npush 22;\nend;\nreturn;";
         byte[] bytes = EncodeIndexed(SourceCompiler.Compile(ExportedMain(body), emitProcessEntryPoint: false));
         var original = PortableX64Backend.Compile(bytes, optimizeScalarImmediates: true);
         var optimized = PortableX64Backend.Compile(bytes, optimizeScalarImmediates: true, optimizeScalarBranches: true);
@@ -482,14 +482,14 @@ public class PortableX64BackendTests
     }
 
     [Theory]
-    [InlineData("load x\npush 33\nmul\npush 7\nadd\nstore x\nreturn @x", 172L, true)]
-    [InlineData("load x\nload x\nadd\nstore x\nreturn @x", 10L, false)]
-    [InlineData("push 11\nload x\nsub\nstore x\nreturn @x", 6L, false)]
+    [InlineData("load x;\npush 33;\nmul;\npush 7;\nadd;\nstore x;\nreturn @x;", 172L, true)]
+    [InlineData("load x;\nload x;\nadd;\nstore x;\nreturn @x;", 10L, false)]
+    [InlineData("push 11;\nload x;\nsub;\nstore x;\nreturn @x;", 6L, false)]
     public void ScalarCoalescingRetainsBindingDependencies(string body, long expected, bool eligible)
     {
         // Put a control boundary between the write and the final read so
         // the first region can have exactly one read and one write.
-        string split = body.Replace("return @x", "nop\nreturn @x", StringComparison.Ordinal);
+        string split = body.Replace("return @x", "nop;\nreturn @x", StringComparison.Ordinal);
         byte[] bytes = EncodeIndexed(SourceCompiler.Compile(
             ExportedMain("local\n{\nt_int64 x 5\n}\n" + split), emitProcessEntryPoint: false));
         var original = PortableX64Backend.Compile(bytes, optimizeScalarFrameRegisters: true,
@@ -508,8 +508,8 @@ public class PortableX64BackendTests
         const string prefix = "local\n{\nt_int64 x 5\n}\n";
         string[] bodies =
         [
-            "load x\npush 33\nmul\nstore x\nload x\nreturn",
-            "load x\npush 33\nmul\nload x\nadd\nstore x\nload x\nreturn"
+            "load x;\npush 33;\nmul;\nstore x;\nload x;\nreturn;",
+            "load x;\npush 33;\nmul;\nload x;\nadd;\nstore x;\nload x;\nreturn;"
         ];
         long[] expected = [165, 170];
         for (int i = 0; i < bodies.Length; i++)

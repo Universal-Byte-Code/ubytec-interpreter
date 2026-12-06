@@ -49,8 +49,8 @@ public sealed class PortableIsaCoverageTests
                 {
                     func Target() -> t_int64
                     {
-                        push 7
-                        return
+                        push 7;
+                        return;
                     }
                     func Main() -> t_int64
                     {
@@ -113,24 +113,24 @@ public sealed class PortableIsaCoverageTests
 
     private static IEnumerable<string> Bodies()
     {
-        yield return "trap";
-        yield return "nop\nblock\nnop\nend\npush 42\nreturn";
-        yield return "loop\npush 0\nif\ncontinue\nend\nbreak\nend\npush 42\nreturn";
-        yield return "push 1\nif\npush 7\nelse\npush 42\nend\nreturn";
-        yield return "push 0\nwhile\npush 0\nend\npush 42\nreturn";
-        yield return "push 2\nswitch\nbranch 1\npush 7\nend\ndefault\npush 42\nend\nreturn";
-        yield return "push 1\nclear\nnull\npop\ndefault\nreturn";
-        yield return "t_int64 value 0\npush 42\nstore value\nload value\nreturn";
-        yield return "call Target\nreturn";
-        yield return "fnaddr Target\ncalli 0 t_int64\nreturn";
+        yield return "trap;";
+        yield return "nop;\nblock;\nnop;\nend;\npush 42;\nreturn;";
+        yield return "loop;\npush 0;\nif;\ncontinue;\nend;\nbreak;\nend;\npush 42;\nreturn;";
+        yield return "push 1;\nif;\npush 7;\nelse;\npush 42;\nend;\nreturn;";
+        yield return "push 0;\nwhile;\npush 0;\nend;\npush 42;\nreturn;";
+        yield return "push 2;\nswitch;\nbranch 1;\npush 7;\nend;\ndefault;\npush 42;\nend;\nreturn;";
+        yield return "push 1;\nclear;\nnull;\npop;\ndefault;\nreturn;";
+        yield return "t_int64 value 0;\npush 42;\nstore value;\nload value;\nreturn;";
+        yield return "call Target;\nreturn;";
+        yield return "fnaddr Target;\ncalli 0 t_int64;\nreturn;";
         foreach (string op in new[] { "dup", "swap", "rot", "over", "nip", "drop 0",
             "2dup", "2swap", "2rot", "2over", "pick 0", "roll 0" })
-            yield return "push 1\npush 2\npush 3\npush 4\npush 5\npush 6\n" + op + "\nreturn";
+            yield return "push 1;\npush 2;\npush 3;\npush 4;\npush 5;\npush 6;\n" + op + ";\nreturn;";
         foreach (string op in new[] { "add", "sub", "mul", "div", "mod", "udiv", "umod",
             "and", "or", "xor", "shl", "shr", "lshr", "eq", "neq", "lt", "le", "gt", "ge",
             "ult", "ule", "ugt", "uge" })
-            yield return "push 42\npush 2\n" + op + "\nreturn";
+            yield return "push 42;\npush 2;\n" + op + ";\nreturn;";
         foreach (string op in new[] { "inc", "dec", "neg", "abs", "not" })
-            yield return "push 42\n" + op + "\nreturn";
+            yield return "push 42;\n" + op + ";\nreturn;";
     }
 }

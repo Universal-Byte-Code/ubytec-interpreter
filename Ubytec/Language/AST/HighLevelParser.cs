@@ -14,23 +14,11 @@ public static partial class HighLevelParser
     // ──────────────────────────  private state  ──────────────────────────
 
     /*──────────────────────────  PUBLIC  ──────────────────────────*/
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="tokens"></param>
-    /// <returns></returns>
+    /// <summary>Parses a module from declaration and semicolon-delimited statement tokens.</summary>
     public static (Module module, ParseError[] errors) ParseModule(SyntaxToken[] tokens)
-    {
-        return ParseModule(tokens, true);
-    }
+        => new Parser().Parse(tokens);
 
-    public static (Module module, ParseError[] errors) ParseModule(SyntaxToken[] tokens, bool requireStatementTerminators)
-        => new Parser(requireStatementTerminators).Parse(tokens);
-
-    internal static (Module module, ParseError[] errors) ParseForTerminatorMigration(SyntaxToken[] tokens, System.Action<SyntaxToken> missingTerminator)
-        => new Parser(false, missingTerminator).Parse(tokens);
-
-    private sealed class Parser(bool requireStatementTerminators, System.Action<SyntaxToken>? missingTerminator = null)
+    private sealed class Parser
     {
     private readonly List<ParseError> _errors = [];
     private readonly Stack<TypeScope> _types = new();
@@ -902,10 +890,10 @@ public static partial class HighLevelParser
             SkipTrivia(t, ref i);
             if (!LookAhead(t, i, MetaBlock, "{"))
             {
-                var expressionTokens = ASTCompiler.ReadStatement(t, ref i, inlineReturn: true, requireStatementTerminators: requireStatementTerminators, missingTerminator: missingTerminator).ToArray();
+                var expressionTokens = ASTCompiler.ReadStatement(t, ref i, inlineReturn: true).ToArray();
                 var expression = Ubytec.Language.Operations.ScalarExpressions.Parse(expressionTokens);
                 var (inlineTree, _) = ASTCompiler.CompileSyntax(
-                    [new Ubytec.Language.Operations.CoreOperations.RETURN { Expression = expression }], expressionTokens, requireStatementTerminators, singleStatement: true);
+                    [new Ubytec.Language.Operations.CoreOperations.RETURN { Expression = expression }], expressionTokens, singleStatement: true);
                 return inlineTree.RootSentence;
             }
         }
@@ -938,8 +926,8 @@ public static partial class HighLevelParser
         var bodyTokens = t[bodyStart..(i - 1)];
 
         /* 3. statement layer → SyntaxSentence                               */
-        var opCodes = ASTCompiler.Parse(bodyTokens, ResolveType, requireStatementTerminators, missingTerminator);
-        var (tree, compileErrors) = ASTCompiler.CompileSyntax(opCodes, bodyTokens, requireStatementTerminators);
+        var opCodes = ASTCompiler.Parse(bodyTokens, ResolveType);
+        var (tree, compileErrors) = ASTCompiler.CompileSyntax(opCodes, bodyTokens);
         if (compileErrors.Count > 0)
             _errors.Add(new ParseError(compileErrors[0].Row, "body", $"Body contains {compileErrors.Count} statement-level error(s)."));
         foreach (var error in compileErrors)

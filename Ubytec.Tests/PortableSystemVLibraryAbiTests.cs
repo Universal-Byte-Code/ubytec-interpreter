@@ -93,8 +93,8 @@ public sealed class PortableSystemVLibraryAbiTests
                     {
                         func Main() -> t_int64
                         {
-                            push {{value}}
-                            return
+                            push {{value}};
+                            return;
                         }
                     }
                     """;

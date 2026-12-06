@@ -29,7 +29,7 @@ def main():
             else:raise RuntimeError('Invalid contract accepted')
         for args in ('','t_int64,t_uint64','t_uint64,t_loan_ro,t_int64,t_loan_rw','t_loan_ro'):
             emit_wrappers(f'import X from m.f ({args}) -> t_uint64\nmodule (name:"x") {{}}')
-        try:generate('import X from m.f (t_loan_ro) -> t_int64\nmodule (name:"x") {func Arena_X() -> t_int64 {push 0 return}}')
+        try:generate('import X from m.f (t_loan_ro) -> t_int64\nmodule (name:"x") {func Arena_X() -> t_int64 {push 0; return;}}')
         except ValueError:rejects+=1
         else:raise RuntimeError('Collision accepted')
         report['generator_checks']={'valid':4,'rejections':rejects,'generated_fixture_equality':2,'cli':2}

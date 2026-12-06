@@ -95,7 +95,7 @@ public class TypedMemoryTests
     [InlineData("store @x")]
     public void EvaluatedNamedMemoryOperandsAreRejected(string instruction)
     {
-        string source = $"module (name:\"typed\",version:\"0.1\",author:\"Ubytec\")\n{{\nfunc Main() -> t_int64\n{{\nt_int64 x 42\npush 1\n{instruction}\nreturn @x\n}}\n}}";
+        string source = $"module (name:\"typed\",version:\"0.1\",author:\"Ubytec\")\n{{\nfunc Main() -> t_int64\n{{\nt_int64 x 42;\npush 1;\n{instruction};\nreturn @x;\n}}\n}}";
         Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() => SourceCompiler.Compile(source));
     }
 

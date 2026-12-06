@@ -81,20 +81,20 @@ public class FrameRegisterTests
     [InlineData("tworot", false, 6)]
     public void ExtendedStackScratchRegistersAreReserved(string instruction, bool eligible, int count)
     {
-        string pushes = string.Join('\n', Enumerable.Range(1, count).Select(i => $"push {i}"));
-        string pops = string.Join('\n', Enumerable.Range(1, count).Select(_ => "pop"));
+        string pushes = string.Join('\n', Enumerable.Range(1, count).Select(i => $"push {i};"));
+        string pops = string.Join('\n', Enumerable.Repeat("pop;", count));
         string source = """
         module (name:"register_scratch",version:"0.1",author:"Ubytec") {
         func Main() -> t_uint64 {
         local { t_uint64 i 0 }
-        while @i < 3
-        """ + "\n" + pushes + "\n" + instruction + "\n" + pops + "\n" + """
-        load i
-        inc
-        store i
-        end
-        load i
-        return
+        while @i < 3;
+        """ + "\n" + pushes + "\n" + instruction + ";\n" + pops + "\n" + """
+        load i;
+        inc;
+        store i;
+        end;
+        load i;
+        return;
         }
         }
         """;

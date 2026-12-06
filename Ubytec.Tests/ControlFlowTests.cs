@@ -257,7 +257,7 @@ public class ControlFlowTests
     [InlineData("if Twice(2) == 4 && Constant() == 42;\nreturn Constant();\nend;\nreturn 0;", 42)]
     [InlineData("if 1 || Fault();\nreturn 42;\nend;\nreturn 0;", 42)]
     [InlineData("local t_int64 i 3\nreturn Combine(i++, ++i);", 35)]
-    [InlineData("call Combine(4, Twice(1))\nreturn", 42)]
+    [InlineData("call Combine(4, Twice(1));\nreturn;", 42)]
     [InlineData("switch Twice(1);\nbranch 2;\nreturn 42;\nend;\ndefault;\nreturn 0;\nend;", 42)]
     public void CallsComposeAsScalarSubexpressions(string body, int expected)
     {

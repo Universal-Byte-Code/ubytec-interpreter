@@ -29,7 +29,7 @@ public class ModuleCallTests
     }
     [Fact]
     public void BridgeValidatesArgumentDepth() =>
-        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source.Replace("push 8192",""),
+        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source.Replace("push 8192;",""),
             emitProcessEntryPoint:false, enableModuleCalls:true));
     [Fact]
     public void BridgeRequiresLibraryCompilation() =>

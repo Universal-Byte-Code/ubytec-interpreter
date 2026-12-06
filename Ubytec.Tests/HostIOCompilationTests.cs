@@ -27,7 +27,7 @@ public class HostIOCompilationTests
     }
     [Fact]
     public void HostCallsValidateFiveCellArgumentDepth() =>
-        Assert.ThrowsAny<Exception>(()=>SourceCompiler.Compile(Source.Replace("push 257",""),emitProcessEntryPoint:false,enableModuleCalls:true,enableHostIO:true));
+        Assert.ThrowsAny<Exception>(()=>SourceCompiler.Compile(Source.Replace("push 257;",""),emitProcessEntryPoint:false,enableModuleCalls:true,enableHostIO:true));
     [Theory]
     [InlineData("HostRead")] [InlineData("HostWrite")]
     public void HostNamesCannotBeRedefined(string name)=>

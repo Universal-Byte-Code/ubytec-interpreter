@@ -85,7 +85,7 @@ public sealed class PortableContextTests
     [Fact]
     public void IndependentVerifierRejectsOutOfContextFunctionAddress()
     {
-        string source = Source.Replace("call Owner\n        return", "fnaddr Owner\n        calli 0 t_int64\n        return", StringComparison.Ordinal);
+        string source = Source.Replace("call Owner;", "fnaddr Owner;\n        calli 0 t_int64;", StringComparison.Ordinal);
         Assert.NotEqual(Source, source);
         byte[] bytes = Build(source: source);
         Span<byte> body = Body(bytes, 2);
@@ -156,8 +156,8 @@ public sealed class PortableContextTests
     }
 
     [Theory]
-    [InlineData("push 1\ncalli 0 t_int64\nreturn", "FNADDR and CALLI")]
-    [InlineData("push 1\nload\nreturn", "raw memory")]
+    [InlineData("push 1;\ncalli 0 t_int64;\nreturn;", "FNADDR and CALLI")]
+    [InlineData("push 1;\nload;\nreturn;", "raw memory")]
     public void DirectOnlyRejectsUnsafeInstructionsEvenWhenWireIsOtherwiseValid(string body, string message)
     {
         string source = $$"""

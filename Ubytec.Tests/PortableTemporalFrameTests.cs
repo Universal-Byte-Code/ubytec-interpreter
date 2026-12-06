@@ -24,21 +24,21 @@ public sealed class PortableTemporalFrameTests
     [InlineData(true)]
     public void RecursiveCallsHaveDistinctActivationsAndDeterministicUnwind(bool fault)
     {
-        string leaf = fault ? "trap" : "push 7\nreturn";
+        string leaf = fault ? "trap;" : "push 7;\nreturn;";
         byte[] image = Image($$"""
             func Main() -> t_int64 {
-                push 2
-                call Recur
-                return
+                push 2;
+                call Recur;
+                return;
             }
             func Recur(t_int64 n) -> t_int64 {
-                if @n <= 0
+                if @n <= 0;
                     {{leaf}}
-                end
-                load n
-                dec
-                call Recur
-                return
+                end;
+                load n;
+                dec;
+                call Recur;
+                return;
             }
             """);
         var serial = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 2);
@@ -85,21 +85,21 @@ public sealed class PortableTemporalFrameTests
     }
 
     [Theory]
-    [InlineData("block checked (t_int64, t_int64) -> t_int16", "add", 142L)]
-    [InlineData("block checked (t_int64, t_int64) -> t_int16", "add\nbreak", 142L)]
-    [InlineData("block checked 9 (t_int64, t_int64) -> t_int16", "add\nloop\nbreak 9\nend", 142L)]
+    [InlineData("block checked (t_int64, t_int64) -> t_int16;", "add;", 142L)]
+    [InlineData("block checked (t_int64, t_int64) -> t_int16;", "add;\nbreak;", 142L)]
+    [InlineData("block checked 9 (t_int64, t_int64) -> t_int16;", "add;\nloop;\nbreak 9;\nend;", 142L)]
     public void ContractedBlocksPreservePrefixAndMatchNative(string header, string body, long expected)
     {
         byte[] image = Image($$"""
             func Main() -> t_int64 {
-                push 100
-                push 2
-                push 40
+                push 100;
+                push 2;
+                push 40;
                 {{header}}
                 {{body}}
-                end
-                add
-                return
+                end;
+                add;
+                return;
             }
             """);
         var managed = PortableTemporalScalarReference.Run(image, [0], quantum: 2);
@@ -109,12 +109,12 @@ public sealed class PortableTemporalFrameTests
     }
 
     [Theory]
-    [InlineData("push 65535\nblock checked (t_int16) -> t_int16\nend", "CheckedBlockInput")]
-    [InlineData("block checked () -> t_int16\npush 65535\nend", "CheckedBlockResult")]
-    [InlineData("block checked () -> t_int16\npush 65535\nbreak\nend", "CheckedBlockResult")]
+    [InlineData("push 65535;\nblock checked (t_int16) -> t_int16;\nend;", "CheckedBlockInput")]
+    [InlineData("block checked () -> t_int16;\npush 65535;\nend;", "CheckedBlockResult")]
+    [InlineData("block checked () -> t_int16;\npush 65535;\nbreak;\nend;", "CheckedBlockResult")]
     public void CheckedConversionsFaultAtAttemptedPortableInstruction(string body, string reason)
     {
-        byte[] image = Image("func Main() -> t_int64 {\n" + body + "\nreturn\n}");
+        byte[] image = Image("func Main() -> t_int64 {\n" + body + "\nreturn;\n}");
         var outcome = PortableTemporalScalarReference.Run(image, [0], quantum: 1);
         Assert.Null(Assert.Single(outcome.Results));
         Assert.Equal(reason, outcome.Trace.Single(e => e.Kind == PortableScalarBoundaryKind.Trap).Event.Scalar!.FaultReason);

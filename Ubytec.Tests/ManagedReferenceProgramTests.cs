@@ -15,11 +15,11 @@ public class ManagedReferenceProgramTests
     public void SourceDeclarationsAndRepeatedEvaluationExecute()
     {
         var program = Compile("""
-            t_int64 x 42
-            t_int64& ref = x
-            t_int64&& outer = ref
-            @@outer = 73
-            return @@@outer
+            t_int64 x 42;
+            t_int64& ref = x;
+            t_int64&& outer = ref;
+            @@outer = 73;
+            return @@@outer;
             """);
         Assert.Equal(73, program.Run().Bits);
         Assert.Equal(73, program.Run().Bits);
@@ -39,7 +39,7 @@ public class ManagedReferenceProgramTests
     [InlineData("-@@ref", -42)]
     public void OrdinaryScalarOperationsComposeWithIndirectEvaluation(string expression, long expected)
     {
-        var program = Compile("t_int64 x 42\nt_int64& ref = x\nreturn " + expression);
+        var program = Compile("t_int64 x 42;\nt_int64& ref = x;\nreturn " + expression + ";");
         Assert.Equal(expected, program.Run().Bits);
     }
 
@@ -47,11 +47,11 @@ public class ManagedReferenceProgramTests
     public void IncrementAndDecrementConsumeComputedDesignationsOnce()
     {
         var program = Compile("""
-            t_int64 x 42
-            t_int64& ref = x
-            t_int64 before = (@ref)++
-            ++@ref
-            return @before + @@ref
+            t_int64 x 42;
+            t_int64& ref = x;
+            t_int64 before = (@ref)++;
+            ++@ref;
+            return @before + @@ref;
             """);
         Assert.Equal(86, program.Run().Bits);
     }
@@ -62,8 +62,8 @@ public class ManagedReferenceProgramTests
     [InlineData("true && ((@ref = 1) == 1)", 1)]
     public void LogicalOperatorsPreserveShortCircuitEffects(string expression, long expected)
     {
-        var program = Compile("t_int64 x 42\nt_int64& ref = x\nt_bool flag = " +
-            expression + "\nreturn @x");
+        var program = Compile("t_int64 x 42;\nt_int64& ref = x;\nt_bool flag = " +
+            expression + ";\nreturn @x;");
         Assert.Equal(expected, program.Run().Bits);
     }
 
@@ -71,9 +71,9 @@ public class ManagedReferenceProgramTests
     public void UnsignedDivisionUsesTheSameCellArithmetic()
     {
         var program = Compile("""
-            t_uint64 x 18446744073709551615u
-            t_uint64& ref = x
-            return @@ref / 2u
+            t_uint64 x 18446744073709551615u;
+            t_uint64& ref = x;
+            return @@ref / 2u;
             """, result: "t_uint64");
         Assert.Equal(long.MaxValue, program.Run().Bits);
     }
@@ -81,21 +81,21 @@ public class ManagedReferenceProgramTests
     [Fact]
     public void IntegerTrapAndDesignationArithmeticAreRejected()
     {
-        var trap = Compile("t_int64 x 42\nt_int64& ref = x\nreturn @@ref / 0");
+        var trap = Compile("t_int64 x 42;\nt_int64& ref = x;\nreturn @@ref / 0;");
         Assert.Contains("arithmetic trap", Assert.Throws<SyntaxException>(() => trap.Run()).Message);
-        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 42\nreturn x + 1"));
+        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 42;\nreturn x + 1;"));
     }
 
     [Fact]
     public void WhileAndIndirectMutationUseTheSameEntityAcrossIterations()
     {
         var program = Compile("""
-            t_int64 x 0
-            t_int64& ref = x
-            while @@ref < 7
-                ++@ref
-            end
-            return @x
+            t_int64 x 0;
+            t_int64& ref = x;
+            while @@ref < 7;
+                ++@ref;
+            end;
+            return @x;
             """);
         Assert.Equal(7, program.Run().Bits);
     }
@@ -104,21 +104,21 @@ public class ManagedReferenceProgramTests
     public void NestedLoopTransfersAndIdentityPredicates()
     {
         var program = Compile("""
-            t_int64 x 0
-            t_int64& ref = x
-            loop
-                ++@ref
-                if @@ref < 3
-                    continue
-                end
-                loop
-                    if x == @ref
-                        break
-                    end
-                end
-                break
-            end
-            return @x
+            t_int64 x 0;
+            t_int64& ref = x;
+            loop;
+                ++@ref;
+                if @@ref < 3;
+                    continue;
+                end;
+                loop;
+                    if x == @ref;
+                        break;
+                    end;
+                end;
+                break;
+            end;
+            return @x;
             """);
         Assert.Equal(3, program.Run().Bits);
     }
@@ -128,53 +128,53 @@ public class ManagedReferenceProgramTests
     [InlineData("false", 73)]
     public void BranchesCanMergeDesignationOperands(string condition, int expected)
     {
-        var program = Compile("t_int64 x 42\nt_int64 y 73\nt_int64& ref = x\nif " +
-            condition + "\npush x\nelse\npush y\nend\nstore ref\nreturn @@ref");
+        var program = Compile("t_int64 x 42;\nt_int64 y 73;\nt_int64& ref = x;\nif " +
+            condition + ";\npush x;\nelse;\npush y;\nend;\nstore ref;\nreturn @@ref;");
         Assert.Equal(expected, program.Run().Bits);
     }
 
     [Theory]
-    [InlineData("if true\npush x\nelse\nload x\nend\nreturn")]
-    [InlineData("while @x < 2\npush x\nend\nreturn @x")]
-    [InlineData("loop\npush x\nbreak\nend\nreturn @x")]
-    [InlineData("if x\nreturn @x\nend\nreturn @x")]
-    [InlineData("if true\nreturn @x\nend")]
-    [InlineData("break\nreturn @x")]
-    [InlineData("loop\nt_int64 inner 0\nbreak\nend\nreturn @inner")]
+    [InlineData("if true;\npush x;\nelse;\nload x;\nend;\nreturn;")]
+    [InlineData("while @x < 2;\npush x;\nend;\nreturn @x;")]
+    [InlineData("loop;\npush x;\nbreak;\nend;\nreturn @x;")]
+    [InlineData("if x;\nreturn @x;\nend;\nreturn @x;")]
+    [InlineData("if true;\nreturn @x;\nend;")]
+    [InlineData("break;\nreturn @x;")]
+    [InlineData("loop;\nt_int64 inner 0;\nbreak;\nend;\nreturn @inner;")]
     public void IncompatibleControlFlowIsRejected(string body) =>
-        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 0\n" + body));
+        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 0;\n" + body));
 
     [Fact]
     public void IterationsCreateFreshIndividualsEvenWhenValuesAreEqual()
     {
         var program = Compile("""
-            t_int64 x 0
-            t_int64 seed 42
-            t_int64& ref = seed
-            t_bool distinct false
-            while @x < 2
-                t_int64 inner 42
-                if @x == 0
-                    ref = inner
-                else
-                    distinct = inner != @ref
-                end
-                ++x
-            end
-            return @distinct
+            t_int64 x 0;
+            t_int64 seed 42;
+            t_int64& ref = seed;
+            t_bool distinct false;
+            while @x < 2;
+                t_int64 inner 42;
+                if @x == 0;
+                    ref = inner;
+                else;
+                    distinct = inner != @ref;
+                end;
+                ++x;
+            end;
+            return @distinct;
             """, result: "t_bool");
         Assert.Equal(1, program.Run().Bits);
     }
 
     [Theory]
-    [InlineData("break")]
-    [InlineData("continue")]
-    [InlineData("nop")]
+    [InlineData("break;")]
+    [InlineData("continue;")]
+    [InlineData("nop;")]
     public void LeavingIterationDestroysItsIndividual(string transfer)
     {
-        var program = Compile("t_int64 x 0\nt_int64 seed 42\nt_int64& ref = seed\nwhile @x < 1\n" +
-            "t_int64 inner 42\nref = inner\n++x\n" + transfer +
-            "\nend\nreturn @@ref");
+        var program = Compile("t_int64 x 0;\nt_int64 seed 42;\nt_int64& ref = seed;\nwhile @x < 1;\n" +
+            "t_int64 inner 42;\nref = inner;\n++x;\n" + transfer +
+            "\nend;\nreturn @@ref;");
         Assert.Contains("not live", Assert.Throws<SyntaxException>(() => program.Run()).Message);
     }
 
@@ -182,28 +182,28 @@ public class ManagedReferenceProgramTests
     public void ExitingConditionalBranchDestroysItsLocal()
     {
         var program = Compile("""
-            t_int64 seed 42
-            t_int64& ref = seed
-            if true
-                t_int64 inner 42
-                ref = inner
-            end
-            return @@ref
+            t_int64 seed 42;
+            t_int64& ref = seed;
+            if true;
+                t_int64 inner 42;
+                ref = inner;
+            end;
+            return @@ref;
             """);
         Assert.Contains("not live", Assert.Throws<SyntaxException>(() => program.Run()).Message);
     }
 
     [Theory]
-    [InlineData("t_int64 x = @x\nreturn @x")]
-    [InlineData("if true\nt_int64 inner 42\nelse\nreturn @inner\nend\nreturn 0")]
-    [InlineData("t_int64 before = @later\nt_int64 later 42\nreturn @before")]
+    [InlineData("t_int64 x = @x;\nreturn @x;")]
+    [InlineData("if true;\nt_int64 inner 42;\nelse;\nreturn @inner;\nend;\nreturn 0;")]
+    [InlineData("t_int64 before = @later;\nt_int64 later 42;\nreturn @before;")]
     public void ScopeAndDeclarationOrderConstrainVisibility(string body) =>
         Assert.Throws<SyntaxException>(() => Compile(body));
 
     [Fact]
     public void ReturningBlockLocalCannotEscapeItsActivation()
     {
-        var program = Compile("t_int64& ref = Escape()\nreturn @@ref", """
+        var program = Compile("t_int64& ref = Escape();\nreturn @@ref;", """
             func Escape() -> t_int64&
             {
                 loop;
@@ -219,11 +219,11 @@ public class ManagedReferenceProgramTests
     public void SuspendedExpressionRetainsDestinationAndEffectsAcrossCalls()
     {
         var program = Compile("""
-            t_int64 x 10
-            t_int64 y 20
-            t_int64& ref = x
-            @ref = Redirect(ref, y) + 2
-            return @x * 100 + @y
+            t_int64 x 10;
+            t_int64 y 20;
+            t_int64& ref = x;
+            @ref = Redirect(ref, y) + 2;
+            return @x * 100 + @y;
             """, """
             func Redirect(t_int64&& slot, t_int64& target) -> t_int64
             {
@@ -238,9 +238,9 @@ public class ManagedReferenceProgramTests
     public void ResumableCallsDoNotRepeatEarlierOperands()
     {
         var program = Compile("""
-            t_int64 x 1
-            t_int64 result = Bump(x) * 10 + Bump(x)
-            return @result * 10 + @x
+            t_int64 x 1;
+            t_int64 result = Bump(x) * 10 + Bump(x);
+            return @result * 10 + @x;
             """, """
             func Bump(t_int64& target) -> t_int64
             {
@@ -252,55 +252,55 @@ public class ManagedReferenceProgramTests
     }
 
     [Theory]
-    [InlineData("push 42", 42L)]
-    [InlineData("push -1", -1L)]
-    [InlineData("push 0x100", 256L)]
-    [InlineData("push (6 * 7)", 42L)]
+    [InlineData("push 42;", 42L)]
+    [InlineData("push -1;", -1L)]
+    [InlineData("push 0x100;", 256L)]
+    [InlineData("push (6 * 7);", 42L)]
     public void ImmediateAndExpressionPushShareTheAdmittedOperandStack(string push, long expected)
     {
-        Assert.Equal(expected, Compile(push + "\nreturn").Run().Bits);
+        Assert.Equal(expected, Compile(push + "\nreturn;").Run().Bits);
     }
 
     [Fact]
     public void ExplicitScalarStackOpcodesUseTheSameTypedSemanticsAsExpressions()
     {
-        Assert.Equal(42, Compile("push 6\npush 7\nmul\nreturn").Run().Bits);
-        Assert.Equal(1, Compile("push 7\npush 6\ngt\nreturn", result: "t_bool").Run().Bits);
+        Assert.Equal(42, Compile("push 6;\npush 7;\nmul;\nreturn;").Run().Bits);
+        Assert.Equal(1, Compile("push 7;\npush 6;\ngt;\nreturn;", result: "t_bool").Run().Bits);
         Assert.Contains("arithmetic trap", Assert.Throws<SyntaxException>(() =>
-            Compile("push 1\npush 0\ndiv\nreturn").Run()).Message);
-        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 1\npush x\npush 1\nadd\nreturn"));
+            Compile("push 1;\npush 0;\ndiv;\nreturn;").Run()).Message);
+        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 1;\npush x;\npush 1;\nadd;\nreturn;"));
     }
 
     [Fact]
     public void GenericStackInstructionsPreserveDesignationIdentityAndType()
     {
         var program = Compile("""
-            t_int64 x 42
-            t_int64 y 73
-            t_int64& ref = y
-            push x
-            dup
-            push y
-            swap
-            store ref
-            pop
-            pop
-            return @@ref
+            t_int64 x 42;
+            t_int64 y 73;
+            t_int64& ref = y;
+            push x;
+            dup;
+            push y;
+            swap;
+            store ref;
+            pop;
+            pop;
+            return @@ref;
             """);
         Assert.Equal(42, program.Run().Bits);
-        Assert.Throws<SyntaxException>(() => Compile("dup\nreturn 1"));
+        Assert.Throws<SyntaxException>(() => Compile("dup;\nreturn 1;"));
     }
 
     [Fact]
     public void ContextsAdvanceInSharedRoundsWithoutSharingPrivateBindings()
     {
         var program = Compile("""
-            t_int64 x 0
-            t_int64& ref = x
-            while @x < 3
-                ++@ref
-            end
-            return @@ref
+            t_int64 x 0;
+            t_int64& ref = x;
+            while @x < 3;
+                ++@ref;
+            end;
+            return @@ref;
             """);
         var first = program.RunContexts(["Main", "Main"], quantum: 1);
         var second = program.RunContexts(["Main", "Main"], quantum: 1, parallelPreparation: true);
@@ -317,12 +317,12 @@ public class ManagedReferenceProgramTests
     }
 
     [Theory]
-    [InlineData("nop")]
-    [InlineData("continue")]
+    [InlineData("nop;")]
+    [InlineData("continue;")]
     public void StackWhileConsumesAndReplenishesConditionWithFreshIterations(string transfer)
     {
-        var program = Compile("t_int64 count 3\nload count\nwhile\nt_int64 localValue 42\n" +
-            "load count\ndec\ndup\nstore count\n" + transfer + "\nend\nreturn @count");
+        var program = Compile("t_int64 count 3;\nload count;\nwhile;\nt_int64 localValue 42;\n" +
+            "load count;\ndec;\ndup;\nstore count;\n" + transfer + "\nend;\nreturn @count;");
         var observed = program.RunObserved();
         Assert.Equal(0, observed.Result.Bits);
         var enters = observed.Events.Where(e => e.Effect?.Kind ==
@@ -334,11 +334,11 @@ public class ManagedReferenceProgramTests
     [Fact]
     public void StackWhileBreakPreservesPrefixWithoutReplenishingCondition()
     {
-        Assert.Equal(42, Compile("push 42\npush 1\nwhile\nbreak\nend\nreturn").Run().Bits);
-        Assert.Equal(42, Compile("push 42\npush 0\nwhile\ntrap\nend\nreturn").Run().Bits);
-        Assert.Throws<SyntaxException>(() => Compile("push 1\nwhile\nend\nreturn 42"));
-        Assert.Throws<SyntaxException>(() => Compile("push 1\nwhile\ncontinue\nend\nreturn 42"));
-        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 1\npush x\nwhile\nbreak\nend\nreturn 42"));
+        Assert.Equal(42, Compile("push 42;\npush 1;\nwhile;\nbreak;\nend;\nreturn;").Run().Bits);
+        Assert.Equal(42, Compile("push 42;\npush 0;\nwhile;\ntrap;\nend;\nreturn;").Run().Bits);
+        Assert.Throws<SyntaxException>(() => Compile("push 1;\nwhile;\nend;\nreturn 42;"));
+        Assert.Throws<SyntaxException>(() => Compile("push 1;\nwhile;\ncontinue;\nend;\nreturn 42;"));
+        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 1;\npush x;\nwhile;\nbreak;\nend;\nreturn 42;"));
     }
 
     [Theory]
@@ -347,8 +347,8 @@ public class ManagedReferenceProgramTests
     [InlineData(3, 30)]
     public void SwitchSelectsFirstMatchingBranchOrDefault(int selector, int expected)
     {
-        var body = "push " + selector + "\nswitch\nbranch 1\npush 10\nend\nbranch 2\npush 20\nend\n" +
-            "branch 2\npush 99\nend\ndefault\npush 30\nend\nreturn";
+        var body = "push " + selector + ";\nswitch;\nbranch 1;\npush 10;\nend;\nbranch 2;\npush 20;\nend;\n" +
+            "branch 2;\npush 99;\nend;\ndefault;\npush 30;\nend;\nreturn;";
         Assert.Equal(expected, Compile(body).Run().Bits);
     }
 
@@ -356,41 +356,41 @@ public class ManagedReferenceProgramTests
     public void SwitchEvaluatesSelectorOnceAndBreakRetiresCase()
     {
         var program = Compile("""
-            t_int64 x 0
-            switch (++x)
-                branch 1
-                    t_int64 localValue 42
-                    break
-                end
-                default
-                    trap
-            end
-            return @x
+            t_int64 x 0;
+            switch (++x);
+                branch 1;
+                    t_int64 localValue 42;
+                    break;
+                end;
+                default;
+                    trap;
+            end;
+            return @x;
             """);
         Assert.Equal(1, program.Run().Bits);
-        Assert.Equal(42, Compile("push 42\npush 9\nswitch\nbranch 1\nnop\nend\nend\nreturn").Run().Bits);
-        Assert.Equal(1, Compile("default\nreturn").Run().Bits);
-        Assert.Throws<SyntaxException>(() => Compile("push 1\nswitch\nbranch 1\npush 2\nend\nend\nreturn 42"));
-        Assert.Throws<SyntaxException>(() => Compile("push 1\nswitch\ndefault\ndefault\nend\nreturn 42"));
+        Assert.Equal(42, Compile("push 42;\npush 9;\nswitch;\nbranch 1;\nnop;\nend;\nend;\nreturn;").Run().Bits);
+        Assert.Equal(1, Compile("default;\nreturn;").Run().Bits);
+        Assert.Throws<SyntaxException>(() => Compile("push 1;\nswitch;\nbranch 1;\npush 2;\nend;\nend;\nreturn 42;"));
+        Assert.Throws<SyntaxException>(() => Compile("push 1;\nswitch;\ndefault;\ndefault;\nend;\nreturn 42;"));
     }
 
     [Theory]
-    [InlineData("end", "")]
-    [InlineData("break", "end")]
+    [InlineData("end;", "")]
+    [InlineData("break;", "end;")]
     public void BlockContractsConvertAndPreservePrefix(string exit, string suffix)
     {
-        var body = "push 100\npush 2\npush 40\nblock checked (t_int64, t_int64) -> t_int16\nadd\n" +
-            exit + "\n" + suffix + "\nblock (t_int16) -> t_int64\nend\nadd\nreturn";
+        var body = "push 100;\npush 2;\npush 40;\nblock checked (t_int64, t_int64) -> t_int16;\nadd;\n" +
+            exit + "\n" + suffix + "\nblock (t_int16) -> t_int64;\nend;\nadd;\nreturn;";
         Assert.Equal(142, Compile(body).Run().Bits);
     }
 
     [Theory]
-    [InlineData("switch 7", "branch 1")]
-    [InlineData("switch", "branch 1 7")]
+    [InlineData("switch 7;", "branch 1;")]
+    [InlineData("switch;", "branch 1 7;")]
     public void LabeledBreakResolvesThroughNestedLoop(string selection, string branch)
     {
-        var program = Compile("push 1\n" + selection + "\n" + branch +
-            "\nloop\nt_int64 inner 42\nbreak 7\nend\nend\nend\nreturn 42");
+        var program = Compile("push 1;\n" + selection + "\n" + branch +
+            "\nloop;\nt_int64 inner 42;\nbreak 7;\nend;\nend;\nend;\nreturn 42;");
         var observed = program.RunObserved();
         Assert.Equal(42, observed.Result.Bits);
         var scopes = observed.Events.Where(e => e.Effect?.Kind ==
@@ -402,33 +402,33 @@ public class ManagedReferenceProgramTests
     public void NonlocalBreakCompletesOnlyDestinationContract()
     {
         var body = """
-            block checked 9 () -> t_int64
-                block checked () -> t_int16
-                    t_int64 inner 1
-                    push 65535
-                    break 9
-                end
-            end
-            return
+            block checked 9 () -> t_int64;
+                block checked () -> t_int16;
+                    t_int64 inner 1;
+                    push 65535;
+                    break 9;
+                end;
+            end;
+            return;
             """;
         Assert.Equal(65535, Compile(body).Run().Bits);
-        Assert.Throws<SyntaxException>(() => Compile("block () -> t_void\ncontinue\nend\nreturn 42"));
-        Assert.Throws<SyntaxException>(() => Compile("loop\nbreak 999\nend\nreturn 42"));
-        Assert.Throws<SyntaxException>(() => Compile("block 9\nbreak 9\nend\nreturn 42"));
+        Assert.Throws<SyntaxException>(() => Compile("block () -> t_void;\ncontinue;\nend;\nreturn 42;"));
+        Assert.Throws<SyntaxException>(() => Compile("loop;\nbreak 999;\nend;\nreturn 42;"));
+        Assert.Throws<SyntaxException>(() => Compile("block 9;\nbreak 9;\nend;\nreturn 42;"));
     }
 
     [Fact]
     public void ContinueCanAbandonIntermediateContractWithoutCompletingIt()
     {
         var program = Compile("""
-            t_int64 count 0
-            while @count < 3
-                block checked () -> t_int16
-                    ++count
-                    continue
-                end
-            end
-            return @count
+            t_int64 count 0;
+            while @count < 3;
+                block checked () -> t_int16;
+                    ++count;
+                    continue;
+                end;
+            end;
+            return @count;
             """);
         Assert.Equal(3, program.Run().Bits);
     }
@@ -436,23 +436,23 @@ public class ManagedReferenceProgramTests
     [Fact]
     public void BlockContractChecksInputsResultsAndProtectedPrefix()
     {
-        Assert.Equal(-1, Compile("block t_int16\npush 65535\nend\nblock (t_int16) -> t_int64\nend\nreturn").Run().Bits);
-        Assert.Equal(42, Compile("push 42\nblock () -> t_void\npush 1\npop\nend\nreturn").Run().Bits);
-        Assert.Equal(42, Compile("block\npush 42\nend\nreturn").Run().Bits);
+        Assert.Equal(-1, Compile("block t_int16;\npush 65535;\nend;\nblock (t_int16) -> t_int64;\nend;\nreturn;").Run().Bits);
+        Assert.Equal(42, Compile("push 42;\nblock () -> t_void;\npush 1;\npop;\nend;\nreturn;").Run().Bits);
+        Assert.Equal(42, Compile("block;\npush 42;\nend;\nreturn;").Run().Bits);
         Assert.Contains("input conversion", Assert.Throws<SyntaxException>(() =>
-            Compile("push 65535\nblock checked (t_int16) -> t_void\npop\nend\nreturn 42").Run()).Message);
+            Compile("push 65535;\nblock checked (t_int16) -> t_void;\npop;\nend;\nreturn 42;").Run()).Message);
         Assert.Contains("result conversion", Assert.Throws<SyntaxException>(() =>
-            Compile("block checked () -> t_int16\npush 65535\nend\npop\nreturn 42").Run()).Message);
-        foreach (string op in new[] { "pop\npop", "pick 1", "clear", "add" })
-            Assert.Throws<SyntaxException>(() => Compile("push 100\npush 42\nblock (t_int64) -> t_void\n" +
-                op + "\nend\nreturn"));
-        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 1\npush x\nblock (t_int64) -> t_void\npop\nend\nreturn 42"));
+            Compile("block checked () -> t_int16;\npush 65535;\nend;\npop;\nreturn 42;").Run()).Message);
+        foreach (string op in new[] { "pop;\npop;", "pick 1;", "clear;", "add;" })
+            Assert.Throws<SyntaxException>(() => Compile("push 100;\npush 42;\nblock (t_int64) -> t_void;\n" +
+                op + "\nend;\nreturn;"));
+        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 1;\npush x;\nblock (t_int64) -> t_void;\npop;\nend;\nreturn 42;"));
     }
 
     [Fact]
     public void ExplicitTrapIsTerminalAndUnwindsOnlyItsContext()
     {
-        var program = Compile("return 42", """
+        var program = Compile("return 42;", """
             func Faulty() -> t_int64
             {
                 loop;
@@ -471,13 +471,13 @@ public class ManagedReferenceProgramTests
             .Select(e => e.Effect!.Kind.ToString()).ToArray();
         Assert.Equal(new[] { "SourceStatement", "SourceFault", "ScopeLeave", "ScopeLeave",
             "SourceActivationAbort", "ContextCancelled" }, effects.TakeLast(6));
-        Assert.Contains("Explicit trap", Assert.Throws<SyntaxException>(() => Compile("trap").Run()).Message);
+        Assert.Contains("Explicit trap", Assert.Throws<SyntaxException>(() => Compile("trap;").Run()).Message);
     }
 
     [Fact]
     public void FaultUnwindsOneContextWithoutStoppingAnother()
     {
-        var program = Compile("return 42", """
+        var program = Compile("return 42;", """
             func Faulty() -> t_int64
             {
                 loop;
@@ -498,7 +498,7 @@ public class ManagedReferenceProgramTests
     [Fact]
     public void NestedCallsPublishScopesBeforeReturningToCaller()
     {
-        var program = Compile("t_int64 x 42\nreturn ReadTarget(x)", """
+        var program = Compile("t_int64 x 42;\nreturn ReadTarget(x);", """
             func ReadTarget(t_int64& target) -> t_int64
             {
                 return @@target;
@@ -525,12 +525,12 @@ public class ManagedReferenceProgramTests
     public void SourceScopesShareTheTemporalLedgerAndReplayLocalOrder()
     {
         var program = Compile("""
-            t_int64 x 0
-            while @x < 2
-                t_int64 inner 42
-                ++x
-            end
-            return @x
+            t_int64 x 0;
+            while @x < 2;
+                t_int64 inner 42;
+                ++x;
+            end;
+            return @x;
             """);
         var first = program.RunObserved();
         var second = program.RunObserved();
@@ -557,7 +557,7 @@ public class ManagedReferenceProgramTests
     [Fact]
     public void InfiniteControlFlowConsumesFuel()
     {
-        var program = Compile("loop\nnop\nend");
+        var program = Compile("loop;\nnop;\nend;");
         Assert.Contains("fuel exhausted", Assert.Throws<SyntaxException>(() => program.Run(fuel: 10)).Message);
     }
 
@@ -565,13 +565,13 @@ public class ManagedReferenceProgramTests
     public void ComputedMemoryOperandsExecuteThroughTheTypedStack()
     {
         var program = Compile("""
-            t_int64 x 42
-            t_int64 y 73
-            t_int64& ref = x
-            load y
-            store @ref
-            load @ref
-            return
+            t_int64 x 42;
+            t_int64 y 73;
+            t_int64& ref = x;
+            load y;
+            store @ref;
+            load @ref;
+            return;
             """);
         Assert.Equal(73, program.Run().Bits);
     }
@@ -580,29 +580,29 @@ public class ManagedReferenceProgramTests
     public void StackPreservesDesignationsWithoutIntegerEncoding()
     {
         var program = Compile("""
-            t_int64 x 42
-            t_int64 y 73
-            t_int64& ref = x
-            t_int64& other = y
-            load ref
-            store other
-            load @other
-            return
+            t_int64 x 42;
+            t_int64 y 73;
+            t_int64& ref = x;
+            t_int64& other = y;
+            load ref;
+            store other;
+            load @other;
+            return;
             """);
         Assert.Equal(42, program.Run().Bits);
     }
 
     [Theory]
-    [InlineData("load @x")]
-    [InlineData("load")]
-    [InlineData("load t_int64")]
-    [InlineData("store ref")]
-    [InlineData("load x\nstore ref")]
-    [InlineData("load ref\nstore x")]
-    [InlineData("load x")]
+    [InlineData("load @x;")]
+    [InlineData("load;")]
+    [InlineData("load t_int64;")]
+    [InlineData("store ref;")]
+    [InlineData("load x;\nstore ref;")]
+    [InlineData("load ref;\nstore x;")]
+    [InlineData("load x;")]
     public void InvalidMemoryAndStackContractsAreRejected(string operation) =>
         Assert.Throws<SyntaxException>(() => Compile(
-            "t_int64 x 42\nt_int64& ref = x\n" + operation + "\nreturn @x"));
+            "t_int64 x 42;\nt_int64& ref = x;\n" + operation + "\nreturn @x;"));
 
     [Fact]
     public void ExplicitReferenceArgumentLendsExistingAuthority()
@@ -615,9 +615,9 @@ public class ManagedReferenceProgramTests
             }
             """;
         var program = Compile("""
-            t_int64 x 42
-            t_int64& ref = Change(x)
-            return @@ref
+            t_int64 x 42;
+            t_int64& ref = Change(x);
+            return @@ref;
             """, helpers);
         Assert.Equal(55, program.Run().Bits);
     }
@@ -628,7 +628,7 @@ public class ManagedReferenceProgramTests
     [InlineData("@x == @y", 1)]
     public void IdentityAndOrdinaryEqualityRemainDistinct(string expression, int expected)
     {
-        var program = Compile("t_int64 x 42\nt_int64 y 42\nt_int64& ref = x\nreturn " + expression,
+        var program = Compile("t_int64 x 42;\nt_int64 y 42;\nt_int64& ref = x;\nreturn " + expression + ";",
             result: "t_bool");
         Assert.Equal(expected, program.Run().Bits);
     }
@@ -642,7 +642,7 @@ public class ManagedReferenceProgramTests
                 return @@@target;
             }
             """;
-        var program = Compile("t_int64 x 42\nt_int64& ref = x\nreturn Inspect(ref)", helpers);
+        var program = Compile("t_int64 x 42;\nt_int64& ref = x;\nreturn Inspect(ref);", helpers);
         Assert.Contains("not authorized", Assert.Throws<SyntaxException>(() => program.Run()).Message);
     }
 
@@ -656,7 +656,7 @@ public class ManagedReferenceProgramTests
                 return x;
             }
             """;
-        var program = Compile("t_int64& ref = Escape()\nreturn @@ref", helpers);
+        var program = Compile("t_int64& ref = Escape();\nreturn @@ref;", helpers);
         Assert.Contains("activation-owned", Assert.Throws<SyntaxException>(() => program.Run()).Message);
     }
 
@@ -669,23 +669,23 @@ public class ManagedReferenceProgramTests
                 return @x;
             }
             """;
-        Assert.Throws<SyntaxException>(() => Compile("return 1", helpers));
+        Assert.Throws<SyntaxException>(() => Compile("return 1;", helpers));
     }
 
     [Theory]
-    [InlineData("t_int64& ref\nreturn 1")]
-    [InlineData("t_int64 x 42\nt_int64& ref = @x\nreturn 1")]
-    [InlineData("t_int64 x 42\nreturn @@x")]
-    [InlineData("push 1\nreturn 1")]
+    [InlineData("t_int64& ref;\nreturn 1;")]
+    [InlineData("t_int64 x 42;\nt_int64& ref = @x;\nreturn 1;")]
+    [InlineData("t_int64 x 42;\nreturn @@x;")]
+    [InlineData("push 1;\nreturn 1;")]
     public void UnsupportedOrIllTypedProgramsFailAdmission(string body) =>
         Assert.Throws<SyntaxException>(() => Compile(body));
 
     [Theory]
-    [InlineData("call Mutate(x)")]
-    [InlineData("push x\ncall Mutate")]
+    [InlineData("call Mutate(x);")]
+    [InlineData("push x;\ncall Mutate;")]
     public void VoidCallsBorrowAuthorityAndProduceNoStackValue(string call)
     {
-        var program = Compile("t_int64 x 41\n" + call + "\nreturn @x", """
+        var program = Compile("t_int64 x 41;\n" + call + "\nreturn @x;", """
             func Mutate(t_int64& target) -> t_void
             {
                 ++@target;
@@ -697,7 +697,7 @@ public class ManagedReferenceProgramTests
     [Fact]
     public void ExplicitAndImplicitVoidReturnsHaveNoResult()
     {
-        var program = Compile("call Explicit()\ncall Implicit\nreturn 42", """
+        var program = Compile("call Explicit();\ncall Implicit;\nreturn 42;", """
             func Explicit() -> t_void
             {
                 return;
@@ -714,18 +714,18 @@ public class ManagedReferenceProgramTests
         Assert.Null(result.Results[1].Result);
         Assert.Null(result.Results[1].Fault);
         Assert.Equal(42, result.Results[2].Result!.Value.Bits);
-        Assert.Throws<SyntaxException>(() => Compile("return 42", result: "t_void"));
-        Assert.Throws<SyntaxException>(() => Compile("push 42", result: "t_void"));
-        Assert.Throws<SyntaxException>(() => Compile("nop"));
-        Assert.Throws<SyntaxException>(() => Compile("return NoValue()", "func NoValue() -> t_void { return; }"));
+        Assert.Throws<SyntaxException>(() => Compile("return 42;", result: "t_void"));
+        Assert.Throws<SyntaxException>(() => Compile("push 42;", result: "t_void"));
+        Assert.Throws<SyntaxException>(() => Compile("nop;"));
+        Assert.Throws<SyntaxException>(() => Compile("return NoValue();", "func NoValue() -> t_void { return; }"));
     }
 
     [Theory]
-    [InlineData("call SumPair(2, 40)")]
-    [InlineData("push 2\npush 40\ncall SumPair")]
+    [InlineData("call SumPair(2, 40);")]
+    [InlineData("push 2;\npush 40;\ncall SumPair;")]
     public void DirectValueCallsUseTheSameContinuationAndArgumentOrder(string call)
     {
-        Assert.Equal(42, Compile(call + "\nreturn", """
+        Assert.Equal(42, Compile(call + "\nreturn;", """
             func SumPair(t_int64 a, t_int64 b) -> t_int64
             {
                 return @a + @b;
@@ -744,30 +744,30 @@ public class ManagedReferenceProgramTests
     [InlineData("t_char16", "65537", 1L)]
     public void NarrowScalarBindingsCanonicalizeAtStorage(string type, string literal, long expected)
     {
-        Assert.Equal(expected, Compile(type + " x " + literal + "\nreturn @x", result: type).Run().Bits);
+        Assert.Equal(expected, Compile(type + " x " + literal + ";\nreturn @x;", result: type).Run().Bits);
     }
 
     [Fact]
     public void NarrowScalarsPreserveDesignationsAndCanonicalizeMutationAndReturn()
     {
-        Assert.Equal(-128, Compile("t_sbyte x 127\nt_sbyte& ref = x\n++@ref\nreturn @@ref",
+        Assert.Equal(-128, Compile("t_sbyte x 127;\nt_sbyte& ref = x;\n++@ref;\nreturn @@ref;",
             result: "t_sbyte").Run().Bits);
-        Assert.Equal(-128, Compile("t_sbyte x 127\nt_sbyte y 1\nreturn @x + @y",
+        Assert.Equal(-128, Compile("t_sbyte x 127;\nt_sbyte y 1;\nreturn @x + @y;",
             result: "t_sbyte").Run().Bits);
-        Assert.Equal(1, Compile("t_uint32 a 4294967295\nt_uint32 b 1\nreturn @a > @b",
+        Assert.Equal(1, Compile("t_uint32 a 4294967295;\nt_uint32 b 1;\nreturn @a > @b;",
             result: "t_bool").Run().Bits);
-        Assert.Equal(42, Compile("t_byte x 42\nload x\nblock (t_byte) -> t_int64\nend\nreturn").Run().Bits);
-        Assert.Throws<SyntaxException>(() => Compile("t_int16 x 1\nt_int64& ref = x\nreturn 42"));
+        Assert.Equal(42, Compile("t_byte x 42;\nload x;\nblock (t_byte) -> t_int64;\nend;\nreturn;").Run().Bits);
+        Assert.Throws<SyntaxException>(() => Compile("t_int16 x 1;\nt_int64& ref = x;\nreturn 42;"));
     }
 
     [Fact]
     public void SourceLiteralProvenanceSurvivesImmediatePush()
     {
-        var unsigned = Compile("push 1u\nreturn", result: "t_uint64").Run();
+        var unsigned = Compile("push 1u;\nreturn;", result: "t_uint64").Run();
         Assert.Equal(1, unsigned.Bits);
         Assert.Equal(Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64, unsigned.Type);
-        Assert.Equal(1, Compile("push true\nreturn", result: "t_bool").Run().Bits);
-        Assert.Equal(65, Compile("push 'A'\nreturn", result: "t_char16").Run().Bits);
+        Assert.Equal(1, Compile("push true;\nreturn;", result: "t_bool").Run().Bits);
+        Assert.Equal(65, Compile("push 'A';\nreturn;", result: "t_char16").Run().Bits);
     }
 
     [Fact]
@@ -779,7 +779,7 @@ public class ManagedReferenceProgramTests
                 return Recur(@target);
             }
             """;
-        var program = Compile("t_int64 x 42\nreturn Recur(x)", helpers);
+        var program = Compile("t_int64 x 42;\nreturn Recur(x);", helpers);
         Assert.Throws<SyntaxException>(() => program.Run(maxDepth: 4));
         Assert.Throws<SyntaxException>(() => program.Run(fuel: 2));
     }

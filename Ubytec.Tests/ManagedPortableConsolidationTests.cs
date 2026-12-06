@@ -77,15 +77,15 @@ public sealed class ManagedPortableConsolidationTests
     }
 
     [Theory]
-    [InlineData("push 40\npush 2\nadd\nreturn", "t_int64", 42L)]
-    [InlineData("t_int64 x 40\nload x\npush 2\nadd\nstore x\nload x\nreturn", "t_int64", 42L)]
-    [InlineData("t_int16 x 65535\nreturn @x", "t_int16", -1L)]
+    [InlineData("push 40;\npush 2;\nadd;\nreturn;", "t_int64", 42L)]
+    [InlineData("t_int64 x 40;\nload x;\npush 2;\nadd;\nstore x;\nload x;\nreturn;", "t_int64", 42L)]
+    [InlineData("t_int16 x 65535;\nreturn @x;", "t_int16", -1L)]
     public void SharedScalarProgramsAgree(string body, string result, long expected) =>
         Compare(Module(body, result), unchecked((ulong)expected));
 
     [Fact]
     public void NestedDirectCallsShareActivationAndScopeLifetimes() =>
-        Compare(Module("push 40\npush 2\ncall SumPair\nreturn", helpers: """
+        Compare(Module("push 40;\npush 2;\ncall SumPair;\nreturn;", helpers: """
             func SumPair(t_int64 a, t_int64 b) -> t_int64
             {
                 load a;
@@ -98,7 +98,7 @@ public sealed class ManagedPortableConsolidationTests
     [Fact]
     public void SourceObservationOwnsSnapshotAfterCoordinatorRetirement()
     {
-        var program = ManagedReferenceProgram.Compile(Module("return 42"));
+        var program = ManagedReferenceProgram.Compile(Module("return 42;"));
         var observed = program.RunObserved();
         Assert.Equal(42L, observed.Result.Bits);
         Assert.NotEmpty(observed.Snapshot.Trace);

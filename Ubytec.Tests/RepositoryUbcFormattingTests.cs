@@ -1,5 +1,5 @@
-using Ubytec.Language.Tools;
 using Ubytec.Language.AST;
+using Ubytec.Language.Tools;
 using Xunit;
 
 namespace Ubytec.Tests;
@@ -24,7 +24,7 @@ public class RepositoryUbcFormattingTests
     }
 
     [Fact]
-    public void RepositorySourcesAlreadyUseStrictStatementSyntax()
+    public void RepositorySourcesUseStrictStatementSyntax()
     {
         string root = FindRepositoryRoot();
         string[] paths = new[] { "runtime", "examples", "corpus", "prototypes" }
@@ -35,21 +35,20 @@ public class RepositoryUbcFormattingTests
         var failures = new List<string>();
         foreach (string path in paths)
         {
+            string relativePath = Path.GetRelativePath(root, path);
             try
             {
-                string source = File.ReadAllText(path);
-                string migrated = SourceCompiler.MigrateStatementTerminators(source);
-                if (migrated != SourceCompiler.MigrateStatementTerminators(migrated))
-                    failures.Add(Path.GetRelativePath(root, path) + ": migration is not idempotent");
-                if (source.ReplaceLineEndings("\n") != migrated)
-                    failures.Add(Path.GetRelativePath(root, path) + ": source is not explicitly terminated");
+                string source = File.ReadAllText(path).ReplaceLineEndings("\n");
+                if (relativePath == Path.Combine("corpus", "libft", "text-benchmark.ubc"))
+                    source = "module (name:\"text_benchmark\",version:\"0.1\",author:\"Ubytec\")\n{\n" + source + "\n}";
+                SourceCompiler.ParseReferenceDeclarations(new ModuleContracts().Read(source));
             }
             catch (Exception error)
             {
-                failures.Add(Path.GetRelativePath(root, path) + ": " + error.Message);
+                failures.Add(relativePath + ": " + error.Message);
             }
         }
-        Assert.True(failures.Count == 0, "Strict syntax migration failures:\n" + string.Join('\n', failures));
+        Assert.True(failures.Count == 0, "Strict statement syntax failures:\n" + string.Join('\n', failures));
     }
 
     private static bool IsCanonicallyFormatted(string path)

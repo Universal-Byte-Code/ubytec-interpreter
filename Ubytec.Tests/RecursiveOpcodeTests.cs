@@ -62,7 +62,7 @@ public class RecursiveOpcodeTests
     public void QualifiedSourceHeadsPreserveOpcodeIdentityAndCoreExpressions()
     {
         LexicalAnalyst.InitializeGrammar();
-        var tokens = LexicalAnalyst.Tokenize("core::PUSH 2 + 3\ncore::ADD\nextended-stack::PUSH16 2");
+        var tokens = LexicalAnalyst.Tokenize("core::PUSH 2 + 3;\ncore::ADD;\nextended-stack::PUSH16 2;");
         Assert.Contains(tokens, token => token.Source == "extended-stack::PUSH16");
         var instructions = ASTCompiler.Parse([.. tokens]);
         Assert.Equal(3, instructions.Length);
@@ -80,7 +80,7 @@ public class RecursiveOpcodeTests
     public void UnknownQualifiedSourceNeverFallsBack(string source)
     {
         LexicalAnalyst.InitializeGrammar();
-        var error = Assert.Throws<SyntaxException>(() => ASTCompiler.Parse([.. LexicalAnalyst.Tokenize(source)]));
+        var error = Assert.Throws<SyntaxException>(() => ASTCompiler.Parse([.. LexicalAnalyst.Tokenize(source + ";")]));
         Assert.Contains(source.Split(' ')[0], error.Message);
     }
 

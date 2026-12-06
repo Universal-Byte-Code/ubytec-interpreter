@@ -22,8 +22,8 @@ public sealed class PortableContractBlockTests
         """;
 
     [Theory]
-    [InlineData("block checked (t_int64, t_int64) -> t_int16", "add\nbreak")]
-    [InlineData("block checked 9 (t_int64, t_int64) -> t_int16", "add\nloop\nbreak 9\nend")]
+    [InlineData("block checked (t_int64, t_int64) -> t_int16;", "add;\nbreak;")]
+    [InlineData("block checked 9 (t_int64, t_int64) -> t_int16;", "add;\nloop;\nbreak 9;\nend;")]
     public void SourceSignatureAndLabeledBreakCrossPortablePipeline(string header, string body)
     {
         string sourceText = $$"""
@@ -31,14 +31,14 @@ public sealed class PortableContractBlockTests
             {
                 func Main() -> t_int64
                 {
-                    push 100
-                    push 2
-                    push 40
+                    push 100;
+                    push 2;
+                    push 40;
                     {{header}}
                     {{body}}
-                    end
-                    add
-                    return
+                    end;
+                    add;
+                    return;
                 }
             }
             """;
@@ -56,8 +56,8 @@ public sealed class PortableContractBlockTests
             $"call {source.GetFunctionLabel("Main")}\npush rax", 1, source.Assembly)));
         // Source reference preserves exact scalar types, so the original
         // native fixture's final mixed-width ADD needs an explicit widening.
-        var managedBody = "push 100\npush 2\npush 40\n" + header + "\n" + body +
-            "\nend\nblock (t_int16) -> t_int64\nend\nadd\nreturn";
+        var managedBody = "push 100;\npush 2;\npush 40;\n" + header + "\n" + body +
+            "\nend;\nblock (t_int16) -> t_int64;\nend;\nadd;\nreturn;";
         string managedSource = "module (name:\"contract-managed\", version:\"0.1\", author:\"Ubytec\") {\nfunc Main() -> t_int64 {\n" +
             managedBody + "\n}\n}";
         Assert.Equal(142L, Ubytec.Language.Operations.ManagedReferenceProgram.Compile(managedSource).Run().Bits);

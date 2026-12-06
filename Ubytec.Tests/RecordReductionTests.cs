@@ -7,8 +7,8 @@ public class RecordReductionTests
 {
     public static IEnumerable<object[]> Profiles() => Enumerable.Range(0, 8).Select(n => new object[] { n });
     internal static string Source(string initialIndex = "0", string seed = "0", int stride = 24, int offset = 16) =>
-        LoopReductionTests.Source(initialIndex, seed).Replace("load cursor\nadd\nload t_byte",
-            $"load cursor\npush {stride}\nmul\nadd\npush {offset}\nadd\nload t_uint64");
+        LoopReductionTests.Source(initialIndex, seed).Replace("load cursor;\nadd;\nload t_byte;",
+            $"load cursor;\npush {stride};\nmul;\nadd;\npush {offset};\nadd;\nload t_uint64;");
     internal static SourceCompilation Compile(string source, int profile, bool reduce = true) =>
         SourceCompiler.Compile(source, emitProcessEntryPoint: false,
             optimizeStackTransfers: (profile & 1) != 0, optimizeFrameValues: (profile & 2) != 0,
@@ -97,11 +97,11 @@ public class RecordReductionTests
     }
 
     [Theory]
-    [InlineData("load t_uint64\nadd", "load t_uint32\nadd")]
+    [InlineData("load t_uint64;\nadd;", "load t_uint32;\nadd;")]
     [InlineData("while @cursor < @size", "while @cursor <= @size")]
-    [InlineData("push 24\nmul", "push 0\nmul")]
-    [InlineData("push 24\nmul", "push -1\nmul")]
-    [InlineData("load total\nreturn", "load total\npush 1\nadd\nreturn")]
+    [InlineData("push 24;\nmul;", "push 0;\nmul;")]
+    [InlineData("push 24;\nmul;", "push -1;\nmul;")]
+    [InlineData("load total;\nreturn;", "load total;\npush 1;\nadd;\nreturn;")]
     [InlineData("t_uint64 cursor 0", "t_uint32 cursor 0")]
     public void DifferentWidthsEffectsConditionsAndUnsupportedConstantsUseReference(string before, string after)
     {

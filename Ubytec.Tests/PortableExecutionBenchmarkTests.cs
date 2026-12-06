@@ -140,13 +140,13 @@ public sealed class PortableExecutionBenchmarkTests(ITestOutputHelper output)
             {
                 func Main() -> t_uint64
                 {
-                    t_uint64 i 0
-                    t_uint64 x 123
-                    while @i < {{count}}UL
-                        x = (@x * 33UL + @i) & 1048575UL
-                        ++i
-                    end
-                    return @x
+                    t_uint64 i 0;
+                    t_uint64 x 123;
+                    while @i < {{count}}UL;
+                        x = (@x * 33UL + @i) & 1048575UL;
+                        ++i;
+                    end;
+                    return @x;
                 }
             }
             """;

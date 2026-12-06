@@ -12,14 +12,14 @@ public class PortableModuleLinkerTests
             {
                 func Helper({{type}} n) -> {{type}}
                 {
-                    load n
-                    return
+                    load n;
+                    return;
                 }
                 func Main({{type}} n) -> {{type}}
                 {
-                    load n
-                    call Helper
-                    return
+                    load n;
+                    call Helper;
+                    return;
                 }
             }
             """;

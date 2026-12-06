@@ -9,10 +9,10 @@ namespace Ubytec.Tests;
 public sealed class PortableNativeFaultObserverTests
 {
     [Theory]
-    [InlineData("trap", PortableTrapKind.ExplicitTrap, -1)]
-    [InlineData("push 1\npush 65535\nblock checked (t_int16, t_int16) -> t_int16\nadd\nend\nblock (t_int16) -> t_int64\nend\nreturn", PortableTrapKind.CheckedBlockInput, 1)]
-    [InlineData("push 65535\nblock checked (t_int64) -> t_int16\nend\nblock (t_int16) -> t_int64\nend\nreturn", PortableTrapKind.CheckedBlockResult, -1)]
-    [InlineData("push 65535\nblock checked (t_int64) -> t_int16\nbreak\nend\nblock (t_int16) -> t_int64\nend\nreturn", PortableTrapKind.CheckedBlockResult, -1)]
+    [InlineData("trap;", PortableTrapKind.ExplicitTrap, -1)]
+    [InlineData("push 1;\npush 65535;\nblock checked (t_int16, t_int16) -> t_int16;\nadd;\nend;\nblock (t_int16) -> t_int64;\nend;\nreturn;", PortableTrapKind.CheckedBlockInput, 1)]
+    [InlineData("push 65535;\nblock checked (t_int64) -> t_int16;\nend;\nblock (t_int16) -> t_int64;\nend;\nreturn;", PortableTrapKind.CheckedBlockResult, -1)]
+    [InlineData("push 65535;\nblock checked (t_int64) -> t_int16;\nbreak;\nend;\nblock (t_int16) -> t_int64;\nend;\nreturn;", PortableTrapKind.CheckedBlockResult, -1)]
     public void SupervisorObservesActualNativeTrap(string body, PortableTrapKind expected, int inputIndex)
     {
         string sourceText = $$"""

@@ -34,8 +34,8 @@ public class PortableDependencyLinkerTests
         {
             func Twice({{type}} value) -> {{type}}
             {
-                load value
-                return
+                load value;
+                return;
             }
         }
         """);

@@ -10,19 +10,19 @@ public sealed class PortableNativeActivationTraceTests
 {
     private static byte[] Image(bool fault = false)
     {
-        string leaf = fault ? "trap" : "push 7\nreturn";
+        string leaf = fault ? "trap;" : "push 7;\nreturn;";
         var source = SourceCompiler.Compile($$"""
             module (name:"activation-trace", version:"0.1", author:"Ubytec")
             {
                 func Recur(t_int64 n) -> t_int64
                 {
-                    if @n <= 0
+                    if @n <= 0;
                         {{leaf}}
-                    end
-                    load n
-                    dec
-                    call Recur
-                    return
+                    end;
+                    load n;
+                    dec;
+                    call Recur;
+                    return;
                 }
             }
             """, emitProcessEntryPoint: false);
@@ -174,14 +174,14 @@ public sealed class PortableNativeActivationTraceTests
     }
 
     [Theory]
-    [InlineData("push 1\nswitch 7\nbranch 1\nloop\nbreak 7\nend\nend\nend\npush 42\nreturn", 42, false)]
-    [InlineData("t_int64 n 3\nloop\nload n\ndec\ndup\nstore n\nif\nloop\ncontinue\nend\nend\nbreak\nend\npush 42\nreturn", 42, true)]
-    [InlineData("push 2\nswitch\nbranch 2\npush 3\nswitch\nbranch 1\npush 7\nend\ndefault\npush 42\nend\nend\ndefault\npush 99\nend\nreturn", 42, false)]
-    [InlineData("push 9\nswitch\nbranch 2\npush 7\nend\ndefault\npush 1\nswitch\nbranch 1\npush 42\nend\ndefault\npush 99\nend\nend\nreturn", 42, false)]
-    [InlineData("push 42\npush 9\nswitch\nbranch 1\nnop\nend\nend\nreturn", 42, false)]
-    [InlineData("default\nreturn", 1, false)]
-    [InlineData("t_int64 n 3\nwhile @n > 0\nload n\ndec\nstore n\ncontinue\nend\npush 42\nreturn", 42, false)]
-    [InlineData("t_int64 n 0\nwhile @n > 0\ntrap\nend\npush 42\nreturn", 42, false)]
+    [InlineData("push 1;\nswitch 7;\nbranch 1;\nloop;\nbreak 7;\nend;\nend;\nend;\npush 42;\nreturn;", 42, false)]
+    [InlineData("t_int64 n 3;\nloop;\nload n;\ndec;\ndup;\nstore n;\nif;\nloop;\ncontinue;\nend;\nend;\nbreak;\nend;\npush 42;\nreturn;", 42, true)]
+    [InlineData("push 2;\nswitch;\nbranch 2;\npush 3;\nswitch;\nbranch 1;\npush 7;\nend;\ndefault;\npush 42;\nend;\nend;\ndefault;\npush 99;\nend;\nreturn;", 42, false)]
+    [InlineData("push 9;\nswitch;\nbranch 2;\npush 7;\nend;\ndefault;\npush 1;\nswitch;\nbranch 1;\npush 42;\nend;\ndefault;\npush 99;\nend;\nend;\nreturn;", 42, false)]
+    [InlineData("push 42;\npush 9;\nswitch;\nbranch 1;\nnop;\nend;\nend;\nreturn;", 42, false)]
+    [InlineData("default;\nreturn;", 1, false)]
+    [InlineData("t_int64 n 3;\nwhile @n > 0;\nload n;\ndec;\nstore n;\ncontinue;\nend;\npush 42;\nreturn;", 42, false)]
+    [InlineData("t_int64 n 0;\nwhile @n > 0;\ntrap;\nend;\npush 42;\nreturn;", 42, false)]
     public void NativeControlEdgesMatchManagedScopeLifetimes(string body, int result, bool outerContinue)
     {
         if (!OperatingSystem.IsLinux() || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture

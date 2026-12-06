@@ -22,12 +22,12 @@ UBC = """module (name:"performance",version:"0.1",author:"Ubytec")
             t_uint64 i 0
             t_uint64 x 0
         }
-        x = @seed
-        while @i < @count
-            x = (@x * 33 + @i) & 1048575
-            ++i
-        end
-        return @x
+        x = @seed;
+        while @i < @count;
+            x = (@x * 33 + @i) & 1048575;
+            ++i;
+        end;
+        return @x;
     }
     func Sum(t_uint64 data,t_uint64 count) -> t_uint64
     {
@@ -36,17 +36,17 @@ UBC = """module (name:"performance",version:"0.1",author:"Ubytec")
             t_uint64 i 0
             t_uint64 sum 0
         }
-        while @i < @count
-            load sum
-            load data
-            load i
-            add
-            load t_byte
-            add
-            store sum
-            ++i
-        end
-        return @sum
+        while @i < @count;
+            load sum;
+            load data;
+            load i;
+            add;
+            load t_byte;
+            add;
+            store sum;
+            ++i;
+        end;
+        return @sum;
     }
 }
 """

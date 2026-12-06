@@ -53,19 +53,19 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Theory]
-    [InlineData("push 20\npush 22\nadd\nreturn", 42L)]
-    [InlineData("push 20\npush 3\ndiv\npush 7\nmul\nreturn", 42L)]
-    [InlineData("push 1\npush 63\nshl\npush 63\nshr\nreturn", -1L)]
-    [InlineData("push 1\npush 2\npush 3\nrot\nadd\nadd\nreturn", 6L)]
-    [InlineData("t_int64 x 6\nt_int64 y 7\nreturn @x * @y", 42L)]
-    [InlineData("t_int64 x 40\n++x\nx++\nreturn @x", 42L)]
-    [InlineData("if !(0 == 1 && (1 / 0) == 1)\npush 42\nelse\npush 7\nend\nreturn", 42L)]
-    [InlineData("push 3\ndup\nwhile\ndec\ndup\nend\nreturn", 0L)]
-    [InlineData("push 2\nswitch\nbranch 1\npush 7\nend\nbranch 2\npush 42\nend\ndefault\npush 9\nend\nreturn", 42L)]
-    [InlineData("push 42\npush 1\nswitch\nbranch 1\nbreak\nend\nend\nreturn", 42L)]
-    [InlineData("push 100\npush 2\npush 40\nblock checked 9 (t_int64,t_int64) -> t_int16\nadd\nloop\nbreak 9\nend\nend\nblock (t_int16) -> t_int64\nend\nadd\nreturn", 142L)]
-    [InlineData("t_int16 x 65535\nload x\nblock (t_int16) -> t_int64\nend\npush 43\nadd\nreturn", 42L)]
-    [InlineData("t_sbyte x 127\n++x\nload x\nblock (t_sbyte) -> t_int64\nend\nreturn", -128L)]
+    [InlineData("push 20;\npush 22;\nadd;\nreturn;", 42L)]
+    [InlineData("push 20;\npush 3;\ndiv;\npush 7;\nmul;\nreturn;", 42L)]
+    [InlineData("push 1;\npush 63;\nshl;\npush 63;\nshr;\nreturn;", -1L)]
+    [InlineData("push 1;\npush 2;\npush 3;\nrot;\nadd;\nadd;\nreturn;", 6L)]
+    [InlineData("t_int64 x 6;\nt_int64 y 7;\nreturn @x * @y;", 42L)]
+    [InlineData("t_int64 x 40;\n++x;\nx++;\nreturn @x;", 42L)]
+    [InlineData("if !(0 == 1 && (1 / 0) == 1);\npush 42;\nelse;\npush 7;\nend;\nreturn;", 42L)]
+    [InlineData("push 3;\ndup;\nwhile;\ndec;\ndup;\nend;\nreturn;", 0L)]
+    [InlineData("push 2;\nswitch;\nbranch 1;\npush 7;\nend;\nbranch 2;\npush 42;\nend;\ndefault;\npush 9;\nend;\nreturn;", 42L)]
+    [InlineData("push 42;\npush 1;\nswitch;\nbranch 1;\nbreak;\nend;\nend;\nreturn;", 42L)]
+    [InlineData("push 100;\npush 2;\npush 40;\nblock checked 9 (t_int64,t_int64) -> t_int16;\nadd;\nloop;\nbreak 9;\nend;\nend;\nblock (t_int16) -> t_int64;\nend;\nadd;\nreturn;", 142L)]
+    [InlineData("t_int16 x 65535;\nload x;\nblock (t_int16) -> t_int64;\nend;\npush 43;\nadd;\nreturn;", 42L)]
+    [InlineData("t_sbyte x 127;\n++x;\nload x;\nblock (t_sbyte) -> t_int64;\nend;\nreturn;", -128L)]
     public void CommonScalarProgramsAgreeAcrossFourExecutionPaths(string body, long value)
     {
         string source = DifferentialSource(body);
@@ -97,16 +97,16 @@ public sealed partial class PortableSelfHostedTemporalTests
     public void ExplicitLoopScopesHaveFreshBalancedIdentitiesInBothManagedProfiles()
     {
         string source = DifferentialSource("""
-            t_int64 count 3
-            load count
-            while
-                t_int64 individual 42
-                load count
-                dec
-                dup
-                store count
-            end
-            return @count
+            t_int64 count 3;
+            load count;
+            while;
+                t_int64 individual 42;
+                load count;
+                dec;
+                dup;
+                store count;
+            end;
+            return @count;
             """);
         var managed = ManagedReferenceProgram.Compile(source).RunContexts(["Main"]);
         byte[] image = DifferentialImage(source);
@@ -158,9 +158,9 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Theory]
-    [InlineData("push 1\npush 0\ndiv\nreturn")]
-    [InlineData("push 1\npush 0\nmod\nreturn")]
-    [InlineData("push 1\npush 63\nshl\npush 1\nneg\ndiv\nreturn")]
+    [InlineData("push 1;\npush 0;\ndiv;\nreturn;")]
+    [InlineData("push 1;\npush 0;\nmod;\nreturn;")]
+    [InlineData("push 1;\npush 63;\nshl;\npush 1;\nneg;\ndiv;\nreturn;")]
     public void ArithmeticFaultsAgreeAcrossTemporalExecutors(string body)
     {
         string source = DifferentialSource(body);
@@ -168,36 +168,36 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Theory]
-    [InlineData("push 20\npush 22\nadd\nreturn", 2, 2)]
-    [InlineData("nop\npush 42\nreturn", 3, 1)]
-    [InlineData("push 1\ntrap", 1, 3)]
-    [InlineData("push 20\npush 3\nsub\npush 2\nmul\ninc\ndec\nneg\nabs\nreturn", 2, 2)]
-    [InlineData("push 20\npush 3\ndiv\npush 7\npush 4\nmod\nadd\npush 2\nudiv\npush 2\numod\nreturn", 3, 1)]
-    [InlineData("push 1\npush 63\nshl\npush 65\nshr\npush 2\nlshr\nnot\npush 15\nand\npush 2\nor\npush 3\nxor\nreturn", 4, 1)]
-    [InlineData("push 1\nneg\npush 1\nlt\npush 1\nle\npush 0\ngt\npush 1\nge\npush 1\neq\npush 0\nneq\nreturn", 3, 1)]
-    [InlineData("push 1\nneg\npush 1\nugt\npush 2\nult\npush 1\nule\npush 1\nuge\nreturn", 2, 2)]
-    [InlineData("push 1\npush 2\npush 3\nrot\nswap\nover\nnip\ndup\npop\npick 1\nroll 2\ndrop 1\nadd\nadd\nreturn", 3, 1)]
-    [InlineData("push 1\npush 2\npush 3\npush 4\npush 5\npush 6\n2rot\n2swap\n2dup\n2over\nclear\nnull\nreturn", 4, 2)]
-    [InlineData("push 18\npush 1\npush 56\nshl\npush16 7\npick16 2\nroll16 1\ndrop16 2\nadd\nreturn", 2, 1)]
-    [InlineData("push 1\npush 0\ndiv\nreturn", 3, 2)]
-    [InlineData("push 1\npush 0\nmod\nreturn", 2, 1)]
-    [InlineData("push 1\npush 0\nudiv\nreturn", 3, 1)]
-    [InlineData("push 1\npush 0\numod\nreturn", 3, 1)]
-    [InlineData("push 1\npush 63\nshl\npush 1\nneg\ndiv\nreturn", 3, 1)]
-    [InlineData("push 1\npush 63\nshl\npush 1\nneg\nmod\nreturn", 3, 1)]
-    [InlineData("loop\nnop\nbreak\nend\npush 42\nreturn", 2, 2)]
-    [InlineData("push 3\nloop\ndec\ndup\nif\ncontinue\nend\nbreak\nend\nreturn", 1, 2)]
-    [InlineData("push 3\ndup\nwhile\ndec\ndup\nend\nreturn", 2, 2)]
-    [InlineData("push 0\nif\npush 7\nelse\npush 42\nend\nreturn", 1, 1)]
-    [InlineData("push 1\nif\npush 42\nelse\npush 7\nend\nreturn", 2, 2)]
-    [InlineData("block\npush 42\nend\nreturn", 1, 1)]
-    [InlineData("loop\nloop\nbreak\nend\nbreak\nend\npush 42\nreturn", 2, 2)]
-    [InlineData("push 0\nwhile\nnop\npush 0\nend\npush 42\nreturn", 3, 1)]
-    [InlineData("push 2\nswitch\nbranch 1\npush 7\nend\nbranch 2\npush 42\nend\ndefault\npush 9\nend\nreturn", 1, 2)]
-    [InlineData("push 3\nswitch\nbranch 1\npush 7\nend\ndefault\npush 42\nend\nreturn", 1, 2)]
-    [InlineData("push 42\npush 3\nswitch\nbranch 1\nnop\nend\nend\nreturn", 1, 2)]
-    [InlineData("push 42\npush 1\nswitch\nbranch 1\nbreak\nend\nend\nreturn", 1, 2)]
-    [InlineData("default\nreturn", 1, 2)]
+    [InlineData("push 20;\npush 22;\nadd;\nreturn;", 2, 2)]
+    [InlineData("nop;\npush 42;\nreturn;", 3, 1)]
+    [InlineData("push 1;\ntrap;", 1, 3)]
+    [InlineData("push 20;\npush 3;\nsub;\npush 2;\nmul;\ninc;\ndec;\nneg;\nabs;\nreturn;", 2, 2)]
+    [InlineData("push 20;\npush 3;\ndiv;\npush 7;\npush 4;\nmod;\nadd;\npush 2;\nudiv;\npush 2;\numod;\nreturn;", 3, 1)]
+    [InlineData("push 1;\npush 63;\nshl;\npush 65;\nshr;\npush 2;\nlshr;\nnot;\npush 15;\nand;\npush 2;\nor;\npush 3;\nxor;\nreturn;", 4, 1)]
+    [InlineData("push 1;\nneg;\npush 1;\nlt;\npush 1;\nle;\npush 0;\ngt;\npush 1;\nge;\npush 1;\neq;\npush 0;\nneq;\nreturn;", 3, 1)]
+    [InlineData("push 1;\nneg;\npush 1;\nugt;\npush 2;\nult;\npush 1;\nule;\npush 1;\nuge;\nreturn;", 2, 2)]
+    [InlineData("push 1;\npush 2;\npush 3;\nrot;\nswap;\nover;\nnip;\ndup;\npop;\npick 1;\nroll 2;\ndrop 1;\nadd;\nadd;\nreturn;", 3, 1)]
+    [InlineData("push 1;\npush 2;\npush 3;\npush 4;\npush 5;\npush 6;\n2rot;\n2swap;\n2dup;\n2over;\nclear;\nnull;\nreturn;", 4, 2)]
+    [InlineData("push 18;\npush 1;\npush 56;\nshl;\npush16 7;\npick16 2;\nroll16 1;\ndrop16 2;\nadd;\nreturn;", 2, 1)]
+    [InlineData("push 1;\npush 0;\ndiv;\nreturn;", 3, 2)]
+    [InlineData("push 1;\npush 0;\nmod;\nreturn;", 2, 1)]
+    [InlineData("push 1;\npush 0;\nudiv;\nreturn;", 3, 1)]
+    [InlineData("push 1;\npush 0;\numod;\nreturn;", 3, 1)]
+    [InlineData("push 1;\npush 63;\nshl;\npush 1;\nneg;\ndiv;\nreturn;", 3, 1)]
+    [InlineData("push 1;\npush 63;\nshl;\npush 1;\nneg;\nmod;\nreturn;", 3, 1)]
+    [InlineData("loop;\nnop;\nbreak;\nend;\npush 42;\nreturn;", 2, 2)]
+    [InlineData("push 3;\nloop;\ndec;\ndup;\nif;\ncontinue;\nend;\nbreak;\nend;\nreturn;", 1, 2)]
+    [InlineData("push 3;\ndup;\nwhile;\ndec;\ndup;\nend;\nreturn;", 2, 2)]
+    [InlineData("push 0;\nif;\npush 7;\nelse;\npush 42;\nend;\nreturn;", 1, 1)]
+    [InlineData("push 1;\nif;\npush 42;\nelse;\npush 7;\nend;\nreturn;", 2, 2)]
+    [InlineData("block;\npush 42;\nend;\nreturn;", 1, 1)]
+    [InlineData("loop;\nloop;\nbreak;\nend;\nbreak;\nend;\npush 42;\nreturn;", 2, 2)]
+    [InlineData("push 0;\nwhile;\nnop;\npush 0;\nend;\npush 42;\nreturn;", 3, 1)]
+    [InlineData("push 2;\nswitch;\nbranch 1;\npush 7;\nend;\nbranch 2;\npush 42;\nend;\ndefault;\npush 9;\nend;\nreturn;", 1, 2)]
+    [InlineData("push 3;\nswitch;\nbranch 1;\npush 7;\nend;\ndefault;\npush 42;\nend;\nreturn;", 1, 2)]
+    [InlineData("push 42;\npush 3;\nswitch;\nbranch 1;\nnop;\nend;\nend;\nreturn;", 1, 2)]
+    [InlineData("push 42;\npush 1;\nswitch;\nbranch 1;\nbreak;\nend;\nend;\nreturn;", 1, 2)]
+    [InlineData("default;\nreturn;", 1, 2)]
     public void NativeUbytecSchedulerMatchesManagedLedger(string body, int quantum, int contexts)
     {
         byte[] image = Image(body);
@@ -210,17 +210,17 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Theory]
-    [InlineData("push 100\npush 2\npush 40\nblock checked (t_int64,t_int64) -> t_int16\nadd\nend\nadd\nreturn", 142)]
-    [InlineData("push 100\npush 2\npush 40\nblock checked (t_int64,t_int64) -> t_int16\nadd\nbreak\nend\nadd\nreturn", 142)]
-    [InlineData("push 100\npush 2\npush 40\nblock checked 9 (t_int64,t_int64) -> t_int16\nadd\nloop\nbreak 9\nend\nend\nadd\nreturn", 142)]
-    [InlineData("push 100\npush 65535\nblock (t_int16) -> t_int16\nend\nadd\nreturn", 99)]
-    [InlineData("push 100\nblock () -> t_int16\npush 65535\nend\nadd\nreturn", 99)]
-    [InlineData("push 100\nblock t_int16\npush 65535\nend\nadd\nreturn", 99)]
-    [InlineData("push 100\npush 42\nblock (t_int64) -> t_void\npop\nend\nreturn", 100)]
-    [InlineData("push 100\npush 2\nblock (t_int64) -> t_int64\nblock (t_int64) -> t_int64\npush 40\nadd\nend\nend\nadd\nreturn", 142)]
-    [InlineData("push 65535\nblock checked (t_int16) -> t_int16\nend\nreturn", null)]
-    [InlineData("block checked () -> t_int16\npush 65535\nend\nreturn", null)]
-    [InlineData("block checked () -> t_int16\npush 65535\nbreak\nend\nreturn", null)]
+    [InlineData("push 100;\npush 2;\npush 40;\nblock checked (t_int64,t_int64) -> t_int16;\nadd;\nend;\nadd;\nreturn;", 142)]
+    [InlineData("push 100;\npush 2;\npush 40;\nblock checked (t_int64,t_int64) -> t_int16;\nadd;\nbreak;\nend;\nadd;\nreturn;", 142)]
+    [InlineData("push 100;\npush 2;\npush 40;\nblock checked 9 (t_int64,t_int64) -> t_int16;\nadd;\nloop;\nbreak 9;\nend;\nend;\nadd;\nreturn;", 142)]
+    [InlineData("push 100;\npush 65535;\nblock (t_int16) -> t_int16;\nend;\nadd;\nreturn;", 99)]
+    [InlineData("push 100;\nblock () -> t_int16;\npush 65535;\nend;\nadd;\nreturn;", 99)]
+    [InlineData("push 100;\nblock t_int16;\npush 65535;\nend;\nadd;\nreturn;", 99)]
+    [InlineData("push 100;\npush 42;\nblock (t_int64) -> t_void;\npop;\nend;\nreturn;", 100)]
+    [InlineData("push 100;\npush 2;\nblock (t_int64) -> t_int64;\nblock (t_int64) -> t_int64;\npush 40;\nadd;\nend;\nend;\nadd;\nreturn;", 142)]
+    [InlineData("push 65535;\nblock checked (t_int16) -> t_int16;\nend;\nreturn;", null)]
+    [InlineData("block checked () -> t_int16;\npush 65535;\nend;\nreturn;", null)]
+    [InlineData("block checked () -> t_int16;\npush 65535;\nbreak;\nend;\nreturn;", null)]
     public void TypedBlocksPreservePrefixAndMatchManagedLedger(string body, int? expectedResult)
     {
         byte[] image = Image(body);
@@ -245,28 +245,28 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Theory]
-    [InlineData("local { t_int64 count 2 }\nload count\ninc\nstore count\nclear\nload count\nreturn", 3)]
-    [InlineData("local { t_int16 x 1 }\npush 65535\nstore x\nload x\npush 43\nadd\nreturn", 42)]
-    [InlineData("local { t_int64 x 20 t_int64 y 22 }\nload x\nload y\nadd\nreturn", 42)]
-    [InlineData("local { t_int64 x 40 }\npush 100\nblock () -> t_int64\nload x\npush 2\nadd\nend\nadd\nreturn", 142)]
+    [InlineData("local { t_int64 count 2 }\nload count;\ninc;\nstore count;\nclear;\nload count;\nreturn;", 3)]
+    [InlineData("local { t_int16 x 1 }\npush 65535;\nstore x;\nload x;\npush 43;\nadd;\nreturn;", 42)]
+    [InlineData("local { t_int64 x 20 t_int64 y 22 }\nload x;\nload y;\nadd;\nreturn;", 42)]
+    [InlineData("local { t_int64 x 40 }\npush 100;\nblock () -> t_int64;\nload x;\npush 2;\nadd;\nend;\nadd;\nreturn;", 142)]
     public void RootBindingsPersistAcrossTurnsAndRemainPrivate(string body, int expected)
     {
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
     }
 
     [Theory]
-    [InlineData("t_uint64 a 0\nt_uint64 b 1\nif @a == 0 && @b != 0\npush 42\nelse\npush 7\nend\nreturn", 42)]
-    [InlineData("t_uint64 a 1\nt_uint64 b 1\nif @a == 0 && @b != 0\npush 42\nelse\npush 7\nend\nreturn", 7)]
-    [InlineData("t_uint64 i 0\nwhile @i < 5 && @i != 3\nload i\ninc\nstore i\nend\nload i\nreturn", 3)]
+    [InlineData("t_uint64 a 0;\nt_uint64 b 1;\nif @a == 0 && @b != 0;\npush 42;\nelse;\npush 7;\nend;\nreturn;", 42)]
+    [InlineData("t_uint64 a 1;\nt_uint64 b 1;\nif @a == 0 && @b != 0;\npush 42;\nelse;\npush 7;\nend;\nreturn;", 7)]
+    [InlineData("t_uint64 i 0;\nwhile @i < 5 && @i != 3;\nload i;\ninc;\nstore i;\nend;\nload i;\nreturn;", 3)]
     public void NamedConjunctionMatchesNativeAndPortableLedger(string body, int expected)
     {
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
     }
 
     [Theory]
-    [InlineData("t_int64 a 0\nt_int64 b 0\nt_int64 c 0\nif @a == 0 || @b != 0 && @c == 1\npush 42\nelse\npush 7\nend\nreturn", 42)]
-    [InlineData("t_int64 a 0\nt_int64 b 0\nt_int64 c 0\nif (@a == 0 || @b != 0) && @c == 1\npush 42\nelse\npush 7\nend\nreturn", 7)]
-    [InlineData("t_uint64 i 0\nwhile @i < 2 || (@i >= 2 && @i < 4)\nload i\ninc\nstore i\nend\nload i\nreturn", 4)]
+    [InlineData("t_int64 a 0;\nt_int64 b 0;\nt_int64 c 0;\nif @a == 0 || @b != 0 && @c == 1;\npush 42;\nelse;\npush 7;\nend;\nreturn;", 42)]
+    [InlineData("t_int64 a 0;\nt_int64 b 0;\nt_int64 c 0;\nif (@a == 0 || @b != 0) && @c == 1;\npush 42;\nelse;\npush 7;\nend;\nreturn;", 7)]
+    [InlineData("t_uint64 i 0;\nwhile @i < 2 || (@i >= 2 && @i < 4);\nload i;\ninc;\nstore i;\nend;\nload i;\nreturn;", 4)]
     public void NamedLogicalConditionsMatchNativeAndPortableLedger(string body, int expected)
     {
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
@@ -279,7 +279,7 @@ public sealed partial class PortableSelfHostedTemporalTests
     [InlineData("||", 1, true, 42)]
     public void PortableLogicalConditionSkipsUnneededBindingReads(string op, int a, bool readsB, int result)
     {
-        byte[] image = Image($"t_int64 a {a}\nt_int64 b 1\nif @a == 0 {op} @b != 0\npush 42\nelse\npush 7\nend\nreturn");
+        byte[] image = Image($"t_int64 a {a};\nt_int64 b 1;\nif @a == 0 {op} @b != 0;\npush 42;\nelse;\npush 7;\nend;\nreturn;");
         var code = PortableBinaryCodec.Decode(image).Executable!.Functions[0].Instructions;
         var sites = PortableBinaryVerifier.IdentifyInstructions(image, 4096, PortableExecutionProfile.DirectOnly)
             .Where(site => site.FunctionIndex == 0).ToArray();
@@ -293,28 +293,28 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Theory]
-    [InlineData("if 0\npush 42\nelse\npush 7\nend\nreturn", 7)]
-    [InlineData("t_int64 a 4\nt_int64 b 3\nt_bool finished false\nif (@a + @b * 2) >= 10 && !@finished\npush 42\nelse\npush 7\nend\nreturn", 42)]
-    [InlineData("if !(0 == 1 && (1 / 0) == 1)\npush 42\nelse\npush 7\nend\nreturn", 42)]
-    [InlineData("t_uint64 a 18446744073709551615\nif @a / 3 == 6148914691236517205 && (@a >>> 63) == 1\npush 42\nelse\npush 7\nend\nreturn", 42)]
-    [InlineData("t_int64 i 0\nwhile @i + 1 < 4\nload i\ninc\nstore i\nend\nload i\nreturn", 3)]
-    [InlineData("t_uint64 stride 1028\nt_uint64 contexts 2\nif @stride > 0xFFFF_FFFF_FFFF_FFFFUL / 8 / @contexts\npush 7\nelse\npush 42\nend\nreturn", 42)]
-    [InlineData("t_uint64 stride 1152921504606846976\nt_uint64 contexts 2\nif @stride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts\npush 42\nelse\npush 7\nend\nreturn", 42)]
-    [InlineData("t_uint64 stride 1152921504606846975\nt_uint64 contexts 2\nif @stride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts\npush 7\nelse\npush 42\nend\nreturn", 42)]
+    [InlineData("if 0;\npush 42;\nelse;\npush 7;\nend;\nreturn;", 7)]
+    [InlineData("t_int64 a 4;\nt_int64 b 3;\nt_bool finished false;\nif (@a + @b * 2) >= 10 && !@finished;\npush 42;\nelse;\npush 7;\nend;\nreturn;", 42)]
+    [InlineData("if !(0 == 1 && (1 / 0) == 1);\npush 42;\nelse;\npush 7;\nend;\nreturn;", 42)]
+    [InlineData("t_uint64 a 18446744073709551615;\nif @a / 3 == 6148914691236517205 && (@a >>> 63) == 1;\npush 42;\nelse;\npush 7;\nend;\nreturn;", 42)]
+    [InlineData("t_int64 i 0;\nwhile @i + 1 < 4;\nload i;\ninc;\nstore i;\nend;\nload i;\nreturn;", 3)]
+    [InlineData("t_uint64 stride 1028;\nt_uint64 contexts 2;\nif @stride > 0xFFFF_FFFF_FFFF_FFFFUL / 8 / @contexts;\npush 7;\nelse;\npush 42;\nend;\nreturn;", 42)]
+    [InlineData("t_uint64 stride 1152921504606846976;\nt_uint64 contexts 2;\nif @stride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts;\npush 42;\nelse;\npush 7;\nend;\nreturn;", 42)]
+    [InlineData("t_uint64 stride 1152921504606846975;\nt_uint64 contexts 2;\nif @stride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts;\npush 7;\nelse;\npush 42;\nend;\nreturn;", 42)]
     public void ScalarConditionsMatchNativeAndPortableLedger(string body, int expected) =>
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
 
     [Theory]
-    [InlineData("t_int64 a 6\nt_int64 b 7\nt_int64 c = @a * @b\nreturn @c", 42)]
-    [InlineData("t_int64 a 6\nt_int64 b 7\npush (@a * @b)\nreturn", 42)]
-    [InlineData("t_int64 a 1\na = 40\n++a\na++\nreturn @a", 42)]
-    [InlineData("t_int64 a 3\npush a++\npush ++a\nadd\nreturn", 8)]
-    [InlineData("t_int64 a 2\nt_int64 b 3\nreturn (@a ^ @b ^ 2)", 512)]
-    [InlineData("t_int64 a 0\nif true || ++a\nnop\nend\nreturn @a", 0)]
-    [InlineData("t_int64 a 42\nt_int64 b 42\nreturn a == b", 0)]
-    [InlineData("t_int64 a 42\nt_int64 b 42\nreturn @a == @b", 1)]
-    [InlineData("t_int64 a 42\nreturn a == a", 1)]
-    [InlineData("t_int64 a 42\nt_int64 b 42\nreturn a != b", 1)]
+    [InlineData("t_int64 a 6;\nt_int64 b 7;\nt_int64 c = @a * @b;\nreturn @c;", 42)]
+    [InlineData("t_int64 a 6;\nt_int64 b 7;\npush (@a * @b);\nreturn;", 42)]
+    [InlineData("t_int64 a 1;\na = 40;\n++a;\na++;\nreturn @a;", 42)]
+    [InlineData("t_int64 a 3;\npush a++;\npush ++a;\nadd;\nreturn;", 8)]
+    [InlineData("t_int64 a 2;\nt_int64 b 3;\nreturn (@a ^ @b ^ 2);", 512)]
+    [InlineData("t_int64 a 0;\nif true || ++a;\nnop;\nend;\nreturn @a;", 0)]
+    [InlineData("t_int64 a 42;\nt_int64 b 42;\nreturn a == b;", 0)]
+    [InlineData("t_int64 a 42;\nt_int64 b 42;\nreturn @a == @b;", 1)]
+    [InlineData("t_int64 a 42;\nreturn a == a;", 1)]
+    [InlineData("t_int64 a 42;\nt_int64 b 42;\nreturn a != b;", 1)]
     public void ScalarValueExpressionsMatchTemporalLedger(string body, int expected) =>
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
 
@@ -339,9 +339,9 @@ public sealed partial class PortableSelfHostedTemporalTests
     public void ContractDescriptorSupportsMoreThanOneMachineWordOfTypes()
     {
         string inputs = string.Join(",", Enumerable.Repeat("t_int64", 16));
-        string body = "push 42\n" + string.Concat(Enumerable.Repeat("push 1\n", 16))
-            + $"block ({inputs}) -> t_void\n" + string.Concat(Enumerable.Repeat("pop\n", 16))
-            + "end\nreturn";
+        string body = "push 42;\n" + string.Concat(Enumerable.Repeat("push 1;\n", 16))
+            + $"block ({inputs}) -> t_void;\n" + string.Concat(Enumerable.Repeat("pop;\n", 16))
+            + "end;\nreturn;";
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, 42);
     }
 
@@ -356,7 +356,7 @@ public sealed partial class PortableSelfHostedTemporalTests
     [Fact]
     public void LexicalBindingEscapeIsRejectedByBothIndependentAdmissions()
     {
-        byte[] valid = Image("t_int64 root 42\npush 1\nif\nt_int64 nested 7\nload nested\npop\nend\nload root\nreturn");
+        byte[] valid = Image("t_int64 root 42;\npush 1;\nif;\nt_int64 nested 7;\nload nested;\npop;\nend;\nload root;\nreturn;");
         var code = SectionOffset(valid, 0x0016);
         var loads = PortableBinaryVerifier.IdentifyInstructions(valid, 4096)
             .Where(site => valid[code + (int)site.InstructionOffset] == 0x50).ToArray();
@@ -374,7 +374,7 @@ public sealed partial class PortableSelfHostedTemporalTests
     [Fact]
     public void ModuleAdmissionRejectsMalformedFramingAndUnsupportedCodeBeforePublishing()
     {
-        byte[] valid = Image("push 20\npush 22\nadd\nreturn");
+        byte[] valid = Image("push 20;\npush 22;\nadd;\nreturn;");
         void Reject(byte[] image) => Assert.Empty(RunNative(image, 1, 2, 32, module: true, untouched: true));
         Reject(valid[..^1]);
         Reject([0x55, 0x42, 0x43, 0x4d]);
@@ -394,7 +394,7 @@ public sealed partial class PortableSelfHostedTemporalTests
         changed = valid.ToArray();
         changed[Find(changed, 0x0016) + 1] = 0xff; Reject(changed); // invalid immediate length
         // Mutate a verified typed BLOCK's result index and policy independently.
-        byte[] typed = Image("block checked () -> t_int16\npush 1\nend\nreturn");
+        byte[] typed = Image("block checked () -> t_int16;\npush 1;\nend;\nreturn;");
         changed = typed.ToArray();
         changed[Find(changed, 0x0016) + 2] = 2; Reject(changed);
         changed = typed.ToArray();
@@ -410,7 +410,7 @@ public sealed partial class PortableSelfHostedTemporalTests
 
         // The prefix is nonempty, but the contracted evaluation window is empty.
         // All mutations preserve code length, so framing alone cannot reject them.
-        byte[] floor = Image("push 100\nblock () -> t_void\nnop\nend\nreturn");
+        byte[] floor = Image("push 100;\nblock () -> t_void;\nnop;\nend;\nreturn;");
         var sites = PortableBinaryVerifier.IdentifyInstructions(floor, 16);
         int inside = checked(Find(floor, 0x0016) + (int)sites[2].InstructionOffset);
         Assert.Equal((byte)0x01, floor[inside]);
@@ -421,7 +421,7 @@ public sealed partial class PortableSelfHostedTemporalTests
             Reject(changed);
         }
 
-        byte[] bindings = Image("local { t_int16 x 1 t_int16 y 2 }\nload x\nload y\nadd\nstore x\nload x\nreturn");
+        byte[] bindings = Image("local { t_int16 x 1 t_int16 y 2 }\nload x;\nload y;\nadd;\nstore x;\nload x;\nreturn;");
         int start = Find(bindings, 0x0016);
         var bindingSites = PortableBinaryVerifier.IdentifyInstructions(bindings, 32);
         int[] varSites = bindingSites.Select(s => checked(start + (int)s.InstructionOffset))
@@ -488,7 +488,7 @@ public sealed partial class PortableSelfHostedTemporalTests
     [Fact]
     public void ModuleSectionPolicyIsIndependentOfScheduler()
     {
-        byte[] image = Image("push 42\nreturn");
+        byte[] image = Image("push 42;\nreturn;");
         ulong[] expected = RunNative(image, 1, 2, 32, module: true);
         Assert.NotEmpty(expected);
         // Unknown optional section after the last indexed section: no semantic effect.
@@ -557,7 +557,7 @@ public sealed partial class PortableSelfHostedTemporalTests
     [Fact]
     public void LoopBindingStorageRetiresBeforeReinitializingNextIteration()
     {
-        byte[] image = Image("t_int64 count 3\nloop\nt_int64 x 42\nload x\npop\nload count\ndec\ndup\nstore count\nif\ncontinue\nelse\nbreak\nend\nend\nload count\nreturn");
+        byte[] image = Image("t_int64 count 3;\nloop;\nt_int64 x 42;\nload x;\npop;\nload count;\ndec;\ndup;\nstore count;\nif;\ncontinue;\nelse;\nbreak;\nend;\nend;\nload count;\nreturn;");
         var expected = PortableTemporalScalarReference.Run(image, [0], quantum: 2);
         Assert.Equal(0UL, Assert.Single(expected.Results));
         var rows = RunNative(image, 1, 2, 128, module: true, inspectPlan: plan =>
@@ -669,26 +669,26 @@ public sealed partial class PortableSelfHostedTemporalTests
     [InlineData(true)]
     public void ModuleAdmissionBuildsSeparatePlansAndResolvesForwardAndRecursiveCalls(bool fault)
     {
-        string leaf = fault ? "trap" : "push 42\nreturn";
+        string leaf = fault ? "trap;" : "push 42;\nreturn;";
         string sourceText = """
             module (name:"temporal-calls",version:"0.1",author:"Ubytec")
             {
                 func Main() -> t_int64 {
-                    push 2
-                    call Recur
-                    push 1
-                    call Recur
-                    add
-                    return
+                    push 2;
+                    call Recur;
+                    push 1;
+                    call Recur;
+                    add;
+                    return;
                 }
                 func Recur(t_int64 n) -> t_int64 {
-                    if @n <= 0
+                    if @n <= 0;
                         LEAF_BODY
-                    end
-                    load n
-                    dec
-                    call Recur
-                    return
+                    end;
+                    load n;
+                    dec;
+                    call Recur;
+                    return;
                 }
             }
             """.Replace("LEAF_BODY", leaf, StringComparison.Ordinal);
@@ -12491,13 +12491,13 @@ public sealed partial class PortableSelfHostedTemporalTests
     });
 
     [Theory]
-    [InlineData("push 1\npush 2\n2dup\nreturn", 2)]
-    [InlineData("push 1\npush 2\npush 3\npush 4\n2swap\nreturn", 2)]
-    [InlineData("push 1\npush 2\npush 3\npush 4\npush 5\npush 6\n2rot\nreturn", 2)]
-    [InlineData("push 1\npush 2\npush 3\npush 4\n2over\nreturn", 2)]
-    [InlineData("push 18\npush 1\npush 56\nshl\npush16 7\nreturn", 4609)]
-    [InlineData("push 1\npush 2\npush 3\nroll16 2\nreturn", 1)]
-    [InlineData("push 1\npush 2\npush 3\ndrop16 1\nadd\nreturn", 4)]
+    [InlineData("push 1;\npush 2;\n2dup;\nreturn;", 2)]
+    [InlineData("push 1;\npush 2;\npush 3;\npush 4;\n2swap;\nreturn;", 2)]
+    [InlineData("push 1;\npush 2;\npush 3;\npush 4;\npush 5;\npush 6;\n2rot;\nreturn;", 2)]
+    [InlineData("push 1;\npush 2;\npush 3;\npush 4;\n2over;\nreturn;", 2)]
+    [InlineData("push 18;\npush 1;\npush 56;\nshl;\npush16 7;\nreturn;", 4609)]
+    [InlineData("push 1;\npush 2;\npush 3;\nroll16 2;\nreturn;", 1)]
+    [InlineData("push 1;\npush 2;\npush 3;\ndrop16 1;\nadd;\nreturn;", 4)]
     public void ExplicitStackVectorsMatchBothReferences(string body, long expected)
     {
         byte[] image = Image(body);

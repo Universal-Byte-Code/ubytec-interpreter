@@ -10,7 +10,7 @@ def sources():
     def body(name):
         s=(ROOT/(name+'.ubc')).read_text();return s.split('{',1)[1].rsplit('}',1)[0]
     strings=''.join('export '+n+' as '+n+'\n' for n in STRING_EXPORTS)+'module (name:"libft_strings_native",version:"0.1",author:"Ubytec") {\n'+''.join(body(n) for n in ('strings','arena','arena-strings'))+'\n}\n'
-    unsigned=''.join('export '+n+' as '+n+'\n' for n in UNSIGNED)+'module (name:"unsigned_native",version:"0.1",author:"Ubytec") {\n'+''.join('func '+n+'(t_uint64 a,t_uint64 b) -> t_uint64 {\nload a\nload b\n'+op+'\nreturn\n}\n' for n,op in UNSIGNED.items())+'}\n'
+    unsigned=''.join('export '+n+' as '+n+'\n' for n in UNSIGNED)+'module (name:"unsigned_native",version:"0.1",author:"Ubytec") {\n'+''.join('func '+n+'(t_uint64 a,t_uint64 b) -> t_uint64 {\nload a;\nload b;\n'+op+';\nreturn;\n}\n' for n,op in UNSIGNED.items())+'}\n'
     return {'strings-composed':strings,'unsigned':unsigned}
 def command(args,timeout=120,env=None):
     proc=subprocess.run([str(x) for x in args],capture_output=True,text=True,timeout=timeout,env=env)

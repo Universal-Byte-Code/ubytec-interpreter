@@ -79,14 +79,12 @@ public static class SourceCompiler
     /// Tokenizes, parses and validates one source module without invoking any native backend.
     /// <paramref name="processImage"/> selects process-vs-library source contract rules only; no `_start` or NASM is emitted.
     /// </summary>
-    /// <param name="requireStatementTerminators">Require semicolons after executable statements and inline returns; physical newlines are whitespace.</param>
     public static SourceSemanticCompilation CompileSemantic(
         string source,
         string? grammarJson = null,
         bool processImage = true,
         bool enableModuleCalls = false,
-        bool enableHostIO = false,
-        bool requireStatementTerminators = true)
+        bool enableHostIO = false)
     {
         ValidateCompilationMode(processImage, enableModuleCalls, enableHostIO);
         return InInvariantContext(() =>
@@ -96,8 +94,7 @@ public static class SourceCompiler
                 grammarJson,
                 processImage,
                 enableModuleCalls,
-                enableHostIO,
-                requireStatementTerminators);
+                enableHostIO);
             ValidateSemanticModule(parsed, enableModuleCalls, enableHostIO);
             return new SourceSemanticCompilation(parsed.Module, parsed.PortableContracts);
         });
@@ -119,8 +116,7 @@ public static class SourceCompiler
     /// <param name="optimizeRecordReductions">Specialize scalar UInt64 field reductions with constant stride and exact stack/fault state.</param>
     /// <param name="optimizeLookupReductions">Specialize closed record lookups with scalar nested comparisons and exact observable state.</param>
     /// <param name="optimizeEffectRegisters">Keep write-through frame copies through branches and loops, reloading after raw stores and calls.</param>
-    /// <param name="requireStatementTerminators">Require semicolons after executable statements and inline returns.</param>
-    public static SourceCompilation Compile(string source, string? grammarJson = null, bool emitProcessEntryPoint = true, bool optimizeTailCalls = false, bool enableModuleCalls = false, bool enableHostIO = false, bool optimizeStackTransfers = false, bool optimizeFrameValues = false, bool optimizeFrameRegisters = false, bool optimizeLoopReductions = false, bool optimizeBlockReductions = false, bool optimizeNativeBlockReductions = false, bool optimizeRecordReductions = false, bool optimizeLookupReductions = false, bool optimizeEffectRegisters = false, bool requireStatementTerminators = true)
+    public static SourceCompilation Compile(string source, string? grammarJson = null, bool emitProcessEntryPoint = true, bool optimizeTailCalls = false, bool enableModuleCalls = false, bool enableHostIO = false, bool optimizeStackTransfers = false, bool optimizeFrameValues = false, bool optimizeFrameRegisters = false, bool optimizeLoopReductions = false, bool optimizeBlockReductions = false, bool optimizeNativeBlockReductions = false, bool optimizeRecordReductions = false, bool optimizeLookupReductions = false, bool optimizeEffectRegisters = false)
     {
         ValidateCompilationMode(emitProcessEntryPoint, enableModuleCalls, enableHostIO);
         return InInvariantContext(() =>
@@ -130,8 +126,7 @@ public static class SourceCompiler
                 grammarJson,
                 emitProcessEntryPoint,
                 enableModuleCalls,
-                enableHostIO,
-                requireStatementTerminators);
+                enableHostIO);
             return CompileNative(
                 parsed,
                 emitProcessEntryPoint,
@@ -148,64 +143,6 @@ public static class SourceCompiler
                 optimizeLookupReductions,
                 optimizeEffectRegisters);
         });
-    }
-
-    /// <summary>
-    /// Migrates callable statements to explicit semicolon terminators without
-    /// reformatting the original text. Uses the legacy parser to locate statement
-    /// boundaries, then reparses in strict mode before returning any result.
-    /// Contract headers and declarative contexts retain their existing syntax.
-    /// </summary>
-    public static string MigrateStatementTerminators(string source, string? grammarJson = null)
-    {
-        ArgumentNullException.ThrowIfNull(source);
-        return InInvariantContext(() =>
-        {
-            string normalized = source.ReplaceLineEndings("\n");
-            // Contract declarations have separate legacy and typed grammars.
-            // Migration only changes executable statements, so preserve the
-            // preamble verbatim and mask its lines for the common parser.
-            string declarations = MaskMigrationContractPreamble(normalized);
-            var tokens = LexicalAnalyst.TokenizeWithGrammar(declarations, grammarJson);
-            var first = tokens.FirstOrDefault(token => !string.IsNullOrWhiteSpace(token.Source) &&
-                !token.Scopes.DataSource.Any(scope => scope.StartsWith("comment.", StringComparison.Ordinal)));
-            bool fragment = first?.Source is "func" or "action";
-            const string fragmentPrefix = "module (name:\"migration_fragment\",version:\"0.1\",author:\"Ubytec\")\n{\n";
-            if (fragment)
-                tokens = LexicalAnalyst.TokenizeWithGrammar(fragmentPrefix + declarations + "\n}", grammarJson);
-            int lineOffset = fragment ? 2 : 0;
-            var positions = new HashSet<(int Line, int Column)>();
-            var (_, errors) = HighLevelParser.ParseForTerminatorMigration([.. tokens],
-                token => positions.Add((token.Line - lineOffset, token.EndColumn)));
-            if (errors.Length != 0)
-                throw new FormatException("Cannot migrate source with existing parse errors: " +
-                    string.Join("; ", errors.Select(e => e.Message)));
-            string[] lines = normalized.Split('\n');
-            foreach (var position in positions.OrderByDescending(p => p.Line).ThenByDescending(p => p.Column))
-                lines[position.Line] = lines[position.Line].Insert(position.Column, ";");
-            string migrated = string.Join("\n", lines);
-            string strictDeclarations = MaskMigrationContractPreamble(migrated);
-            if (fragment) strictDeclarations = fragmentPrefix + strictDeclarations + "\n}";
-            var strictTokens = LexicalAnalyst.TokenizeWithGrammar(strictDeclarations, grammarJson);
-            var (_, strictErrors) = HighLevelParser.ParseModule([.. strictTokens], true);
-            if (strictErrors.Length != 0)
-                throw new FormatException("Migrated source failed strict parsing: " +
-                    string.Join("; ", strictErrors.Select(e => e.Message)));
-            return migrated;
-        });
-    }
-
-    private static string MaskMigrationContractPreamble(string source)
-    {
-        string[] lines = source.Split('\n');
-        for (int i = 0; i < lines.Length; i++)
-        {
-            if (System.Text.RegularExpressions.Regex.IsMatch(lines[i], @"^\s*(?:global\s+)?module\b"))
-                break;
-            if (System.Text.RegularExpressions.Regex.IsMatch(lines[i], @"^\s*(import|export)\b"))
-                lines[i] = string.Empty;
-        }
-        return string.Join("\n", lines);
     }
 
     private static void ValidateCompilationMode(bool processImage, bool enableModuleCalls, bool enableHostIO)
@@ -239,17 +176,16 @@ public static class SourceCompiler
 
     /// <summary>Parse and normalize declarations for the managed reference frontend.
     /// This is syntax-only, not executable admission or semantic validation.</summary>
-    internal static Module ParseReferenceDeclarations(string source, string? grammarJson = null, bool requireStatementTerminators = true) =>
+    internal static Module ParseReferenceDeclarations(string source, string? grammarJson = null) =>
         InInvariantContext(() => ParseModuleSyntax(source.ReplaceLineEndings("\n"),
-            grammarJson?.ReplaceLineEndings("\n"), allowDesignations: true, requireStatementTerminators: requireStatementTerminators));
+            grammarJson?.ReplaceLineEndings("\n"), allowDesignations: true));
 
     private static ParsedSource ParseSource(
         string source,
         string? grammarJson,
         bool processImage,
         bool enableModuleCalls,
-        bool enableHostIO,
-        bool requireStatementTerminators)
+        bool enableHostIO)
     {
         source = source.ReplaceLineEndings("\n");
         grammarJson = grammarJson?.ReplaceLineEndings("\n");
@@ -261,20 +197,20 @@ public static class SourceCompiler
         if (contracts.Exports.Count != 0 && processImage)
             throw new ArgumentException("Exports require library compilation.");
 
-        Module module = ParseModuleSyntax(source, grammarJson, allowDesignations: false, requireStatementTerminators: requireStatementTerminators);
+        Module module = ParseModuleSyntax(source, grammarJson, allowDesignations: false);
         ConfidentialityGuard.RequireClearModule(module);
         ValidateReservedNames(module, contracts, enableModuleCalls, enableHostIO);
         PortableModuleContracts portableContracts = PortableModuleContracts.From(contracts, module);
         return new ParsedSource(module, contracts, portableContracts);
     }
 
-    private static Module ParseModuleSyntax(string source, string? grammarJson, bool allowDesignations, bool requireStatementTerminators)
+    private static Module ParseModuleSyntax(string source, string? grammarJson, bool allowDesignations)
     {
         var tokens = LexicalAnalyst.TokenizeWithGrammar(source, grammarJson);
         // No executable backend may silently project a designation type onto its base primitive.
         if (!allowDesignations && tokens.Any(token => token.Scopes.Helper.IsStorageType && token.Source.EndsWith('&')))
             throw new SyntaxException(0xBAD06A, "Designation declarations require a reference-capable execution profile; the cell ABI cannot represent them.");
-        var (module, errors) = HighLevelParser.ParseModule([.. tokens], requireStatementTerminators);
+        var (module, errors) = HighLevelParser.ParseModule([.. tokens]);
         if (errors.Length != 0)
         {
             throw new SyntaxException(0xBAD076, string.Join("\n",

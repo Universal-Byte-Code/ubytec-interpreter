@@ -24,7 +24,7 @@ namespace Ubytec.Language.AST
     /// <remarks>
     /// The <see cref="ASTCompiler"/> is split across partial definitions:
     /// - Parsing and opcode generation (<see cref="Parse(SyntaxToken[])"/>).
-    /// - Syntax tree construction (<see cref="CompileSyntax"/>).
+    /// - Syntax tree construction (<see cref="CompileSyntax(IOpCode[], SyntaxToken[])"/>).
     /// - Assembly code emission (<see cref="CompileAST(SyntaxTree)"/>).
     /// Errors encountered during tree construction are captured in <see cref="CompileSyntaxError"/> records.
     /// </remarks>
@@ -49,16 +49,16 @@ namespace Ubytec.Language.AST
         /// An array of <see cref="IOpCode"/> representing the parsed instructions,
         /// with block contexts correctly nested.
         /// </returns>
-        public static IOpCode[] Parse(SyntaxToken[] code) => Parse(code, null, requireStatementTerminators: true);
+        public static IOpCode[] Parse(SyntaxToken[] code) => Parse(code, null);
 
-        internal static IOpCode[] Parse(SyntaxToken[] code, Func<string, Guid>? nominalResolver, bool requireStatementTerminators = true, Action<SyntaxToken>? missingTerminator = null)
+        internal static IOpCode[] Parse(SyntaxToken[] code, Func<string, Guid>? nominalResolver)
         {
             List<IOpCode> opCodes = [];
 
             // Holds the currently 'open' blocks or conditional structures
             Stack<IBlockOpCode> blockStack = new();
 
-            foreach (var currLine in ReadStatements(code, requireStatementTerminators, missingTerminator))
+            foreach (var currLine in ReadStatements(code))
             {
                 var currToken = currLine[0];
                 IBlockOpCode? currentBlock = blockStack.Count > 0 ? blockStack.Peek() : null;
@@ -317,44 +317,31 @@ namespace Ubytec.Language.AST
             return [.. opCodes];
         }
 
-        // Physical newlines delimit complete legacy instructions, not incomplete
-        // expressions. Use exactly the same logical statements for parsing and
-        // AST source attribution; never rewrite the tokens' physical coordinates.
-        private static IEnumerable<List<SyntaxToken>> ReadStatements(SyntaxToken[] code, bool requireStatementTerminators = true, Action<SyntaxToken>? missingTerminator = null)
+        // Parsing and AST source attribution share semicolon-delimited statements.
+        private static IEnumerable<List<SyntaxToken>> ReadStatements(SyntaxToken[] code)
         {
             int index = 0;
             while (index < code.Length)
             {
-                var statement = ReadStatement(code, ref index, requireStatementTerminators: requireStatementTerminators, missingTerminator: missingTerminator);
+                var statement = ReadStatement(code, ref index);
                 if (statement.Count != 0) yield return statement;
             }
         }
 
-        internal static List<SyntaxToken> ReadStatement(SyntaxToken[] code, ref int index, bool inlineReturn = false, bool requireStatementTerminators = true, Action<SyntaxToken>? missingTerminator = null)
+        internal static List<SyntaxToken> ReadStatement(SyntaxToken[] code, ref int index, bool inlineReturn = false)
         {
             var statement = new List<SyntaxToken>();
-            int depth = 0;
-            int line = -1;
-            bool terminated = false;
             while (index < code.Length)
             {
                 var token = code[index];
                 if (inlineReturn && token.Source == "}") break;
+                index++;
                 if (string.IsNullOrWhiteSpace(token.Source) ||
                     token.Scopes.DataSource.Any(scope => scope.StartsWith("comment.")))
-                {
-                    index++;
                     continue;
-                }
 
-                if (!requireStatementTerminators && statement.Count != 0 && token.Line != line &&
-                    depth == 0 && !NeedsContinuation(statement[^1]))
-                    break;
-
-                index++;
                 bool quoted = token.Scopes.DataSource.Any(scope => scope.StartsWith("string.") ||
                     scope.StartsWith("constant.character")) || ScalarLiterals.IsCharacter(token.Source);
-                if (!quoted && token.Source == ";") { terminated = true; break; }
                 if (!quoted)
                 {
                     // TextMate may attach a terminator to a reference token.
@@ -366,39 +353,14 @@ namespace Ubytec.Language.AST
                         if (separator != 0)
                             statement.Add(new SyntaxToken(token.Source[..separator], token.Line,
                                 token.StartColumn, token.StartColumn + separator, [.. token.Scopes.DataSource]));
-                        terminated = true;
-                        break;
+                        return statement;
                     }
                 }
                 statement.Add(token);
-                line = token.Line;
-                if (!quoted)
-                    foreach (char ch in token.Source)
-                    {
-                        if (ch is '(' or '[') depth++;
-                        else if (ch is ')' or ']') depth = Math.Max(0, depth - 1);
-                    }
             }
-            if (requireStatementTerminators && statement.Count != 0 && !terminated)
+            if (statement.Count != 0)
                 throw new FormatException($"Expected ';' after statement starting at line {statement[0].Line + 1}.");
-            if (statement.Count != 0 && !terminated) missingTerminator?.Invoke(statement[^1]);
             return statement;
-        }
-
-        private static bool NeedsContinuation(SyntaxToken token)
-        {
-            if (token.Scopes.Helper.IsStorageType ||
-                token.Scopes.DataSource.Any(scope => scope.StartsWith("string.") ||
-                    scope.StartsWith("constant.character")) || ScalarLiterals.IsCharacter(token.Source))
-                return false;
-            // Do not treat postfix ++/-- or a compact authority suffix ending
-            // in '>' as an unfinished expression.
-            string source = token.Source.TrimEnd();
-            if (source.EndsWith("++", StringComparison.Ordinal) ||
-                source.EndsWith("--", StringComparison.Ordinal)) return false;
-            return source is "=" or "+" or "-" or "*" or "/" or "%" or "&" or "|" or "^" or
-                "&&" or "||" or "==" or "!=" or "<=" or ">=" or "<" or "<<" or ">>" or "<<<" or ">>>" or
-                "," or "." or "!" or "@" or "using";
         }
 
         /// <summary>
@@ -552,9 +514,9 @@ namespace Ubytec.Language.AST
 
         /// <summary>Builds an ordered tree without moving statements ahead of nested blocks.</summary>
         public static (SyntaxTree tree, List<CompileSyntaxError> errors) CompileSyntax(IOpCode[] opCodes, SyntaxToken[] tokens)
-            => CompileSyntax(opCodes, tokens, true);
+            => CompileSyntax(opCodes, tokens, singleStatement: false);
 
-        internal static (SyntaxTree tree, List<CompileSyntaxError> errors) CompileSyntax(IOpCode[] opCodes, SyntaxToken[] tokens, bool requireStatementTerminators, bool singleStatement = false)
+        internal static (SyntaxTree tree, List<CompileSyntaxError> errors) CompileSyntax(IOpCode[] opCodes, SyntaxToken[] tokens, bool singleStatement)
         {
             var root = new SyntaxSentence();
             var container = new SyntaxNode((IOpCode?)null) { Children = [] };
@@ -564,7 +526,7 @@ namespace Ubytec.Language.AST
             active.Push(container);
             var elseSeen = new HashSet<SyntaxNode>();
             var errors = new List<CompileSyntaxError>();
-            var rows = singleStatement ? new[] { tokens.ToList() } : ReadStatements(tokens, requireStatementTerminators).ToArray();
+            var rows = singleStatement ? new[] { tokens.ToList() } : ReadStatements(tokens).ToArray();
 
             for (int i = 0; i < opCodes.Length; i++)
             {

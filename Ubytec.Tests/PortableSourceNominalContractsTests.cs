@@ -785,7 +785,7 @@ public sealed class PortableSourceNominalContractsTests
         foreach (var invalid in new[] {
             source.Replace("return c.Read()", "return @c.Value"),
             source.Replace("return c.Read()", "return c.Hidden()"),
-            source.Replace("return c.Read()", "c = @c\n                    return c.Read()") })
+            source.Replace("return c.Read()", "c = @c;\n                    return c.Read()") })
             Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(invalid, "origin"));
         var protectedVersion = PortableTypedSourceContracts.CompileNominalOwned(
             source.Replace("private field", "protected field"), "origin");
@@ -839,7 +839,7 @@ public sealed class PortableSourceNominalContractsTests
         using var snapshot = temporal.Snapshot;
         Assert.Null(temporal.Results[0].Fault);
         Assert.Equal(12L, temporal.Results[0].Value!.Value.Bits);
-        var writing = source.Replace("return @@target", "@target = 73\n                    return @@target");
+        var writing = source.Replace("return @@target", "@target = 73;\n                    return @@target");
         Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(writing, "origin",
             selectLoans: functions => Grant(functions, PortableLoanAccess.Read)));
         var writable = PortableTypedSourceContracts.CompileNominalOwned(writing, "origin",
@@ -849,7 +849,7 @@ public sealed class PortableSourceNominalContractsTests
         var forwarding = source.Replace("func Observe(t_int64& target)", """
             func Forward(t_int64& value) -> t_int64
             {
-                return @@value
+                return @@value;
             }
             func Observe(t_int64& target)
             """).Replace("return @@target", "return Forward(@target)");
@@ -906,16 +906,16 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(
             source.Replace("observeCapability", "unknownCapability"), "origin", authorizeLoan: Authorize));
         Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(
-            source.Replace("return @@target", "@target = 73\n                    return @@target"),
+            source.Replace("return @@target", "@target = 73;\n                    return @@target"),
             "origin", authorizeLoan: Authorize));
         Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(
             source.Replace("private field", "public field")
-                .Replace("return @@target", "@target = 73\n                    return @@target"),
+                .Replace("return @@target", "@target = 73;\n                    return @@target"),
             "origin", authorizeLoan: Authorize));
         Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
             PortableTypedSourceContracts.CompileNominalOwned(
                 source.Replace("return Observe(lend this.Value using observeCapability)",
-                    "t_int64& alias = lend this.Value using observeCapability\n                    return @@alias"),
+                    "t_int64& alias = lend this.Value using observeCapability;\n                    return @@alias"),
                 "origin", authorizeLoan: Authorize));
     }
 
@@ -1004,7 +1004,7 @@ public sealed class PortableSourceNominalContractsTests
                 .Replace("public func SelectLeft()", """
                     public func init(t_int64 x, t_int64 y) -> t_Outer
                     {
-                        return construct Outer(new Inner(@x), new Inner(@y))
+                        return construct Outer(new Inner(@x), new Inner(@y));
                     }
                     public func SelectLeft()
                     """)
@@ -1473,9 +1473,9 @@ public sealed class PortableSourceNominalContractsTests
             source.Replace("observeCapability loan t_int64", "observeCapability loan t_bool"),
             source.Replace("observeCapability loan t_int64", "otherCapability loan t_int64"),
             source.Replace("capability observeCapability loan t_int64",
-                "capability observeCapability loan t_int64\n                        capability observeCapability loan t_int64"),
+                "capability observeCapability loan t_int64;\n                        capability observeCapability loan t_int64"),
             source.Replace("capability observeCapability loan t_int64",
-                "t_int64 n = 0\n                        capability observeCapability loan t_int64"),
+                "t_int64 n = 0;\n                        capability observeCapability loan t_int64"),
             source.Replace("exposeCapability expose t_int64", "exposeCapability loan t_int64")
         })
             Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
@@ -2163,7 +2163,7 @@ public sealed class PortableSourceNominalContractsTests
         using var replaySnapshot = replay.Snapshot;
         Assert.True(snapshot.Trace.SequenceEqual(replaySnapshot.Trace));
         var denied = PortableTypedSourceContracts.CompileNominalOwned(
-            source.Replace("return @seen\n", "return Observe((@target)<borrowed>)\n"), "origin",
+            source.Replace("return @seen;", "return Observe((@target)<borrowed>);"), "origin",
             authorizeLoan: _ => PortableLoanAccess.Read, authorizeDelegation: _ => true);
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunOwnedModule(denied.Image, denied.Nominal, denied.Ownership));
         var deniedTemporal = PortableTypedTemporal.RunOwnedModule(denied.Image, denied.Nominal, denied.Ownership);

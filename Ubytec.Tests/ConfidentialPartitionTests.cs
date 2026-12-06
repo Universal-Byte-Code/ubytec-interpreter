@@ -124,9 +124,9 @@ public class ConfidentialPartitionTests
                 directSupervisor.Issue(main, [firstGrant, secondGrant])], guardedBatch.Receipt,
                 parallel: false).ToArray());
 
-            var argumentSource = source.Replace("call B", "push 19\npush 23\ncall B", StringComparison.Ordinal)
+            var argumentSource = source.Replace("call B;", "push 19;\npush 23;\ncall B;", StringComparison.Ordinal)
                 .Replace("func B()", "func B(t_int64 x, t_int64 y)", StringComparison.Ordinal)
-                .Replace("push 42", "load x\nload y\nadd", StringComparison.Ordinal);
+                .Replace("push 42;", "load x;\nload y;\nadd;", StringComparison.Ordinal);
             var argumentIds = Ubytec.Language.AST.SourceCompiler.ParseReferenceDeclarations(argumentSource)
                 .Functions.ToDictionary(x => x.Name, x => x.ID);
             var argumentPackage = ConfidentialEntityPartitioner.Compile(argumentSource, "vendor", link, Policy(directory),
@@ -148,22 +148,20 @@ public class ConfidentialPartitionTests
                 parallel: false).ToArray());
 
             const string guardedBody = """
-                t_int64 hidden 2
-                load hidden
-                switch
-                branch 1
-                    push 7
-                end
-                branch 2
-                    push 42
-                end
-                default
-                    push 9
-                end
-                return
+                t_int64 hidden 2;
+                load hidden;
+                switch;
+                branch 1;
+                    push 7;
+                end;
+                branch 2;
+                    push 42;
+                end;
+                default;
+                    push 9;
+                end;
                 """;
-            var literalSource = source.Replace("push 42", guardedBody[..guardedBody.LastIndexOf("return", StringComparison.Ordinal)],
-                StringComparison.Ordinal);
+            var literalSource = source.Replace("push 42;", guardedBody, StringComparison.Ordinal);
             var literalPackage = ConfidentialEntityPartitioner.Compile(literalSource, "vendor", link, Policy(directory),
                 entry => Policy(entry.Name == "A" ? first : second), sender);
             var literalSupervisor = new ConfidentialPartitionSupervisor(literalPackage, literalPackage.ExportDigest(), link,
@@ -182,7 +180,7 @@ public class ConfidentialPartitionTests
                 managedLiteral.Issue(main, [firstGrant, secondGrant])], literalBatch.Receipt,
                 parallel: false).ToArray());
         }
-        var localSource = source.Replace("push 42", "t_int64 hidden 42\n                    load hidden", StringComparison.Ordinal);
+        var localSource = source.Replace("push 42;", "t_int64 hidden 42;\n                    load hidden;", StringComparison.Ordinal);
         var withLocal = ConfidentialEntityPartitioner.Compile(localSource, "vendor", link, Policy(directory),
             entry => Policy(entry.Name == "A" ? first : second), sender);
         // Inspect only the directory through the trusted internal verification path.

@@ -93,13 +93,11 @@ public class PortableCodeObjectTests
         var source = Ubytec.Language.AST.SourceCompiler.Compile("""
             module (name:"resident-splice", version:"1", author:"Ubytec")
             {
-                func A() -> t_int64 { push 1 return }
-                func B() -> t_int64 { t_int64 x 42 load x return }
-                func C() -> t_int64 { push 3 return }
+                func A() -> t_int64 { push 1; return; }
+                func B() -> t_int64 { t_int64 x 42; load x; return; }
+                func C() -> t_int64 { push 3; return; }
             }
-            """.Replace("push 1 return", "push 1\nreturn")
-                .Replace("t_int64 x 42 load x return", "t_int64 x 42\nload x\nreturn")
-                .Replace("push 3 return", "push 3\nreturn"), emitProcessEntryPoint: false);
+            """, emitProcessEntryPoint: false);
         byte[] image = PortableModuleFormat.Encode(source.Module, contractManifest: null,
             includeIndexedExecutable: true, portableContracts: source.PortableContracts,
             executionProfile: PortableExecutionProfile.DirectOnly);
