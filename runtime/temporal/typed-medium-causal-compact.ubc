@@ -35,13 +35,39 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         return 1
     }
 
+    // Explicit scheduler-selected period, 2..16 phases. Each segment
+    // stores four cells per phase; phase zero's first ordinal is also
+    // the segment start. Only admitted phases are initialized.
+    // Marker A distinguishes this layout from the unit interval C.
+    func TemporalTypedMediumCausalCompactPeriodicInit(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 capacity,t_uint64 threshold,t_uint64 period) -> t_uint64
+    {
+        if @period < 2 || @period > 16 || @ownerExtent < 868 || @capacity == 0 || @capacity > (@ownerExtent - 868) / (@period * 4)
+            return 0
+        end
+        if !TemporalTypedMediumCausalOwnerInit(@owner, @ownerExtent, @arena, @extent, @capacity, @threshold)
+            return 0
+        end
+        call TemporalCellSet(@owner, 866, 0)
+        call TemporalCellSet(@owner, 867, @period)
+        call TemporalCellSet(@owner, 3, @capacity | 0xA000_0000_0000_0000)
+        return 1
+    }
+
+    func TemporalTypedMediumCausalCompactIsPeriodic(t_uint64 owner) -> t_uint64
+    {
+        return (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) == 0xA000_0000_0000_0000
+    }
+
     func TemporalTypedMediumCausalCompactIsInterval(t_uint64 owner) -> t_uint64
     {
-        return (TemporalCellGet(@owner, 3) & 0xC000_0000_0000_0000) == 0xC000_0000_0000_0000
+        return (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) == 0xC000_0000_0000_0000 || TemporalTypedMediumCausalCompactIsPeriodic(@owner)
     }
 
     func TemporalTypedMediumCausalCompactIntervalSlot(t_uint64 owner,t_uint64 index) -> t_uint64
     {
+        if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
+            return TemporalCellAddress(@owner, 868 + @index * TemporalCellGet(@owner, 867) * 4)
+        end
         return TemporalCellAddress(@owner, 867 + @index * 4)
     }
 
@@ -49,26 +75,44 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
     {
         local
         {
-            t_uint64 marked 0 t_uint64 capacity 0
+            t_uint64 marked 0 t_uint64 capacity 0 t_uint64 period 0
         }
         if @ownerExtent < 866 || !TemporalTypedVectorExtent(@owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @arena, @extent) || TemporalTypedCausalHierarchyUsed(@arena, @extent) == 0
             return 0
         end
         marked = TemporalCellGet(@owner, 3)
-        capacity = @marked & 0x3FFF_FFFF_FFFF_FFFF
+        capacity = @marked & 0x1FFF_FFFF_FFFF_FFFF
         if (@marked & 0x8000_0000_0000_0000) == 0 || @capacity == 0 || TemporalCellGet(@owner, 0) != @arena || TemporalCellGet(@owner, 1) != @extent
             return 0
         end
-        if TemporalTypedMediumCausalCompactIsInterval(@owner)
-            if @ownerExtent < 867 || @capacity > (@ownerExtent - 867) / 4 || TemporalCellGet(@owner, 866) > @capacity || TemporalCellGet(@owner, 866) > TemporalCellGet(@owner, 2) || (TemporalCellGet(@owner, 866) == 0 && TemporalCellGet(@owner, 2) != 0)
+        if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
+            if @ownerExtent < 868
+                return 0
+            end
+            period = TemporalCellGet(@owner, 867)
+            if @period < 2 || @period > 16 || @capacity > (@ownerExtent - 868) / (@period * 4) || TemporalCellGet(@owner, 866) > @capacity || TemporalCellGet(@owner, 866) > TemporalCellGet(@owner, 2) || (TemporalCellGet(@owner, 866) == 0 && TemporalCellGet(@owner, 2) != 0)
                 return 0
             end
         else
-            if @capacity > (@ownerExtent - 866) / 3 || TemporalCellGet(@owner, 2) > @capacity
-                return 0
+            if TemporalTypedMediumCausalCompactIsInterval(@owner)
+                if @ownerExtent < 867 || @capacity > (@ownerExtent - 867) / 4 || TemporalCellGet(@owner, 866) > @capacity || TemporalCellGet(@owner, 866) > TemporalCellGet(@owner, 2) || (TemporalCellGet(@owner, 866) == 0 && TemporalCellGet(@owner, 2) != 0)
+                    return 0
+                end
+            else
+                if @capacity > (@ownerExtent - 866) / 3 || TemporalCellGet(@owner, 2) > @capacity
+                    return 0
+                end
             end
         end
         return @capacity
+    }
+
+    func TemporalTypedMediumCausalCompactPhase(t_uint64 owner,t_uint64 item,t_uint64 ordinal) -> t_uint64
+    {
+        if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
+            return TemporalCellAddress(@item, ((@ordinal - TemporalCellGet(@item, 3)) % TemporalCellGet(@owner, 867)) * 4)
+        end
+        return @item
     }
 
     func TemporalTypedMediumCausalCompactBinding(t_uint64 owner,t_uint64 ordinal) -> t_uint64
@@ -83,7 +127,7 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         hi = TemporalCellGet(@owner, 866) - 1
         item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @hi)
         if @ordinal >= TemporalCellGet(@item, 3)
-            return @item
+            return TemporalTypedMediumCausalCompactPhase(@owner, @item, @ordinal)
         end
         while @lo < @hi
             mid = @lo + (@hi - @lo + 1) / 2
@@ -94,11 +138,14 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
                 hi = @mid - 1
             end
         end
-        return TemporalTypedMediumCausalCompactIntervalSlot(@owner, @lo)
+        return TemporalTypedMediumCausalCompactPhase(@owner, TemporalTypedMediumCausalCompactIntervalSlot(@owner, @lo), @ordinal)
     }
 
     func TemporalTypedMediumCausalCompactTick(t_uint64 owner,t_uint64 binding,t_uint64 ordinal) -> t_uint64
     {
+        if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
+            return TemporalCellGet(@binding, 2) + (@ordinal - TemporalCellGet(@binding, 3)) / TemporalCellGet(@owner, 867)
+        end
         if TemporalTypedMediumCausalCompactIsInterval(@owner)
             return TemporalCellGet(@binding, 2) + (@ordinal - TemporalCellGet(@binding, 3))
         end
@@ -123,6 +170,38 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         end
         tickValue = TemporalTypedMediumCausalCompactTick(@owner, @binding, TemporalCellGet(@owner, 2))
         return @tickValue != 0xFFFF_FFFF_FFFF_FFFF && @sequence == @tickValue + 1
+    }
+
+    // Action 0: new segment; 1: verified repeat; 2: initialize an
+    // as-yet-unpublished phase. A residual append changes root identity,
+    // so it can fill a new phase but cannot extend a repeated one.
+    func TemporalTypedMediumCausalCompactPeriodicAction(t_uint64 owner,t_uint64 root,t_uint64 context,t_uint64 sequence,t_uint64 residuals,t_uint64 ordinal) -> t_uint64
+    {
+        local
+        {
+            t_uint64 count 0 t_uint64 item 0 t_uint64 period 0 t_uint64 distance 0
+            t_uint64 binding 0 t_uint64 cycles 0 t_uint64 firstTick 0
+        }
+        count = TemporalCellGet(@owner, 866)
+        if @count == 0
+            return 0
+        end
+        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @count - 1)
+        period = TemporalCellGet(@owner, 867)
+        distance = @ordinal - TemporalCellGet(@item, 3)
+        if @distance < @period
+            return 2
+        end
+        if @residuals != 0
+            return 0
+        end
+        binding = TemporalTypedMediumCausalCompactPhase(@owner, @item, @ordinal)
+        if TemporalCellGet(@binding, 0) != @root || TemporalCellGet(@binding, 1) != @context
+            return 0
+        end
+        cycles = @distance / @period
+        firstTick = TemporalCellGet(@binding, 2)
+        return @cycles <= 0xFFFF_FFFF_FFFF_FFFF - @firstTick && @sequence == @firstTick + @cycles
     }
 
     // Private admitted historical binding. Counter is the exact max
@@ -250,8 +329,12 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         // Preflight descriptor capacity before the only append that
         // may publish memo entries. An append changes root identity.
         if @intervalProfile != 0
-            if @count == 0
-                extendTail = TemporalTypedMediumCausalCompactCanExtend(@owner, @root, @context, @sequence)
+            if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
+                extendTail = TemporalTypedMediumCausalCompactPeriodicAction(@owner, @root, @context, @sequence, @count, @ordinal)
+            else
+                if @count == 0
+                    extendTail = TemporalTypedMediumCausalCompactCanExtend(@owner, @root, @context, @sequence)
+                end
             end
             if @extendTail == 0 && TemporalCellGet(@owner, 866) >= @capacity
                 call TemporalCellSet(@arena, 1, @used)
@@ -273,6 +356,14 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
                 call TemporalCellSet(@binding, 2, @sequence)
                 call TemporalCellSet(@binding, 3, @ordinal)
                 call TemporalCellSet(@owner, 866, TemporalCellGet(@owner, 866) + 1)
+            else
+                if @extendTail == 2
+                    binding = TemporalTypedMediumCausalCompactPhase(@owner, TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1), @ordinal)
+                    call TemporalCellSet(@binding, 0, @root)
+                    call TemporalCellSet(@binding, 1, @context)
+                    call TemporalCellSet(@binding, 2, @sequence)
+                    call TemporalCellSet(@binding, 3, @ordinal)
+                end
             end
         else
             binding = TemporalTypedMediumCausalCompactBinding(@owner, @ordinal)

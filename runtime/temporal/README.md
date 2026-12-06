@@ -1002,3 +1002,21 @@ directory extension/rejection, meet and reset. Worst-case irregular
 history costs 32 bytes per event, versus 24 for the prior compact
 directory. This profile only compresses contiguous global ordinals,
 not interleaved or non-unit-stride runs. CI pending.
+
+## SH-C2d4e: explicit periodic ordinal phase directories
+
+The periodic compact owner supports a scheduler-selected period of
+2..16 phases. A segment reserves four cells per phase (base root,
+dimension, first tick, first ordinal). Its first cycle initializes
+only the admitted phases; later events extend it only after exact
+base identity, dimension and unit-per-cycle tick checks. A mismatch
+opens a new segment, subject to capacity preflight before residual
+memo publication. Binary search locates the historical segment and
+modulo selects its phase. Counter reconstruction divides the ordinal
+distance by the period. Irregular histories remain exact; short
+segments waste reserved phase capacity, so this is opt-in. The
+existing unit-interval and dense profiles remain available.
+Regression covers 600 interleaved events in two segments, changed
+remote base, full-directory rejection/rollback, historical reads,
+meet and reset. No automatic period discovery or journal format
+change. CI pending.
