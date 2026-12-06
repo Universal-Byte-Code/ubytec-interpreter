@@ -104,4 +104,38 @@ module (name:"global-dispatch", version:"0.1", author:"Ubytec")
         var globalContext = Assert.IsType<Ubytec.Language.HighLevel.GlobalContext>(module.GlobalContext);
         Assert.Equal("Contextual", Assert.Single(globalContext.Functions).Name);
     }
+
+    [Fact]
+    public void MultilineExpressionsCompileWithPhysicalSourceCoordinates()
+    {
+        const string source = """
+module (name:"multiline", version:"0.1", author:"Ubytec")
+{
+    func Add(t_uint64 a, t_uint64 b) -> t_uint64
+    {
+        return @a + @b
+    }
+
+    func Main() -> t_uint64
+    {
+        t_uint64 value = Add(
+            20, // a comment does not terminate an open call
+
+            22)
+        value = @value +
+            1
+        return (@value
+            + 2)
+    }
+
+    func Inline() -> t_uint64 => Add(
+        20,
+        22)
+}
+""";
+
+        var module = SourceCompiler.CompileSemantic(source, processImage: false).Module;
+        Assert.Equal(new[] { "Add", "Main", "Inline" },
+            module.Functions.Select(function => function.Name));
+    }
 }
