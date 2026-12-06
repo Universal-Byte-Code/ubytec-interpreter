@@ -531,13 +531,13 @@ static string ScalarSource() => """
         {
             func Main() -> t_uint64
             {
-                t_uint64 i 0
-                t_uint64 x 123
-                while @i < 2048UL
-                    x = (@x * 33UL + @i) & 1048575UL
-                    ++i
-                end
-                return @x
+                t_uint64 i 0;
+                t_uint64 x 123;
+                while @i < 2048UL;
+                    x = (@x * 33UL + @i) & 1048575UL;
+                    ++i;
+                end;
+                return @x;
             }
         }
         """;
@@ -587,22 +587,22 @@ static void RunBinaryAblation(string workload, long? expected, int contexts)
         {
             func Producer() -> t_uint64
             {
-                t_uint64 i 1
-                while @i < 257UL
-                    call send_B(@i)
-                    ++i
-                end
-                return 0UL
+                t_uint64 i 1;
+                while @i < 257UL;
+                    call send_B(@i);
+                    ++i;
+                end;
+                return 0UL;
             }
             func Consumer() -> t_uint64
             {
-                t_uint64 i 0
-                t_uint64 value 0
-                while @i < 256UL
-                    value = receive_A()
-                    ++i
-                end
-                return @value
+                t_uint64 i 0;
+                t_uint64 value 0;
+                while @i < 256UL;
+                    value = receive_A();
+                    ++i;
+                end;
+                return @value;
             }
         }
         """;

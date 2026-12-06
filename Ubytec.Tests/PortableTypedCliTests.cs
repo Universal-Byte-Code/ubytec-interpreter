@@ -23,7 +23,7 @@ public sealed class PortableTypedCliTests
                 {
                     func Read(t_int64& x) -> t_int64
                     {
-                        return @@x
+                        return @@x;
                     }
                 }
                 """);
@@ -33,8 +33,8 @@ public sealed class PortableTypedCliTests
                 {
                     func Main() -> t_int64
                     {
-                        t_int64 x 42
-                        return Read(x)
+                        t_int64 x 42;
+                        return Read(x);
                     }
                 }
                 """);

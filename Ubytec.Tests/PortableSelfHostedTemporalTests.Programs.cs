@@ -36,27 +36,27 @@ public sealed partial class PortableSelfHostedTemporalTests
                 {
                     func Main() -> t_uint64
                     {
-                        t_uint64 i 0
-                        t_uint64 checksum 123
-                        while @i < {{pairs}}UL
-                            checksum = (@checksum * 33UL + Gcd(123UL + (@i * 17UL) % 997UL, 101UL + (@i * 29UL) % 991UL)) & 1048575UL
-                            ++i
-                        end
-                        return @checksum
+                        t_uint64 i 0;
+                        t_uint64 checksum 123;
+                        while @i < {{pairs}}UL;
+                            checksum = (@checksum * 33UL + Gcd(123UL + (@i * 17UL) % 997UL, 101UL + (@i * 29UL) % 991UL)) & 1048575UL;
+                            ++i;
+                        end;
+                        return @checksum;
                     }
                     func Gcd(t_uint64 left,t_uint64 right) -> t_uint64
                     {
-                        t_uint64 a 0
-                        t_uint64 b 0
-                        t_uint64 remainder 0
-                        a = @left
-                        b = @right
-                        while @b != 0UL
-                            remainder = @a % @b
-                            a = @b
-                            b = @remainder
-                        end
-                        return @a
+                        t_uint64 a 0;
+                        t_uint64 b 0;
+                        t_uint64 remainder 0;
+                        a = @left;
+                        b = @right;
+                        while @b != 0UL;
+                            remainder = @a % @b;
+                            a = @b;
+                            b = @remainder;
+                        end;
+                        return @a;
                     }
                 }
                 """ : GeneralProgramSource(workload, pairs);
@@ -380,46 +380,46 @@ public sealed partial class PortableSelfHostedTemporalTests
             {
                 func Main() -> t_uint64
                 {
-                    t_uint64 i 0
-                    t_uint64 checksum 123
-                    while @i < {{n}}UL
-                        checksum = (@checksum * 33UL + SortBlock(@i)) & 1048575UL
-                        ++i
-                    end
-                    return @checksum
+                    t_uint64 i 0;
+                    t_uint64 checksum 123;
+                    while @i < {{n}}UL;
+                        checksum = (@checksum * 33UL + SortBlock(@i)) & 1048575UL;
+                        ++i;
+                    end;
+                    return @checksum;
                 }
                 func SortBlock(t_uint64 blockIndex) -> t_uint64
                 {
-                    t_uint64 seed 0
-                    t_uint64 packed 0
-                    t_uint64 place 0
-                    t_uint64 pass 0
-                    t_uint64 j 0
-                    t_uint64 a 0
-                    t_uint64 b 0
-                    seed = 123UL + @blockIndex * 31UL
-                    place = 1UL
-                    while @j < 8UL
-                        seed = (@seed * 17UL + 13UL) & 255UL
-                        packed = @packed + (@seed / 16UL) * @place
-                        place = @place * 16UL
-                        ++j
-                    end
-                    while @pass < 7UL
-                        j = 0UL
-                        place = 1UL
-                        while @j < 7UL - @pass
-                            a = (@packed / @place) % 16UL
-                            b = (@packed / (@place * 16UL)) % 16UL
-                            if @a > @b
-                                packed = @packed + (@a - @b) * @place * 15UL
-                            end
-                            place = @place * 16UL
-                            ++j
-                        end
-                        ++pass
-                    end
-                    return @packed
+                    t_uint64 seed 0;
+                    t_uint64 packed 0;
+                    t_uint64 place 0;
+                    t_uint64 pass 0;
+                    t_uint64 j 0;
+                    t_uint64 a 0;
+                    t_uint64 b 0;
+                    seed = 123UL + @blockIndex * 31UL;
+                    place = 1UL;
+                    while @j < 8UL;
+                        seed = (@seed * 17UL + 13UL) & 255UL;
+                        packed = @packed + (@seed / 16UL) * @place;
+                        place = @place * 16UL;
+                        ++j;
+                    end;
+                    while @pass < 7UL;
+                        j = 0UL;
+                        place = 1UL;
+                        while @j < 7UL - @pass;
+                            a = (@packed / @place) % 16UL;
+                            b = (@packed / (@place * 16UL)) % 16UL;
+                            if @a > @b;
+                                packed = @packed + (@a - @b) * @place * 15UL;
+                            end;
+                            place = @place * 16UL;
+                            ++j;
+                        end;
+                        ++pass;
+                    end;
+                    return @packed;
                 }
             }
             """,
@@ -429,28 +429,28 @@ public sealed partial class PortableSelfHostedTemporalTests
             {
                 func Main() -> t_uint64
                 {
-                    t_uint64 i 0
-                    t_uint64 j 0
-                    t_uint64 checksum 123
-                    while @i < {{n}}UL
-                        j = 0UL
-                        while @j < {{n}}UL
-                            checksum = (@checksum * 33UL + Dot(@i, @j)) & 1048575UL
-                            ++j
-                        end
-                        ++i
-                    end
-                    return @checksum
+                    t_uint64 i 0;
+                    t_uint64 j 0;
+                    t_uint64 checksum 123;
+                    while @i < {{n}}UL;
+                        j = 0UL;
+                        while @j < {{n}}UL;
+                            checksum = (@checksum * 33UL + Dot(@i, @j)) & 1048575UL;
+                            ++j;
+                        end;
+                        ++i;
+                    end;
+                    return @checksum;
                 }
                 func Dot(t_uint64 i,t_uint64 j) -> t_uint64
                 {
-                    t_uint64 k 0
-                    t_uint64 total 0
-                    while @k < {{n}}UL
-                        total = @total + ((@i * 17UL + @k * 13UL + 3UL) % 31UL) * ((@k * 7UL + @j * 11UL + 5UL) % 29UL)
-                        ++k
-                    end
-                    return @total
+                    t_uint64 k 0;
+                    t_uint64 total 0;
+                    while @k < {{n}}UL;
+                        total = @total + ((@i * 17UL + @k * 13UL + 3UL) % 31UL) * ((@k * 7UL + @j * 11UL + 5UL) % 29UL);
+                        ++k;
+                    end;
+                    return @total;
                 }
             }
             """,
@@ -460,35 +460,35 @@ public sealed partial class PortableSelfHostedTemporalTests
             {
                 func Main() -> t_int64
                 {
-                    t_int64 i 0
-                    t_int64 j 0
-                    t_int64 checksum 123
-                    while @i < {{n}}L
-                        j = 0L
-                        while @j < {{n}}L
-                            checksum = (@checksum * 33L + Escape(@j * 768L / {{n}}L - 512L, @i * 512L / {{n}}L - 256L)) & 1048575L
-                            ++j
-                        end
-                        ++i
-                    end
-                    return @checksum
+                    t_int64 i 0;
+                    t_int64 j 0;
+                    t_int64 checksum 123;
+                    while @i < {{n}}L;
+                        j = 0L;
+                        while @j < {{n}}L;
+                            checksum = (@checksum * 33L + Escape(@j * 768L / {{n}}L - 512L, @i * 512L / {{n}}L - 256L)) & 1048575L;
+                            ++j;
+                        end;
+                        ++i;
+                    end;
+                    return @checksum;
                 }
                 func Escape(t_int64 cx,t_int64 cy) -> t_int64
                 {
-                    t_int64 x 0
-                    t_int64 y 0
-                    t_int64 nextX 0
-                    t_int64 steps 0
-                    while @steps < 16L
-                        if @x * @x + @y * @y > 262144L
-                            break
-                        end
-                        nextX = (@x * @x - @y * @y) / 256L + @cx
-                        y = (2L * @x * @y) / 256L + @cy
-                        x = @nextX
-                        ++steps
-                    end
-                    return @steps
+                    t_int64 x 0;
+                    t_int64 y 0;
+                    t_int64 nextX 0;
+                    t_int64 steps 0;
+                    while @steps < 16L;
+                        if @x * @x + @y * @y > 262144L;
+                            break;
+                        end;
+                        nextX = (@x * @x - @y * @y) / 256L + @cx;
+                        y = (2L * @x * @y) / 256L + @cy;
+                        x = @nextX;
+                        ++steps;
+                    end;
+                    return @steps;
                 }
             }
             """,
