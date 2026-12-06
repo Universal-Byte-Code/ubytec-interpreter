@@ -4982,21 +4982,31 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(1L, Admit());
             Assert.Equal(1L, Prepare());
             Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
-            Assert.Equal(5L, Paged());
+            long Scheduled(long budget, long suppliedFuel) => Invoke("TemporalTypedScheduleMediumPagedVirtual",
+                Address(run), suppliedFuel.ToString(), Address(state), "11", Address(scalarQueue), "12", "1",
+                Address(effect), "24", Address(descriptor), "234", Address(control), "20", budget.ToString(),
+                Address(causalOwner), "871", Address(causalArena), "4096");
+            var prefixRows = new long[3 * 39];
+            Assert.Equal(5L, Scheduled(long.MaxValue, fuelBudget));
+            Marshal.Copy(descriptor, prefixRows, 0, 39);
             Assert.Equal(1L, CatchUp());
             Assert.Equal(1L, Ack(1));
             for (int ordinal = 2; ordinal <= 3; ordinal++)
             {
-                Assert.Equal(4L, Paged());
+                Assert.Equal(4L, Scheduled(1, fuelBudget));
                 Assert.Equal(5L, Invoke("TemporalTypedMediumPagedResolve", Address(control), "20",
-                    Address(window), "0", "0", "0", "0"));
+                    Address(descriptor), "0", "0", "0", "0"));
+                Marshal.Copy(descriptor, prefixRows, (ordinal - 1) * 39, 39);
                 Assert.Equal(1L, CatchUp());
                 Assert.Equal(1L, Ack(ordinal));
             }
             long initialFuel = Marshal.ReadInt64(state, 8);
             long largeCount = initialFuel / period * period;
             Assert.True(largeCount > 999_000);
-            Assert.Equal(6L, Virtual(3, long.MaxValue));
+            Assert.Equal(0L, Scheduled(0, fuelBudget));
+            Assert.Equal(0L, Scheduled(long.MaxValue, fuelBudget - 1));
+            Assert.Equal(6L, Scheduled(long.MaxValue, fuelBudget));
+            Assert.Equal(0L, Scheduled(long.MaxValue, fuelBudget)); // pending publication
             Assert.Equal(largeCount, Marshal.ReadInt64(descriptor, 2 * 8));
             long lastOrdinal = 3 + largeCount;
             Assert.Equal(lastOrdinal, Marshal.ReadInt64(control, 8));
@@ -5031,9 +5041,45 @@ public sealed partial class PortableSelfHostedTemporalTests
             for (long i = 0; i < largeCount / period; i++)
                 (x, y) = (unchecked(33 * x + y), unchecked(y + 1));
             Assert.Equal((unchecked((long)x), unchecked((long)y), 2L, 0L), ReadStack());
-            Marshal.Copy(request, evidence, 0, 12);
-            evidence[0] = 2; Marshal.Copy(evidence, 0, durable, 12);
-            Assert.Equal(1L, ProviderAck());
+            // Actual host storage publication and relocation; no
+            // synthetic receipt for this large virtual range.
+            string virtualDirectory = Directory.CreateTempSubdirectory("ubytec-virtual-provider-").FullName;
+            try
+            {
+                var store = new FileJournalBlockStore(Path.Combine(virtualDirectory, "blocks"), JournalStorageAccess.Buffered);
+                using var heads = new FileJournalHeadStore(Path.Combine(virtualDirectory, "heads"), store,
+                    Guid.NewGuid(), 39, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                var genesis = heads.Create();
+                using var prefix = new PublicJournalSegment(virtualDirectory, JournalStorageAccess.Buffered, 39, 128, 1);
+                for (int i = 0; i < 3; i++)
+                    Assert.True(prefix.TryAppend(prefixRows.Skip(i * 39).Take(39).Select(v => unchecked((ulong)v)).ToArray()));
+                var predecessor = heads.Append(genesis, 1, 3, prefix.Seal());
+                var image = new byte[112];
+                Marshal.Copy(segment, image, 0, image.Length);
+                Marshal.Copy(request, evidence, 0, 12);
+                var (head, receiptWords) = NativePublicJournalProvider.Publish(heads, predecessor, image, evidence);
+                Assert.Equal((ulong)lastOrdinal, head.LastOrdinal);
+                var retry = NativePublicJournalProvider.Publish(heads, predecessor, image, evidence);
+                Assert.Equal(head.Digest, retry.Checkpoint.Digest);
+                Assert.Equal(receiptWords, retry.Receipt);
+                var rangeRef = Assert.IsType<JournalRangeReference>(heads.FindRange(head, (ulong)lastOrdinal));
+                Assert.Equal(112, rangeRef.Block.Length);
+                var reader = new PublicJournalSegment.Reader(heads.ReadBlock(rangeRef.Block), 39, 4, (ulong)largeCount);
+                Assert.True(reader.IsVirtual);
+                ulong[] managedRow = new ulong[39];
+                foreach (long index in new[] { 0L, largeCount / 2, largeCount - 1 })
+                {
+                    Assert.True(reader.TryRead((ulong)(4 + index), managedRow));
+                    Assert.Equal(39L, Invoke("TemporalTypedJournalSegmentRead", Address(segment), "14",
+                        (4 + index).ToString(), Address(reconstructed), "39"));
+                    Marshal.Copy(reconstructed, rebuilt, 0, 39);
+                    Assert.Equal(rebuilt.Select(v => unchecked((ulong)v)).ToArray(), managedRow);
+                }
+                Assert.False(reader.TryRead((ulong)lastOrdinal + 1, managedRow));
+                Marshal.Copy(receiptWords, 0, durable, 12);
+                Assert.Equal(1L, ProviderAck());
+            }
+            finally { Directory.Delete(virtualDirectory, recursive: true); }
             Assert.Equal(0L, Virtual(lastOrdinal, long.MaxValue)); // incomplete cycle at fuel cut
             for (long ordinal = lastOrdinal + 1; ordinal <= lastOrdinal + initialFuel - largeCount; ordinal++)
                 ScalarTurn(ordinal);

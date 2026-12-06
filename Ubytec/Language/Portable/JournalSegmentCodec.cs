@@ -80,6 +80,51 @@ internal static class JournalSegmentCodec
         if (offset != (int)used) throw new InvalidDataException("Invalid journal segment data extent.");
     }
 
+    // Marker 3 is an explicitly public-only fixed-size R6c segment.
+    // Keep Validate/TryRead unchanged for confidential payloads.
+    internal static bool ValidatePublic(ReadOnlySpan<byte> bytes, int width, ulong first, ulong expectedCount)
+    {
+        if (bytes.Length < 8 || Cell(bytes, 0) != 3)
+        {
+            Validate(bytes, width, first, expectedCount);
+            return false;
+        }
+        if (bytes.Length != 112 || width != 39 || Cell(bytes, 1) != 39 ||
+            Cell(bytes, 2) != first || Cell(bytes, 3) != expectedCount ||
+            Cell(bytes, 4) != 14 || Cell(bytes, 5) != 14 || Cell(bytes, 6) != 1)
+            throw new InvalidDataException("Invalid virtual public journal segment header.");
+        ulong prior = Cell(bytes, 7), count = Cell(bytes, 8), period = Cell(bytes, 12), fuel = Cell(bytes, 13);
+        if (prior == 0 || count == 0 || count > 1_000_000 || count != expectedCount ||
+            count > ulong.MaxValue - prior || first != prior + 1 ||
+            period == 0 || period > 256 || period > count / 2 || count % period != 0 ||
+            Cell(bytes, 9) == 0 || fuel < count || fuel > 1_000_000 ||
+            Cell(bytes, 11) > ulong.MaxValue - (period - 1))
+            throw new InvalidDataException("Invalid virtual public journal descriptor.");
+        return true;
+    }
+
+    // Only an admitted immutable virtual public segment may use this
+    // decoder. A random lookup is independent of the region length.
+    internal static bool TryReadVirtualPublic(ReadOnlySpan<byte> bytes, ulong first, int count,
+        ulong ordinal, Span<ulong> destination)
+    {
+        if (destination.Length != 39)
+            throw new ArgumentException("Wrong destination row width.", nameof(destination));
+        if (ordinal < first || ordinal - first >= (ulong)count) return false;
+        ulong i = ordinal - first, prior = ordinal - 1;
+        destination.Clear();
+        destination[0] = prior;
+        destination[1] = 1;
+        destination[2] = destination[3] = destination[4] = ordinal;
+        destination[5] = 1;
+        destination[6] = Cell(bytes, 9);
+        destination[7] = Cell(bytes, 10);
+        destination[8] = Cell(bytes, 11) + i % Cell(bytes, 12);
+        destination[9] = Cell(bytes, 13) - i - 1;
+        destination[13] = prior;
+        return true;
+    }
+
     private static int Scan(ReadOnlySpan<byte> bytes, int width, int used, int offset,
         ulong ordinal, Span<ulong> destination)
     {

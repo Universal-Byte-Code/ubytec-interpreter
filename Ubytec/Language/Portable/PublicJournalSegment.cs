@@ -47,19 +47,22 @@ internal sealed class PublicJournalSegment : IDisposable
         private readonly JournalStorageBlock block;
         private readonly int width, count;
         private readonly ulong first;
+        internal bool IsVirtual { get; }
 
         internal Reader(JournalStorageBlock block, int expectedWidth, ulong expectedFirst, ulong expectedCount)
         {
             ArgumentNullException.ThrowIfNull(block);
             if (block.Reference.Kind != JournalStorageKind.Public)
                 throw new InvalidDataException("Expected public journal segment.");
-            JournalSegmentCodec.Validate(block.Bytes, expectedWidth, expectedFirst, expectedCount);
+            IsVirtual = JournalSegmentCodec.ValidatePublic(block.Bytes, expectedWidth, expectedFirst, expectedCount);
             this.block = block;
             width = expectedWidth; first = expectedFirst; count = checked((int)expectedCount);
         }
 
         internal bool TryRead(ulong ordinal, Span<ulong> destination) =>
-            JournalSegmentCodec.TryRead(block.Bytes, width, first, count, ordinal, destination);
+            IsVirtual
+                ? JournalSegmentCodec.TryReadVirtualPublic(block.Bytes, first, count, ordinal, destination)
+                : JournalSegmentCodec.TryRead(block.Bytes, width, first, count, ordinal, destination);
     }
 
     public void Dispose() => staging.Dispose();

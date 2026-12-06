@@ -18,13 +18,14 @@ internal static class NativePublicJournalProvider
         ArgumentNullException.ThrowIfNull(heads);
         ArgumentNullException.ThrowIfNull(predecessor);
         if (heads.RowWidth != 39 || request.Length != 12 || request[0] != 1 ||
-            request[3] < 47 || request[3] > 2_097_152 ||
+            (request[3] != 14 && request[3] < 47) || request[3] > 2_097_152 ||
             segment.Length != request[3] * 8)
             throw new InvalidDataException("Invalid native public journal request extent.");
 
         ulong first = unchecked((ulong)request[1]), last = unchecked((ulong)request[2]);
         var current = heads.OpenCheckpoint(predecessor.Generation, predecessor.Digest);
-        if (first == 0 || last < first || last - first >= 128 ||
+        bool virtualRequest = request[3] == 14;
+        if (first == 0 || last < first || last - first >= (virtualRequest ? 1_000_000UL : 128UL) ||
             current.LastOrdinal == ulong.MaxValue || first != current.LastOrdinal + 1)
             throw new InvalidDataException("Invalid native public journal request range.");
 
@@ -39,10 +40,17 @@ internal static class NativePublicJournalProvider
 
         ulong count = last - first + 1;
         var reader = new PublicJournalSegment.Reader(block, 39, first, count);
-        Span<ulong> row = stackalloc ulong[39];
-        for (ulong i = 0; i < count; i++)
-            if (!reader.TryRead(first + i, row) || row[4] != first + i || row[3] == 0)
-                throw new InvalidDataException("Invalid native public journal row.");
+        if (reader.IsVirtual != virtualRequest)
+            throw new InvalidDataException("Native journal request encoding mismatch.");
+        // Structural validation proves every virtual ordinal/clock in
+        // constant space and time; never materialize the region here.
+        if (!reader.IsVirtual)
+        {
+            Span<ulong> row = stackalloc ulong[39];
+            for (ulong i = 0; i < count; i++)
+                if (!reader.TryRead(first + i, row) || row[4] != first + i || row[3] == 0)
+                    throw new InvalidDataException("Invalid native public journal row.");
+        }
 
         // The same predecessor is retained until native acknowledgement.
         // On an uncertain publication, recover exactly its one successor;
