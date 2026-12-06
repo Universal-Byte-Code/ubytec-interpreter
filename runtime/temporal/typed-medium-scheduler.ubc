@@ -963,6 +963,18 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // Only public, acknowledged, single-context root-scope runs qualify.
     func TemporalTypedMediumCertifiedNopPrefix(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget) -> t_uint64
     {
+        return TemporalTypedMediumCertifiedLocalPrefix(@control, @extent, @expectedOrdinal, @budget, 0)
+    }
+
+    // Public 64-bit unary affine operations are total, preserve the
+    // stack shape and do not alter any interned key or lexical identity.
+    func TemporalTypedMediumCertifiedUnaryPrefix(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget) -> t_uint64
+    {
+        return TemporalTypedMediumCertifiedLocalPrefix(@control, @extent, @expectedOrdinal, @budget, 1)
+    }
+
+    func TemporalTypedMediumCertifiedLocalPrefix(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 unary) -> t_uint64
+    {
         local
         {
             t_uint64 run 0 t_uint64 receipt 0 t_uint64 state 0 t_uint64 frames 0
@@ -970,8 +982,9 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             t_uint64 bytes 0 t_uint64 length 0 t_uint64 functions 0 t_uint64 sites 0
             t_uint64 fn 0 t_uint64 row 0 t_uint64 pc 0 t_uint64 path 0
             t_uint64 count 0 t_uint64 limit 0 t_uint64 offset 0 t_uint64 depth 0
+            t_uint64 pool 0 t_uint64 height 0 t_uint64 primitive 0 t_uint64 allowed 0 t_uint64 op 0
         }
-        if @budget == 0 || !TemporalTypedVectorExtent(@control, @extent) || !TemporalTypedMediumCheckpointBoundary(@control, @extent, @expectedOrdinal)
+        if @unary > 1 || @budget == 0 || !TemporalTypedVectorExtent(@control, @extent) || !TemporalTypedMediumCheckpointBoundary(@control, @extent, @expectedOrdinal)
             return 0
         end
         if TemporalCellGet(@control, 19) != 0 || TemporalCellGet(@control, 15) != 1 || TemporalCellGet(@control, 3) != 1 || TemporalCellGet(@control, 2) != @expectedOrdinal - 1
@@ -1031,9 +1044,21 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if @path == 0 || TemporalAuthorityReadByte(@bytes, @path) != 0
             return 0
         end
+        if @unary != 0
+            height = TemporalCellGet(@frame, 3)
+            if @height != 0
+                pool = TemporalTypedInternedPool(@run)
+                primitive = TemporalTypedFlowPrimitive(@pool, TemporalCellGet(TemporalTypedOperandKeys(@operands, @depth), @height))
+                allowed = @primitive == 10 || @primitive == 11
+            end
+        end
         while @count < @limit && @pc + 1 < TemporalCellGet(@row, 4)
             offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
-            if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != 1 || TemporalAuthorityReadByte(@bytes, @path + 1) != 0
+            if @offset == 0 || TemporalAuthorityReadByte(@bytes, @path + 1) != 0
+                break
+            end
+            op = TemporalTypedIdentity(@bytes, @length, @offset, 20)
+            if @op != 1 && (!@allowed || (@op != 37 && @op != 38 && @op != 39 && @op != 51))
                 break
             end
             ++pc
@@ -1051,11 +1076,24 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // 5 = resolved window; 0 = no regional commit (scalar fallback).
     func TemporalTypedMediumExecuteNopRegion(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent) -> t_uint64
     {
+        return TemporalTypedMediumExecuteLocalRegion(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 0)
+    }
+
+    func TemporalTypedMediumExecuteUnaryRegion(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent) -> t_uint64
+    {
+        return TemporalTypedMediumExecuteLocalRegion(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 1)
+    }
+
+    func TemporalTypedMediumExecuteLocalRegion(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent,t_uint64 unary) -> t_uint64
+    {
         local
         {
             t_uint64 count 0 t_uint64 run 0 t_uint64 receipt 0 t_uint64 state 0
             t_uint64 frame 0 t_uint64 pc 0 t_uint64 fn 0 t_uint64 activation 0
             t_uint64 i 0 t_uint64 fuel 0 t_uint64 round 0 t_uint64 cells 0
+            t_uint64 bytes 0 t_uint64 length 0 t_uint64 functions 0 t_uint64 sites 0
+            t_uint64 op 0 t_uint64 bias 0 t_uint64 negative 0 t_uint64 changed 0
+            t_uint64 operands 0 t_uint64 height 0 t_uint64 values 0 t_uint64 bits 0
         }
         if @windowExtent < 39 || !TemporalTypedVectorExtent(@window, @windowExtent)
             return 0
@@ -1066,7 +1104,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if @budget > @windowExtent / 39
             budget = @windowExtent / 39
         end
-        count = TemporalTypedMediumCertifiedNopPrefix(@control, @extent, @expectedOrdinal, @budget)
+        count = TemporalTypedMediumCertifiedLocalPrefix(@control, @extent, @expectedOrdinal, @budget, @unary)
         if @count == 0
             return 0
         end
@@ -1088,8 +1126,42 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         activation = TemporalCellGet(@frame, 0)
         fuel = TemporalCellGet(@state, 1)
         round = TemporalCellGet(@control, 2)
-        // The entire proof precedes mutation. Root-scope NOP does not
-        // touch operands, scope identities, bindings, or shared state.
+        // Compose x -> (+/- x) + bias over Z/(2^64). The proof
+        // admitted only total unary operations on a public i64/u64
+        // cell. Intermediate results do not affect any event field.
+        if @unary != 0
+            bytes = TemporalCellGet(@receipt, 1)
+            length = TemporalCellGet(@receipt, 2)
+            functions = TemporalCellGet(@receipt, 8)
+            sites = TemporalCellGet(@receipt, 9)
+            while @i < @count
+                op = TemporalTypedIdentity(@bytes, @length, TemporalTypedSite(@functions, @sites, @fn, @pc + @i), 20)
+                if @op != 1
+                    bias = TemporalUnary(@op, @bias)
+                    if @op == 39 || @op == 51
+                        negative = 1 - @negative
+                    end
+                    changed = 1
+                end
+                ++i
+            end
+            if @changed
+                operands = TemporalTypedMediumContextStorage(@run, 1, 3)
+                height = TemporalCellGet(@frame, 3)
+                values = TemporalTypedOperandBits(@operands, 1)
+                bits = TemporalCellGet(@values, @height)
+                if @negative
+                    bits = TemporalUnary(39, @bits)
+                end
+                bits = @bits + @bias
+            end
+            i = 0
+        end
+        // The entire proof precedes mutation. Only the public top
+        // value changes, once; no scope or shared identity changes.
+        if @changed
+            call TemporalCellSet(@values, @height, @bits)
+        end
         call TemporalCellSet(@state, 8, 1)
         call TemporalCellSet(@state, 6, 0)
         call TemporalCellSet(@state, 7, 0)

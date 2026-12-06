@@ -4409,7 +4409,9 @@ public sealed partial class PortableSelfHostedTemporalTests
         var loan = integer.Designate();
         var root = new PortableTypedFunction([integer], 0, integer,
             [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 4),
-             new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 42),
+             new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: ulong.MaxValue),
+             new(PortableTypedOperation.Scalar, Opcode: 0x25), new(PortableTypedOperation.Scalar, Opcode: 0x26),
+             new(PortableTypedOperation.Scalar, Opcode: 0x27), new(PortableTypedOperation.Scalar, Opcode: 0x33),
              new(PortableTypedOperation.Initialize, 0), new(PortableTypedOperation.Designate, 0),
              new(PortableTypedOperation.Call, 1), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)]);
         var callee = new PortableTypedFunction([loan, integer], 1, loan,
@@ -4490,6 +4492,34 @@ public sealed partial class PortableSelfHostedTemporalTests
             Marshal.Copy(state, scalarState, 0, 11);
             Marshal.Copy(control, scalarControl, 0, 20);
             Marshal.Copy(frames, scalarFrames, 0, 13);
+            long UnaryPlan(long ordinal, long budget) => Invoke("TemporalTypedMediumCertifiedUnaryPrefix",
+                Address(control), "20", ordinal.ToString(), budget.ToString());
+            void ScalarTurn(long ordinal)
+            {
+                Assert.Equal(4L, Paged());
+                Assert.Equal(5L, Invoke("TemporalTypedMediumPagedResolve", Address(control), "20",
+                    Address(window), "0", "0", "0", "0"));
+                Assert.Equal(1L, Ack(ordinal));
+            }
+            Assert.Equal(0L, UnaryPlan(5, 32)); // PUSH remains scalar.
+            ScalarTurn(6);
+            Assert.Equal(4L, UnaryPlan(6, 32));
+            Assert.Equal(2L, UnaryPlan(6, 2));
+            Assert.Equal(0L, Plan(6, 32));
+            var unaryRows = new long[4 * 39];
+            var unaryBits = new long[4];
+            for (long ordinal = 7; ordinal <= 10; ordinal++)
+            {
+                ScalarTurn(ordinal);
+                Marshal.Copy(window, unaryRows, (int)(ordinal - 7) * 39, 39);
+                unaryBits[ordinal - 7] = Marshal.ReadInt64(operands, 66 * 8);
+                Assert.Equal(10L - ordinal, UnaryPlan(ordinal, 32));
+            }
+            Assert.Equal(new long[] { 0, -1, 1, -2 }, unaryBits);
+            var unaryState = new long[11]; var unaryControl = new long[20]; var unaryFrames = new long[13];
+            Marshal.Copy(state, unaryState, 0, 11);
+            Marshal.Copy(control, unaryControl, 0, 20);
+            Marshal.Copy(frames, unaryFrames, 0, 13);
             nint regionalWindow = Alloc(4 * 39), causalOwner = Alloc(871),
                 causalArena = Alloc(4096), causalScratch = Alloc(512);
             long Execute(long ordinal, long budget, nint dest, int cells) =>
@@ -4543,6 +4573,37 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Assert.Equal(scalarState, actualState);
                 Assert.Equal(scalarControl, actualControl);
                 Assert.Equal(scalarFrames, actualFrames);
+                Assert.Equal(0L, UnaryPlan(5, 32));
+                Assert.Equal(4L, Paged()); // PUSH
+                Assert.Equal(5L, Invoke("TemporalTypedMediumPagedResolve", Address(control), "20",
+                    Address(window), "0", "0", "0", "0"));
+                Assert.Equal(1L, CatchUp());
+                Assert.Equal(1L, Ack(6));
+                current = 6;
+                while (current < 10)
+                {
+                    int n = Math.Min(cut, (int)(10 - current));
+                    Assert.Equal(5L, Invoke("TemporalTypedMediumExecuteUnaryRegion", Address(control), "20",
+                        current.ToString(), "32", Address(regionalWindow), (n * 39).ToString()));
+                    Assert.Equal((long)n, Marshal.ReadInt64(control, 18 * 8));
+                    long[] actual = new long[n * 39];
+                    Marshal.Copy(regionalWindow, actual, 0, actual.Length);
+                    Assert.Equal(unaryRows.Skip((int)(current - 6) * 39).Take(n * 39), actual);
+                    Assert.Equal(unaryBits[current + n - 7], Marshal.ReadInt64(operands, 66 * 8));
+                    Assert.Equal(1L, CatchUp());
+                    current += n;
+                    Assert.Equal(1L, Ack(current));
+                }
+                Assert.Equal(0L, UnaryPlan(10, 32)); // INITIALIZE is not affine.
+                Marshal.Copy(state, actualState, 0, 11);
+                Marshal.Copy(control, actualControl, 0, 20);
+                Marshal.Copy(frames, actualFrames, 0, 13);
+                Assert.Equal(unaryState, actualState);
+                Assert.Equal(unaryControl, actualControl);
+                Assert.Equal(unaryFrames, actualFrames);
+                Assert.Equal(1L, Marshal.ReadInt64(causalOwner, 866 * 8));
+                Assert.Equal(2L, Marshal.ReadInt64(causalArena, 8));
+                Assert.Equal(10L, Marshal.ReadInt64(causalOwner, 2 * 8));
             }
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
