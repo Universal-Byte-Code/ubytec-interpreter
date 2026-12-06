@@ -150,6 +150,40 @@ public static class SourceCompiler
         });
     }
 
+    /// <summary>
+    /// Migrates callable statements to explicit semicolon terminators without
+    /// reformatting the original text. Uses the legacy parser to locate statement
+    /// boundaries, then reparses in strict mode before returning any result.
+    /// Contract headers and declarative contexts retain their existing syntax.
+    /// </summary>
+    public static string MigrateStatementTerminators(string source, string? grammarJson = null)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return InInvariantContext(() =>
+        {
+            string normalized = source.ReplaceLineEndings("\n");
+            string declarations = new ModuleContracts().Read(normalized).ReplaceLineEndings("\n");
+            var tokens = LexicalAnalyst.TokenizeWithGrammar(declarations, grammarJson);
+            var positions = new HashSet<(int Line, int Column)>();
+            var (_, errors) = HighLevelParser.ParseForTerminatorMigration([.. tokens],
+                token => positions.Add((token.Line, token.EndColumn)));
+            if (errors.Length != 0)
+                throw new FormatException("Cannot migrate source with existing parse errors: " +
+                    string.Join("; ", errors.Select(e => e.Message)));
+            string[] lines = normalized.Split('\n');
+            foreach (var position in positions.OrderByDescending(p => p.Line).ThenByDescending(p => p.Column))
+                lines[position.Line] = lines[position.Line].Insert(position.Column, ";");
+            string migrated = string.Join("\n", lines);
+            string strictDeclarations = new ModuleContracts().Read(migrated).ReplaceLineEndings("\n");
+            var strictTokens = LexicalAnalyst.TokenizeWithGrammar(strictDeclarations, grammarJson);
+            var (_, strictErrors) = HighLevelParser.ParseModule([.. strictTokens], true);
+            if (strictErrors.Length != 0)
+                throw new FormatException("Migrated source failed strict parsing: " +
+                    string.Join("; ", strictErrors.Select(e => e.Message)));
+            return migrated;
+        });
+    }
+
     private static void ValidateCompilationMode(bool processImage, bool enableModuleCalls, bool enableHostIO)
     {
         if (enableModuleCalls && processImage)
