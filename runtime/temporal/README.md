@@ -682,3 +682,23 @@ shared suffixes before this hierarchy can replace the managed working path.
 The native differential fixture covers historical roots, forked appends,
 lattices, multi-strip leaves, UInt64 endpoints and capacity rejection.
 CI pending.
+
+## SH-C2b: exact union of persistent causal hierarchies
+
+Same-arena root union aligns immutable root lists by height to recognize
+a shared suffix. When one root is that suffix, the other is returned
+without touching scratch or arena. Otherwise only divergent prefixes
+are traversed: a bounded caller-owned open-addressed table identifies
+exact existing leaf offsets, including leaves rearranged by carries.
+Hash collisions are resolved by comparing full offsets. A first pass
+counts absent leaves, and binary carry simulation reserves the entire
+allocation before the second pass appends their existing handles.
+No leaf payload is duplicated and neither input root is modified.
+Scratch exhaustion or insufficient arena capacity rejects the union
+without publishing any partial arena state; callers must provision or
+retry with more scratch. Scratch is not persisted. Worst-case divergent
+work scales with symbolic leaves and hash probes, not coordinates;
+no universal logarithmic join or cross-arena union is claimed.
+Differential tests cover carry-rearranged and shared-suffix branches,
+idempotence, reverse-order semantic equality, exact leaf count and
+capacity failures. CI pending.

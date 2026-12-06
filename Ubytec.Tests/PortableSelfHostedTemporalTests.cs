@@ -8543,6 +8543,92 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalHierarchyJoinsDivergentRootsWithoutCopyingSharedLeaves()
+    {
+        const int extent = 8192, scratchCells = 1024;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), input = Marshal.AllocHGlobal(3 * 8),
+            scratch = Marshal.AllocHGlobal(scratchCells * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausalHierarchy" + name], args.AsSpan());
+            ulong Used(int size = extent) => Invoke("Used", Addr(arena), (ulong)size);
+            ulong Append(ulong root, ulong dimension, ulong counter, int size = extent)
+            {
+                Marshal.WriteInt64(input, unchecked((long)dimension));
+                Marshal.WriteInt64(input, 8, unchecked((long)dimension));
+                Marshal.WriteInt64(input, 16, unchecked((long)counter));
+                return Invoke("Append", Addr(arena), (ulong)size, root, Addr(input), 3, 1, 1, 0);
+            }
+            ulong Join(ulong lhs, ulong rhs, int size = extent, int cells = scratchCells) =>
+                Invoke("Join", Addr(arena), (ulong)size, lhs, rhs, Addr(scratch), (ulong)cells);
+            ulong Counter(ulong root, ulong d) => Invoke("Counter", Addr(arena), extent, root, d, Addr(scratch), 64);
+            ulong Blocks(ulong root) => Invoke("Blocks", Addr(arena), root);
+            foreach (int commonCount in new[] { 31, 32, 63, 64 })
+            {
+                Assert.Equal(1UL, Invoke("Init", Addr(arena), extent));
+                Assert.Equal(1UL, Join(0, 0));
+                ulong common = 0;
+                var session = Guid.NewGuid();
+                var baseline = PortableCausalBoundary.Empty(session);
+                for (int i = 0; i < commonCount; i++)
+                {
+                    common = Append(common, (ulong)i, (ulong)i + 1);
+                    Assert.NotEqual(0UL, common);
+                    baseline = baseline.JoinSymbolic(1, 0, [new((ulong)i, (UInt128)i + 1, (ulong)i + 1)]);
+                }
+                ulong left = common, right = common;
+                var lhs = baseline; var rhs = baseline;
+                for (int i = 0; i < 3; i++)
+                {
+                    ulong dimension = (ulong)(100 + i);
+                    left = Append(left, dimension, (ulong)i + 20);
+                    lhs = lhs.JoinSymbolic(1, 0, [new(dimension, (UInt128)dimension + 1, (ulong)i + 20)]);
+                    dimension = (ulong)(101 + i);
+                    right = Append(right, dimension, (ulong)i + 30);
+                    rhs = rhs.JoinSymbolic(1, 0, [new(dimension, (UInt128)dimension + 1, (ulong)i + 30)]);
+                }
+                ulong used = Used();
+                Assert.Equal(left + 1, Join(left, left, cells: 0));
+                Assert.Equal(left + 1, Join(0, left, cells: 0));
+                Assert.Equal(0UL, Join(left, right, cells: 65));
+                Assert.Equal(used, Used());
+                ulong joined = Join(left, right);
+                Assert.NotEqual(0UL, joined);
+                ulong merged = joined - 1;
+                Assert.Equal((ulong)commonCount + 6, Blocks(merged));
+                Assert.InRange(Used() - used, 9UL, 9UL + 8UL * 8);
+                var expected = lhs.Join(rhs);
+                foreach (ulong dimension in Enumerable.Range(0, 160).Select(i => (ulong)i))
+                {
+                    Assert.Equal(expected.Counter(dimension), Counter(merged, dimension));
+                    Assert.Equal(lhs.Counter(dimension), Counter(left, dimension));
+                    Assert.Equal(rhs.Counter(dimension), Counter(right, dimension));
+                }
+                used = Used();
+                Assert.Equal(joined, Join(merged, right));
+                Assert.Equal(used, Used());
+                ulong reverse = Join(right, left);
+                Assert.NotEqual(0UL, reverse);
+                Assert.Equal(Blocks(merged), Blocks(reverse - 1));
+                for (ulong d = 0; d < 160; d++)
+                    Assert.Equal(Counter(merged, d), Counter(reverse - 1, d));
+            }
+            // Two independent leaves occupy 30 cells. Their union needs
+            // an additional branch and root descriptor, so must fail closed.
+            Assert.Equal(1UL, Invoke("Init", Addr(arena), 30));
+            ulong a = Append(0, 10, 1, 30), b = Append(0, 20, 2, 30);
+            Assert.NotEqual(0UL, a); Assert.NotEqual(0UL, b);
+            Assert.Equal(30UL, Used(30));
+            Assert.Equal(0UL, Join(a, b, 30));
+            Assert.Equal(30UL, Used(30));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeCausalHierarchyPersistsCarryRootsAndMatchesManagedLattices()
     {
         const int extent = 4096;
