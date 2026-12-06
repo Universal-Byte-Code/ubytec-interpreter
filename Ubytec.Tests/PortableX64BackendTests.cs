@@ -481,6 +481,27 @@ public class PortableX64BackendTests
         Assert.DoesNotContain("setb ", optimized.Assembly);
     }
 
+    [Theory]
+    [InlineData("load x\npush 33\nmul\npush 7\nadd\nstore x\nreturn @x", 172L, true)]
+    [InlineData("load x\nload x\nadd\nstore x\nreturn @x", 10L, false)]
+    [InlineData("push 11\nload x\nsub\nstore x\nreturn @x", 6L, false)]
+    public void ScalarCoalescingRetainsBindingDependencies(string body, long expected, bool eligible)
+    {
+        // Put a control boundary between the write and the final read so
+        // the first region can have exactly one read and one write.
+        string split = body.Replace("return @x", "nop\nreturn @x", StringComparison.Ordinal);
+        byte[] bytes = EncodeIndexed(SourceCompiler.Compile(
+            ExportedMain("local\n{\nt_int64 x 5\n}\n" + split), emitProcessEntryPoint: false));
+        var original = PortableX64Backend.Compile(bytes, optimizeScalarFrameRegisters: true,
+            optimizeScalarImmediates: true);
+        var optimized = PortableX64Backend.Compile(bytes, optimizeScalarImmediates: true,
+            optimizeScalarCoalescing: true);
+        Assert.Equal(expected, RunNoArguments(original.Assembly, original.GetFunctionLabel(0)));
+        Assert.Equal(expected, RunNoArguments(optimized.Assembly, optimized.GetFunctionLabel(0)));
+        Assert.Equal(eligible, optimized.Assembly.Contains("; scalar-coalesced", StringComparison.Ordinal));
+        if (eligible) Assert.Contains("imul r12, r12, 33", optimized.Assembly);
+    }
+
     private static string ExportedMain(string body) => $$"""
         export Main as Execute () -> t_int64
         module (name:"portable-differential", version:"0.1", author:"Ubytec")
