@@ -956,6 +956,93 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return 1
     }
 
+    // SH-TJIT1: read-only local NOP region proof from the admitted
+    // executable and live scheduler state. This is intentionally not an
+    // execution receipt. A coordinator must revalidate at commit and
+    // respect observation and journal policy before replacing turns.
+    // Only public, acknowledged, single-context root-scope runs qualify.
+    func TemporalTypedMediumCertifiedNopPrefix(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget) -> t_uint64
+    {
+        local
+        {
+            t_uint64 run 0 t_uint64 receipt 0 t_uint64 state 0 t_uint64 frames 0
+            t_uint64 operands 0 t_uint64 arena 0 t_uint64 frame 0 t_uint64 scope 0
+            t_uint64 bytes 0 t_uint64 length 0 t_uint64 functions 0 t_uint64 sites 0
+            t_uint64 fn 0 t_uint64 row 0 t_uint64 pc 0 t_uint64 path 0
+            t_uint64 count 0 t_uint64 limit 0 t_uint64 offset 0 t_uint64 depth 0
+        }
+        if @budget == 0 || !TemporalTypedVectorExtent(@control, @extent) || !TemporalTypedMediumCheckpointBoundary(@control, @extent, @expectedOrdinal)
+            return 0
+        end
+        if TemporalCellGet(@control, 19) != 0 || TemporalCellGet(@control, 15) != 1 || TemporalCellGet(@control, 3) != 1 || TemporalCellGet(@control, 2) != @expectedOrdinal - 1
+            return 0
+        end
+        if (@expectedOrdinal == 1 && TemporalCellGet(@control, 4) != 0) || (@expectedOrdinal != 1 && TemporalCellGet(@control, 4) != 1)
+            return 0
+        end
+        run = TemporalCellGet(@control, 5)
+        if TemporalTypedInternedPool(@run) == 0 || TemporalCellGet(@run, 2) != 1 || TemporalCellGet(@run, 1) != TemporalCellGet(@control, 14)
+            return 0
+        end
+        state = TemporalCellGet(@control, 6)
+        if TemporalCellGet(@state, 0) != 1 || TemporalCellGet(@state, 7) != 0 || TemporalCellGet(@state, 2) != @expectedOrdinal || TemporalCellGet(@state, 3) != @expectedOrdinal || TemporalCellGet(@state, 10) != @expectedOrdinal
+            return 0
+        end
+        limit = TemporalCellGet(@state, 1)
+        if @limit > TemporalCellGet(@control, 9)
+            return 0
+        end
+        if @limit > @budget
+            limit = @budget
+        end
+        if @limit > 0xFFFF_FFFF_FFFF_FFFF - @expectedOrdinal
+            limit = 0xFFFF_FFFF_FFFF_FFFF - @expectedOrdinal
+        end
+        if @limit == 0
+            return 0
+        end
+        frames = TemporalTypedMediumContextStorage(@run, 1, 0)
+        arena = TemporalTypedMediumContextStorage(@run, 1, 1)
+        operands = TemporalTypedMediumContextStorage(@run, 1, 3)
+        if @frames == 0 || @arena == 0 || @operands == 0 || !TemporalTypedIndividualContext(@arena, 1)
+            return 0
+        end
+        depth = TemporalCellGet(@frames, 3)
+        frame = TemporalTypedActivationTop(@frames)
+        if @depth != 1 || @frame == 0 || TemporalCellGet(@frame, 0) == 0 || TemporalCellGet(@frame, 3) > 64
+            return 0
+        end
+        scope = TemporalTypedOperandScope(@operands, @depth)
+        if TemporalCellGet(@scope, 0) != TemporalCellGet(@frame, 0) || TemporalCellGet(@scope, 1) != 0 || TemporalTypedBlockFloor(@scope) != 0
+            return 0
+        end
+        receipt = TemporalCellGet(@run, 1)
+        bytes = TemporalCellGet(@receipt, 1)
+        length = TemporalCellGet(@receipt, 2)
+        functions = TemporalCellGet(@receipt, 8)
+        sites = TemporalCellGet(@receipt, 9)
+        fn = TemporalCellGet(@frame, 1)
+        if @fn >= TemporalCellGet(@functions, 0)
+            return 0
+        end
+        row = TemporalTypedFunctionRow(@functions, @fn)
+        pc = TemporalCellGet(@frame, 2)
+        path = TemporalTypedScopePath(@bytes, @row, @pc)
+        if @path == 0 || TemporalAuthorityReadByte(@bytes, @path) != 0
+            return 0
+        end
+        while @count < @limit && @pc + 1 < TemporalCellGet(@row, 4)
+            offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
+            if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != 1 || TemporalAuthorityReadByte(@bytes, @path + 1) != 0
+                break
+            end
+            ++pc
+            ++path
+            ++count
+        end
+        return @count
+    }
+
     func TemporalTypedMediumCheckpointOutput(t_uint64 control,t_uint64 output,t_uint64 cells) -> t_uint64
     {
         if !TemporalTypedJournalDisjoint(@control, 20, @output, @cells) || !TemporalTypedJournalDisjoint(@output, @cells, TemporalCellGet(@control, 6), TemporalCellGet(@control, 10)) || !TemporalTypedJournalDisjoint(@output, @cells, TemporalCellGet(@control, 7), TemporalCellGet(@control, 11)) || !TemporalTypedJournalDisjoint(@output, @cells, TemporalCellGet(@control, 8), TemporalCellGet(@control, 13))
