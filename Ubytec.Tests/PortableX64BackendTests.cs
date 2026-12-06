@@ -400,6 +400,48 @@ public class PortableX64BackendTests
         Assert.True(optimized.Assembly.Split("push ").Length < original.Assembly.Split("push ").Length);
     }
 
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(1L)]
+    [InlineData(17L)]
+    [InlineData(1000L)]
+    public void ScalarFrameRegistersPreserveLoopValuesAndCallerRegisters(long count)
+    {
+        const string sourceText = """
+            export Main as Execute (t_uint64) -> t_uint64
+            module (name:"scalar-frame-loop",version:"0.1",author:"Ubytec")
+            {
+                func Main(t_uint64 count) -> t_uint64
+                {
+                    local
+                    {
+                        t_uint64 i 0
+                        t_uint64 x 0
+                    }
+                    x = 123
+                    while @i < @count
+                        x = (@x * 33 + @i) & 1048575
+                        ++i
+                    end
+                    return @x
+                }
+            }
+            """;
+        byte[] bytes = EncodeIndexed(SourceCompiler.Compile(sourceText, emitProcessEntryPoint: false));
+        var original = PortableX64Backend.Compile(bytes, optimizeScalarRegions: true);
+        var optimized = PortableX64Backend.Compile(bytes, optimizeScalarFrameRegisters: true);
+        long expected = RunOneArgument(original.Assembly, original.GetFunctionLabel(0), count);
+        Assert.Equal(expected, RunOneArgument(optimized.Assembly, optimized.GetFunctionLabel(0), count));
+        Assert.Contains("; scalar-frame f0 ", optimized.Assembly);
+        Assert.Contains("r12", optimized.Assembly);
+        Assert.Contains("r13", optimized.Assembly);
+        string body = $"mov r12, 12345\nmov r13, 67890\nmov rax, {count}\npush rax\ncall {optimized.GetFunctionLabel(0)}\nadd rsp, 8\npush rax\npush r12\npush r13";
+        var result = NativeStack.Run(body, 3, optimized.Assembly);
+        Assert.Contains(expected, result);
+        Assert.Contains(12345L, result);
+        Assert.Contains(67890L, result);
+    }
+
     private static string ExportedMain(string body) => $$"""
         export Main as Execute () -> t_int64
         module (name:"portable-differential", version:"0.1", author:"Ubytec")

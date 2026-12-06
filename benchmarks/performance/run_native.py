@@ -209,12 +209,17 @@ def main():
         targets={name:(exe,i) for i,name in enumerate(names)}
         # Link canonical variants separately: their internal symbols may
         # collide with legacy implementations even with distinct exports.
-        for name,flags in [("ubcm",[]),("ubcm_tail",["--tail-calls"]),("ubcm_regs",["--scalar-regions"])]:
+        for name,flags in [("ubcm",[]),("ubcm_tail",["--tail-calls"]),("ubcm_regs",["--scalar-regions"]),("ubcm_frame",["--scalar-frame-registers"])]:
             asm=out/(name+".nasm"); obj=out/(name+".o"); module=out/(name+".ubcm")
             build(name+"_compile",["dotnet",compiler,out/"kernels.ubc","--portable-x64","--library",
                 *flags,"--portable-module",module,"--host-export",f"Mix=ubytec_host_{name}_Mix",
                 "--host-export",f"Sum=ubytec_host_{name}_Sum","-o",asm],asm)
             run(["dotnet",compiler,"--verify-module",module])
+            if name=="ubcm_frame":
+                frame_sites=asm.read_text().count("; scalar-frame f0 ")
+                report["scalar_frame_bindings"]=frame_sites
+                print("native-scalar-frame,"+str(frame_sites),flush=True)
+                if frame_sites<2: raise RuntimeError("scalar-frame benchmark did not promote both Mix locals")
             if name=="ubcm_regs":
                 assembly=asm.read_text()
                 sites=assembly.count("; scalar-region ")

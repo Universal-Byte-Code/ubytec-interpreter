@@ -91,16 +91,16 @@ public static class PortableX64Backend
 {
 
     /// <summary>Verifies, decodes, and compiles canonical UBCM bytes to Linux x86-64 NASM.</summary>
-    public static PortableX64Compilation Compile(ReadOnlySpan<byte> bytes, bool optimizeTailCalls = false, bool optimizeScalarRegions = false)
+    public static PortableX64Compilation Compile(ReadOnlySpan<byte> bytes, bool optimizeTailCalls = false, bool optimizeScalarRegions = false, bool optimizeScalarFrameRegisters = false)
     {
         PortableBinaryVerifier.Verify(bytes);
-        return Compile(PortableBinaryCodec.Decode(bytes), optimizeTailCalls, optimizeScalarRegions);
+        return Compile(PortableBinaryCodec.Decode(bytes), optimizeTailCalls, optimizeScalarRegions, optimizeScalarFrameRegisters);
     }
 
     /// <summary>Compiles a typed portable module to Linux x86-64 NASM.</summary>
     [CLSCompliant(false)]
-    public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false, bool optimizeScalarRegions = false) =>
-        CompileCore(module, optimizeTailCalls, null, 0, null, null, optimizeScalarRegions);
+    public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false, bool optimizeScalarRegions = false, bool optimizeScalarFrameRegisters = false) =>
+        CompileCore(module, optimizeTailCalls, null, 0, null, null, optimizeScalarRegions || optimizeScalarFrameRegisters, optimizeScalarFrameRegisters);
 
     /// <summary>Emit unoptimized NASM with object-local marker symbols for each verified instruction
     /// and each emitted UD2. The returned map must still be resolved and bound to the assembled artifact.</summary>
@@ -112,7 +112,7 @@ public static class PortableX64Backend
         var sites = new List<PortableNativeSite>();
         var markers = traceActivations ? new List<PortableNativeActivationMarker>() : null;
         var scopeMarkers = traceActivations ? new List<PortableNativeScopeMarker>() : null;
-        var compilation = CompileCore(PortableBinaryCodec.Decode(bytes), false, sites, maxInstructions, markers, scopeMarkers, false);
+        var compilation = CompileCore(PortableBinaryCodec.Decode(bytes), false, sites, maxInstructions, markers, scopeMarkers, false, false);
         string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compilation.Assembly)));
         return new PortableX64Provenance(compilation, digest, sites.AsReadOnly())
         {
@@ -123,7 +123,7 @@ public static class PortableX64Backend
 
     private static PortableX64Compilation CompileCore(PortableBinaryModule module, bool optimizeTailCalls,
         List<PortableNativeSite>? sites, int maxInstructions, List<PortableNativeActivationMarker>? markers,
-        List<PortableNativeScopeMarker>? scopeMarkers, bool optimizeScalarRegions)
+        List<PortableNativeScopeMarker>? scopeMarkers, bool optimizeScalarRegions, bool optimizeScalarFrameRegisters)
     {
         ArgumentNullException.ThrowIfNull(module);
         if (module.Executable is not { } executable)
@@ -163,7 +163,7 @@ public static class PortableX64Backend
 
         for (int index = 0; index < executable.Functions.Count; index++)
             EmitFunction(output, executable, index, functionLabels, moduleScope, optimizeTailCalls, ref dispatchBudget,
-                occurrences?.GetValueOrDefault((uint)index) ?? Array.Empty<PortableInstructionOccurrence>(), sites, markers, scopeMarkers, optimizeScalarRegions);
+                occurrences?.GetValueOrDefault((uint)index) ?? Array.Empty<PortableInstructionOccurrence>(), sites, markers, scopeMarkers, optimizeScalarRegions, optimizeScalarFrameRegisters);
 
         for (int index = 0; index < executable.Exports.Count; index++)
         {
@@ -233,7 +233,7 @@ public static class PortableX64Backend
         ref int dispatchBudget,
         IReadOnlyList<PortableInstructionOccurrence> occurrences,
         List<PortableNativeSite>? sites, List<PortableNativeActivationMarker>? markers,
-        List<PortableNativeScopeMarker>? scopeMarkers, bool optimizeScalarRegions)
+        List<PortableNativeScopeMarker>? scopeMarkers, bool optimizeScalarRegions, bool optimizeScalarFrameRegisters)
     {
         PortableExecutableFunction function = executable.Functions[functionIndex];
         UType returnType = ResolveType(executable, function.ReturnTypeIndex);
@@ -257,6 +257,25 @@ public static class PortableX64Backend
             .Select(instruction => instruction.Second!.Value).Distinct().OrderBy(target => target).ToArray();
         if (bindTargets.Length > 256)
             throw new NotSupportedException("CallableLocal x64 supports at most 256 distinct bind targets per function.");
+        // Promote explicitly initialized prefix locals in eligible leaf
+        // functions. Save slots extend the frame without changing binding offsets.
+        var promoted = new Dictionary<int, (string Register, int SaveOffset)>();
+        if (optimizeScalarFrameRegisters && sites is null &&
+            function.Instructions.All(ScalarRegionInstructionEligible))
+        {
+            foreach (var instruction in function.Instructions)
+            {
+                if (instruction is not PortableVariableInstruction variable) break;
+                int index = checked((int)variable.BindingIndex);
+                int local = index - function.ArgumentTypeIndices.Count;
+                if (local < 0 || local >= localCount || promoted.ContainsKey(index)) continue;
+                UType type = ResolveType(executable, function.LocalTypeIndices[local]);
+                if (type.Type is not (PrimitiveType.Int64 or PrimitiveType.UInt64) || IsReadOnly(type))
+                    continue;
+                if (promoted.Count == 4) break;
+                promoted.Add(index, ($"r{12 + promoted.Count}", storage.ReserveCell()));
+            }
+        }
         var frame = new ScopeContext
         {
             StartLabel = label,
@@ -312,6 +331,11 @@ public static class PortableX64Backend
         output.AppendLine("  mov rbp, rsp");
         if (frame.FrameSize != 0)
             output.AppendLine($"  sub rsp, {frame.FrameSize}");
+        foreach (var entry in promoted)
+        {
+            output.AppendLine($"  ; scalar-frame f{functionIndex} b{entry.Key} {entry.Value.Register}");
+            output.AppendLine($"  mov qword [rbp - {-entry.Value.SaveOffset}], {entry.Value.Register}");
+        }
         for (int slot = 0; slot < slotCount; slot++)
             output.AppendLine($"  mov qword {CallableAddress(localCount, (uint)slot)}, 0");
 
@@ -325,7 +349,7 @@ public static class PortableX64Backend
         {
             if (regions is not null && regions.TryGetValue(index, out var region))
             {
-                if (TryEmitScalarRegion(region, frame) is string lowered)
+                if (TryEmitScalarRegion(region, frame, promoted) is string lowered)
                 {
                     output.AppendLine($"  ; scalar-region f{functionIndex} site{index} count{region.InstructionCount}");
                     AppendIndented(output, lowered);
@@ -342,9 +366,21 @@ public static class PortableX64Backend
                 continue;
             }
 
-            string assembly = function.Instructions[index] is PortableCallableInstruction callable
-                ? CompileCallable(callable, executable, functionIndex, index, localCount, bindTargets, scopes, ref dispatchBudget)
-                : CompileInstruction(function.Instructions[index], executable, functionIndex, function, scopes, frame);
+            PortableInstruction instruction = function.Instructions[index];
+            string assembly;
+            if (instruction is PortableVariableInstruction variable &&
+                promoted.TryGetValue(checked((int)variable.BindingIndex), out var initializer))
+                assembly = $"mov {initializer.Register}, 0x{variable.InitialCell:X16}";
+            else if (instruction is PortableMemoryInstruction { Mode: PortableMemoryAccessMode.Binding,
+                BindingIndex: uint bindingIndex } memory &&
+                promoted.TryGetValue(checked((int)bindingIndex), out var resident))
+                assembly = memory.MemoryOpCode == 0x50
+                    ? $"push {resident.Register}"
+                    : $"pop {resident.Register}";
+            else
+                assembly = instruction is PortableCallableInstruction callable
+                    ? CompileCallable(callable, executable, functionIndex, index, localCount, bindTargets, scopes, ref dispatchBudget)
+                    : CompileInstruction(instruction, executable, functionIndex, function, scopes, frame);
             if (scopeMarkers is not null)
                 assembly = InstrumentScopeEdge(assembly, function.Instructions,
                     (uint)functionIndex, index, lexical!, scopeMarkers);
@@ -361,6 +397,8 @@ public static class PortableX64Backend
         if (returnType.Type == PrimitiveType.Void)
             output.AppendLine("  xor eax, eax");
         output.AppendLine(frame.EndLabel + ":");
+        foreach (var entry in promoted.Values)
+            output.AppendLine($"  mov {entry.Register}, qword [rbp - {-entry.SaveOffset}]");
         output.AppendLine("  mov rsp, rbp");
         output.AppendLine("  pop rbp");
         if (markers is not null) EmitActivationMarker(output, markers, (uint)functionIndex, false);
@@ -392,7 +430,8 @@ public static class PortableX64Backend
     // A conservative caller-scratch-register allocator over the region's SSA-like
     // value IDs. No spills, no code motion, no elimination of frame effects.
     // Reject the entire candidate before emitting anything if unsupported.
-    private static string? TryEmitScalarRegion(PortableScalarValueRegion region, ScopeContext frame)
+    private static string? TryEmitScalarRegion(PortableScalarValueRegion region, ScopeContext frame,
+        IReadOnlyDictionary<int, (string Register, int SaveOffset)> promoted)
     {
         string[] available = ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"];
         if (region.InstructionCount < 2 || region.LiveIns.Count > available.Length)
@@ -435,13 +474,15 @@ public static class PortableX64Backend
                 {
                     string? reg = Allocate(node.Result!.Value);
                     if (reg is null) return null;
-                    lines.Add($"mov {reg}, qword {binding.Address}");
+                    lines.Add(promoted.TryGetValue(bindingIndex, out var resident)
+                        ? $"mov {reg}, {resident.Register}" : $"mov {reg}, qword {binding.Address}");
                 }
                 else
                 {
                     if (binding.ReadOnly || !registers.Remove(node.Inputs[0], out string? reg))
                         return null;
-                    lines.Add($"mov qword {binding.Address}, {reg}");
+                    lines.Add(promoted.TryGetValue(bindingIndex, out var resident)
+                        ? $"mov {resident.Register}, {reg}" : $"mov qword {binding.Address}, {reg}");
                 }
                 continue;
             }
