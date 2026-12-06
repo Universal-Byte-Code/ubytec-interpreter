@@ -6,6 +6,7 @@ import json
 import math
 import os
 import platform
+import re
 import statistics
 import subprocess
 from pathlib import Path
@@ -104,10 +105,13 @@ int main(int argc,char **argv) {
     unsigned char *data=malloc(mode?n:1); if(!data) return 3;
     uint64_t expected_sum=0;
     if(mode) for(uint64_t i=0;i<n;++i) {data[i]=(unsigned char)(i*17+13); expected_sum+=data[i];}
+    int profile=getenv("UBYTEC_NATIVE_PROFILE")!=NULL;
+    uint64_t expected_mix=123;
+    if(profile && !mode) for(uint64_t i=0;i<n;++i) expected_mix=(expected_mix*33+i)&1048575;
     uint64_t elapsed=0, checksum=0;
     for(uint64_t r=0;r<reps;++r) {
-        uint64_t arg=mode?(uint64_t)(uintptr_t)data:123+r, expected=expected_sum;
-        if(!mode) {expected=arg; for(uint64_t i=0;i<n;++i) expected=(expected*33+i)&1048575;}
+        uint64_t arg=mode?(uint64_t)(uintptr_t)data:123+(profile?0:r), expected=expected_sum;
+        if(!mode) {if(profile) expected=expected_mix; else {expected=arg; for(uint64_t i=0;i<n;++i) expected=(expected*33+i)&1048575;}}
         uint64_t start=now(), result=(mode?sum[target]:mix[target])(arg,n);
         elapsed+=now()-start;
         if(result!=expected) {fprintf(stderr,"checksum mismatch target=%d\\n",target);return 4;}
@@ -119,14 +123,45 @@ int main(int argc,char **argv) {
 }
 """
 
-def run(args, timeout=300):
-    p = subprocess.run(list(map(str,args)), capture_output=True, text=True, timeout=timeout)
+def run(args, timeout=300, env=None):
+    p = subprocess.run(list(map(str,args)), capture_output=True, text=True, timeout=timeout, env=env)
     if p.returncode:
         raise RuntimeError(f"{args}: {p.returncode}\\n{p.stdout}\\n{p.stderr}")
     return p.stdout
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def inspect_object(obj, out, name):
+    """Static instruction-site census, not dynamic instruction counts."""
+    asm=run(["objdump","-d","-Mintel","--no-show-raw-insn",obj])
+    (out/(name+".disassembly.txt")).write_text(asm)
+    counts={"instruction_sites":0,"push_pop":0,"memory_operand_sites":0,
+            "stack_operand_sites":0,"call_sites":0,"branch_sites":0,
+            "simd_operand_sites":0}
+    functions={}
+    current="<unknown>"
+    for line in asm.splitlines():
+        label=re.match(r"^\s*[0-9a-f]+\s+<([^>]+)>:",line)
+        if label:
+            current=label.group(1)
+            continue
+        ins=re.match(r"^\s*[0-9a-f]+:\s+([a-z][a-z0-9]*)\b(.*)$",line)
+        if not ins: continue
+        mnemonic,args=ins.groups()
+        row=functions.setdefault(current,{k:0 for k in counts})
+        flags={"instruction_sites":True,
+               "push_pop":mnemonic in ("push","pop","pushf","popf","pushfq","popfq"),
+               "memory_operand_sites":"[" in args,
+               "stack_operand_sites":bool(re.search(r"\[[^\]]*\b(?:rsp|rbp|esp|ebp)\b",args)),
+               "call_sites":mnemonic.startswith("call"),
+               "branch_sites":mnemonic.startswith("j") or mnemonic.startswith("loop"),
+               "simd_operand_sites":bool(re.search(r"\b(?:xmm|ymm|zmm)[0-9]+\b",args))}
+        for k,yes in flags.items():
+            counts[k]+=int(yes);row[k]+=int(yes)
+    print("native-static,"+name+","+",".join(str(v) for v in counts.values()),flush=True)
+    return {"scope":"whole object, static sites, including wrappers; memory operands include LEA; labels may be basic blocks",
+            "totals":counts,"by_label":functions}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -141,7 +176,7 @@ def main():
     report={"accepted":False,"commit":run(["git","-C",ROOT,"rev-parse","HEAD"]).strip(),
             "platform":platform.platform(),"cpu":run(["lscpu"]),
             "versions":{x:run([x,"--version"]).splitlines()[0] for x in ["dotnet","gcc","clang","rustc","nasm"]},
-            "compiler_sha256":sha(compiler),"builds":{},"cases":[],"profiles":[]}
+            "compiler_sha256":sha(compiler),"builds":{},"cases":[],"profiles":[],"static_code":{}}
     def build(label,args,artifact):
         log=out/(label+".time")
         run(["/usr/bin/time","-f","%e %U %S %M","-o",log,*args])
@@ -171,15 +206,40 @@ def main():
         exe=out/"compare"
         build("link",["gcc","-O2","-g","-no-pie",out/"harness.c",*[out/(n+".o") for n in names],"-o",exe],exe)
         (out/"disassembly.txt").write_text(run(["objdump","-d",exe]))
+        targets={name:(exe,i) for i,name in enumerate(names)}
+        # Link canonical variants separately: their internal symbols may
+        # collide with legacy implementations even with distinct exports.
+        for name,flags in [("ubcm",[]),("ubcm_tail",["--tail-calls"])]:
+            asm=out/(name+".nasm"); obj=out/(name+".o"); module=out/(name+".ubcm")
+            build(name+"_compile",["dotnet",compiler,out/"kernels.ubc","--portable-x64","--library",
+                *flags,"--portable-module",module,"--host-export",f"Mix=ubytec_host_{name}_Mix",
+                "--host-export",f"Sum=ubytec_host_{name}_Sum","-o",asm],asm)
+            run(["dotnet",compiler,"--verify-module",module])
+            build(name+"_assemble",["nasm","-f","elf64",asm,"-o",obj],obj)
+            harness=out/(name+"_harness.c")
+            source=HARNESS.replace("DECL(ubytec_host_ubc); DECL(ubytec_host_ubc_opt); DECL(gcc); DECL(clang); DECL(rust);",f"DECL(ubytec_host_{name});")
+            source=source.replace("target>=5","target>=1")
+            source=source.replace("ubytec_host_ubc_Mix,ubytec_host_ubc_opt_Mix,gcc_Mix,clang_Mix,rust_Mix",f"ubytec_host_{name}_Mix")
+            source=source.replace("ubytec_host_ubc_Sum,ubytec_host_ubc_opt_Sum,gcc_Sum,clang_Sum,rust_Sum",f"ubytec_host_{name}_Sum")
+            harness.write_text(source)
+            binary=out/(name+"_compare")
+            build(name+"_link",["gcc","-O2","-g","-no-pie",harness,obj,"-o",binary],binary)
+            targets[name]=(binary,0); names.append(name)
+        print("native-static,backend,instruction_sites,push_pop,memory_operand_sites,stack_operand_sites,call_sites,branch_sites,simd_operand_sites",flush=True)
+        for name in names:
+            report["static_code"][name]=inspect_object(out/(name+".o"),out,name)
+        save()
         for kind,n,reps in [("mix",1000,100),("mix",2000000,4),("sum",4096,100),
                             ("sum",1048576,10),("sum",33554432,2)]:
             case={"kernel":kind,"elements":n,"repetitions":reps,"results":{}}
             samples={name:[] for name in names}
             checksum=None
             for sample in range(a.samples+a.warmups):
-                order=list(range(5)); order=order[sample%5:]+order[:sample%5]
+                shift=sample%len(names)
+                order=list(range(len(names))); order=order[shift:]+order[:shift]
                 for i in order:
-                    elapsed,actual,rss=map(int,run([exe,kind,n,reps,i]).split())
+                    binary,target=targets[names[i]]
+                    elapsed,actual,rss=map(int,run([binary,kind,n,reps,target]).split())
                     if checksum is None: checksum=actual
                     if actual!=checksum: raise RuntimeError("cross-backend checksum mismatch")
                     if sample>=a.warmups:
@@ -195,17 +255,35 @@ def main():
             report["cases"].append(case); save()
             print(kind,n,{k:round(v["median_ns"]) for k,v in case["results"].items()},flush=True)
         if a.perf:
-            for i,name in enumerate(names):
-                for command in [
-                    ["perf","stat","-x",",","-e","cycles,instructions,branches,branch-misses,cache-misses,page-faults",
-                     "-o",out/(name+".perf-stat"),"--",exe,"mix",2000000,50,i],
-                    ["perf","record","-g","-o",out/(name+".perf-data"),"--",exe,"mix",2000000,50,i]]:
+            env=dict(os.environ,UBYTEC_NATIVE_PROFILE="1")
+            # Long resident batches amortize startup and a single oracle.
+            # Counters still cover the whole process, not a PMU-bracketed kernel.
+            for name in names:
+                binary,target=targets[name]
+                for kind,n,reps in [("mix",2000000,100),("sum",1048576,200)]:
+                    log=out/(name+"."+kind+".perf-stat")
+                    command=["perf","stat","-x",",","-e","cycles,instructions,branches,branch-misses,cache-misses,page-faults",
+                             "-o",log,"--",binary,kind,n,reps,target]
                     try:
-                        run(command)
-                        report["profiles"].append({"backend":name,"operation":command[1],"available":True,
-                            "scope":"whole harness, including oracle, not timed kernel alone"})
+                        run(command,env=env)
+                        raw=log.read_text()
+                        counters={}
+                        for line in raw.splitlines():
+                            fields=line.split(",")
+                            if len(fields)>=3 and fields[2] in ("cycles","instructions","branches","branch-misses","cache-misses","page-faults"):
+                                try: counters[fields[2]]=float(fields[0])
+                                except ValueError: pass
+                        row={"backend":name,"kernel":kind,"available":bool(counters),
+                             "scope":"whole process; one oracle and resident kernel batch",
+                             "counters":counters}
+                        if "cycles" in counters and "instructions" in counters and counters["cycles"]>0:
+                            row["ipc"]=counters["instructions"]/counters["cycles"]
+                        report["profiles"].append(row)
+                        print("native-pmu,"+json.dumps(row,sort_keys=True),flush=True)
                     except (RuntimeError,FileNotFoundError) as e:
-                        report["profiles"].append({"backend":name,"operation":command[1],"available":False,"reason":str(e)})
+                        row={"backend":name,"kernel":kind,"available":False,"reason":str(e)}
+                        report["profiles"].append(row)
+                        print("native-pmu,"+json.dumps(row,sort_keys=True),flush=True)
         report["accepted"]=True
     finally:
         save()

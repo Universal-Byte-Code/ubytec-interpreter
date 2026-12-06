@@ -556,3 +556,23 @@ live causal bytes or managed allocations. UBC's existing regional benchmark
 measures the prepared scheduler plus causal projection and acknowledgement,
 and its managed reference includes admission/snapshot. Persistent measurements
 remain a separate column. No threshold or cross-machine speedup claim.
+
+
+### Native-OPT-01: legacy versus verified UBCM lowering
+
+The native comparison now includes `ubcm` and `ubcm_tail`, using the
+canonical source -> verified indexed module -> x64 path with identical
+System V exports and value kernels. Each portable variant is linked separately
+to avoid internal symbol collisions. Every timed call is oracle-checked.
+The legacy names `ubc` and `ubc_opt` retain their existing meaning.
+The tail-call option is a control, not a claim that these loop kernels
+contain eligible tail calls.
+
+Per-object Intel-syntax disassembly and a static instruction-site census
+are retained in the native artifact and report. Counts cover the object
+including adapters and cold blocks; memory operand sites include LEA
+and are not dynamic memory traffic. Optional perf stat runs both kernels
+with repeated fixed inputs, moving repeated oracle computation out of the
+profiled batch. PMU counters remain whole-process measurements, with
+initialization and one oracle, and may be unavailable on hosted runners.
+No synthetic counters or cross-run speedups are inferred.
