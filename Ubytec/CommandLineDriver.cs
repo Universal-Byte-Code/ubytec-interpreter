@@ -52,6 +52,7 @@ internal static class CommandLineDriver
             ["--scalar-immediates"] = options => { options.ScalarRegions = true; options.ScalarImmediates = true; },
             ["--scalar-branches"] = options => { options.ScalarRegions = true; options.ScalarBranches = true; },
             ["--scalar-coalescing"] = options => { options.ScalarRegions = true; options.ScalarFrameRegisters = true; options.ScalarCoalescing = true; },
+            ["--portable-byte-reductions"] = options => options.PortableByteReductions = true,
             ["--library"] = options => options.Library = true,
             ["--no-metadata"] = options => options.EmitMetadata = false
         };
@@ -314,7 +315,7 @@ internal static class CommandLineDriver
     private static void Validate(Options options)
     {
         ValidatePipelineSelection(options);
-        if (options.ScalarRegions && (!options.PortableX64 || options.DirectOnly))
+        if ((options.ScalarRegions || options.PortableByteReductions) && (!options.PortableX64 || options.DirectOnly))
             throw new ArgumentException("--scalar-regions requires unrestricted portable x64.");
         if (options.DirectOnly && (!options.PortableX64 || options.TailCalls))
             throw new ArgumentException("--direct-only requires the portable pipeline without --tail-calls.");
@@ -458,7 +459,8 @@ internal static class CommandLineDriver
             optimizeScalarFrameRegisters: options.ScalarFrameRegisters,
             optimizeScalarImmediates: options.ScalarImmediates,
             optimizeScalarBranches: options.ScalarBranches,
-            optimizeScalarCoalescing: options.ScalarCoalescing);
+            optimizeScalarCoalescing: options.ScalarCoalescing,
+            optimizeByteReductions: options.PortableByteReductions);
 
         string finalAssembly = result.NativeCompilation.Assembly.ReplaceLineEndings(CanonicalLineEnding);
         File.WriteAllText(options.OutputPath, finalAssembly, encoding);
@@ -629,7 +631,7 @@ internal static class CommandLineDriver
 
     private static void PrintHelp()
     {
-        Console.WriteLine("Usage: ubytec <source.ubc> [-o <output.nasm>] [--portable-x64] [--legacy-source-x64] [--portable-module <module.ubcm>] [--indexed-executable] [--grammar <grammar.json>] [--json <module.json>] [--metadata <metadata.json>] [--no-metadata] [--library] [--tail-calls] [--scalar-regions] [--scalar-frame-registers] [--scalar-immediates] [--scalar-branches] [--scalar-coalescing] [--stack-transfers] [--frame-values] [--frame-registers] [--loop-reductions] [--block-reductions] [--block-reductions-native] [--record-reductions] [--lookup-reductions] [--effect-registers] [--module-calls] [--host-io] [--arena-imports] [--generated-source <source.ubc>] [--host-export Function=ubytec_host_symbol]");
+        Console.WriteLine("Usage: ubytec <source.ubc> [-o <output.nasm>] [--portable-x64] [--legacy-source-x64] [--portable-module <module.ubcm>] [--indexed-executable] [--grammar <grammar.json>] [--json <module.json>] [--metadata <metadata.json>] [--no-metadata] [--library] [--tail-calls] [--scalar-regions] [--scalar-frame-registers] [--scalar-immediates] [--scalar-branches] [--scalar-coalescing] [--portable-byte-reductions] [--stack-transfers] [--frame-values] [--frame-registers] [--loop-reductions] [--block-reductions] [--block-reductions-native] [--record-reductions] [--lookup-reductions] [--effect-registers] [--module-calls] [--host-io] [--arena-imports] [--generated-source <source.ubc>] [--host-export Function=ubytec_host_symbol]");
         Console.WriteLine("       ubytec --compile-typed source.ubc -o module.ubcm [--library | --entry Name]");
         Console.WriteLine("       ubytec --link-typed entryModule -o output.ubcm name=module.ubcm ...");
         Console.WriteLine("       ubytec --run-typed module.ubcm");
@@ -654,6 +656,7 @@ internal static class CommandLineDriver
         Console.WriteLine("--scalar-immediates uses exact sign-extended x64 immediates for eligible scalar right operands.");
         Console.WriteLine("--scalar-branches fuses a terminal scalar comparison with its immediately consuming IF.");
         Console.WriteLine("--scalar-coalescing updates eligible promoted locals directly through single-use scalar chains.");
+        Console.WriteLine("--portable-byte-reductions enables exact guarded page-bounded SSE2 reductions over stable ordinary RAM.");
         Console.WriteLine("--tail-calls is supported by the canonical x64 path as an explicit post-verification UBCM optimization; it changes physical frame lifetime and remains opt-in.");
         Console.WriteLine("The canonical portable path rejects remaining legacy backend optimization flags rather than silently selecting the legacy compiler.");
         Console.WriteLine("--format-stdin canonicalizes UBC from standard input to standard output without compiling it.");
@@ -687,6 +690,7 @@ internal static class CommandLineDriver
         internal bool ScalarImmediates { get; set; }
         internal bool ScalarBranches { get; set; }
         internal bool ScalarCoalescing { get; set; }
+        internal bool PortableByteReductions { get; set; }
         internal bool StackTransfers { get; set; }
         internal bool FrameValues { get; set; }
         internal bool FrameRegisters { get; set; }

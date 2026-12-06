@@ -526,6 +526,66 @@ public class PortableX64BackendTests
         }
     }
 
+    private const string PortableByteSumSource = """
+        export Sum as Execute (t_uint64,t_uint64) -> t_uint64
+        module (name:"portable-byte-reduction",version:"0.1",author:"Ubytec")
+        {
+            func Sum(t_uint64 data,t_uint64 count) -> t_uint64
+            {
+                local { t_uint64 i 0 t_uint64 sum 0 }
+                while @i < @count
+                    load sum
+                    load data
+                    load i
+                    add
+                    load t_byte
+                    add
+                    store sum
+                    ++i
+                end
+                return @sum
+            }
+        }
+        """;
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
+    [InlineData(3, 17)]
+    [InlineData(15, 4097)]
+    [InlineData(0, 8193)]
+    public void PortableByteReductionMatchesCanonicalAcrossPages(int offset, int count)
+    {
+        byte[] bytes = EncodeIndexed(SourceCompiler.Compile(PortableByteSumSource, emitProcessEntryPoint: false));
+        var original = PortableX64Backend.Compile(bytes);
+        var optimized = PortableX64Backend.Compile(bytes, optimizeByteReductions: true);
+        Assert.Contains("; portable-byte-reduction:", optimized.Assembly);
+        Assert.Contains("psadbw", optimized.Assembly);
+        long[] Run(PortableX64Compilation compilation) => NativeStack.Run(
+            $"lea rax, [rel fixture+{offset}]\npush rax\npush {count}\ncall {compilation.GetFunctionLabel(0)}\nadd rsp, 16\npush rax",
+            1, compilation.Assembly + "\nalign 4096\nfixture: times 8256 db 255\n");
+        Assert.Equal(new long[] { count * 255L }, Run(original));
+        Assert.Equal(Run(original), Run(optimized));
+    }
+
+    [Fact]
+    public void PortableByteReductionFallsBackForFrameAliasesAndRejectsChangedEffects()
+    {
+        byte[] bytes = EncodeIndexed(SourceCompiler.Compile(PortableByteSumSource, emitProcessEntryPoint: false));
+        var original = PortableX64Backend.Compile(bytes);
+        var optimized = PortableX64Backend.Compile(bytes, optimizeByteReductions: true);
+        long[] Run(PortableX64Compilation compilation) => NativeStack.Run(
+            $"lea rax, [rsp - 16]\npush rax\npush 1\ncall {compilation.GetFunctionLabel(0)}\nadd rsp, 16\npush rax",
+            1, compilation.Assembly);
+        Assert.Equal(new long[] { 1 }, Run(original));
+        Assert.Equal(Run(original), Run(optimized));
+        byte[] changed = EncodeIndexed(SourceCompiler.Compile(
+            PortableByteSumSource.Replace("return @sum", "return @sum + 1", StringComparison.Ordinal),
+            emitProcessEntryPoint: false));
+        Assert.DoesNotContain("; portable-byte-reduction:",
+            PortableX64Backend.Compile(changed, optimizeByteReductions: true).Assembly);
+    }
+
     private static string ExportedMain(string body) => $$"""
         export Main as Execute () -> t_int64
         module (name:"portable-differential", version:"0.1", author:"Ubytec")
