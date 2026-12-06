@@ -171,4 +171,29 @@ module (name:"strict-multiline", version:"0.1", author:"Ubytec")
             SourceCompiler.CompileSemantic(source, processImage: false, requireStatementTerminators: true));
         Assert.Contains("Expected ';'", error.Message);
     }
+
+    [Fact]
+    public void TerminatorMigrationPreservesCommentsAndIsIdempotent()
+    {
+        const string source = """
+module (name:"migration", version:"0.1", author:"Ubytec")
+{
+    func Main() -> t_uint64
+    {
+        t_uint64 value = (20
+            + 22) // preserve this comment
+        return @value
+    }
+
+    func Inline() -> t_uint64 => 42;
+}
+""";
+        string migrated = SourceCompiler.MigrateStatementTerminators(source);
+        Assert.Contains("+ 22); // preserve this comment", migrated);
+        Assert.Contains("return @value;", migrated);
+        Assert.Equal(migrated, SourceCompiler.MigrateStatementTerminators(migrated));
+        Assert.Equal(new[] { "Main", "Inline" },
+            SourceCompiler.CompileSemantic(migrated, processImage: false,
+                requireStatementTerminators: true).Module.Functions.Select(f => f.Name));
+    }
 }
