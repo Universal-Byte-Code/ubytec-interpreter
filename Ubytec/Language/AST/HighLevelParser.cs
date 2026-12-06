@@ -21,10 +21,13 @@ public static partial class HighLevelParser
     /// <returns></returns>
     public static (Module module, ParseError[] errors) ParseModule(SyntaxToken[] tokens)
     {
-        return new Parser().Parse(tokens);
+        return ParseModule(tokens, false);
     }
 
-    private sealed class Parser
+    public static (Module module, ParseError[] errors) ParseModule(SyntaxToken[] tokens, bool requireStatementTerminators)
+        => new Parser(requireStatementTerminators).Parse(tokens);
+
+    private sealed class Parser(bool requireStatementTerminators)
     {
     private readonly List<ParseError> _errors = [];
     private readonly Stack<TypeScope> _types = new();
@@ -896,10 +899,10 @@ public static partial class HighLevelParser
             SkipTrivia(t, ref i);
             if (!LookAhead(t, i, MetaBlock, "{"))
             {
-                var expressionTokens = ASTCompiler.ReadStatement(t, ref i, inlineReturn: true).ToArray();
+                var expressionTokens = ASTCompiler.ReadStatement(t, ref i, inlineReturn: true, requireStatementTerminators: requireStatementTerminators).ToArray();
                 var expression = Ubytec.Language.Operations.ScalarExpressions.Parse(expressionTokens);
                 var (inlineTree, _) = ASTCompiler.CompileSyntax(
-                    [new Ubytec.Language.Operations.CoreOperations.RETURN { Expression = expression }], expressionTokens);
+                    [new Ubytec.Language.Operations.CoreOperations.RETURN { Expression = expression }], expressionTokens, requireStatementTerminators, singleStatement: true);
                 return inlineTree.RootSentence;
             }
         }
@@ -932,8 +935,8 @@ public static partial class HighLevelParser
         var bodyTokens = t[bodyStart..(i - 1)];
 
         /* 3. statement layer → SyntaxSentence                               */
-        var opCodes = ASTCompiler.Parse(bodyTokens, ResolveType);
-        var (tree, compileErrors) = ASTCompiler.CompileSyntax(opCodes, bodyTokens);
+        var opCodes = ASTCompiler.Parse(bodyTokens, ResolveType, requireStatementTerminators);
+        var (tree, compileErrors) = ASTCompiler.CompileSyntax(opCodes, bodyTokens, requireStatementTerminators);
         if (compileErrors.Count > 0)
             _errors.Add(new ParseError(compileErrors[0].Row, "body", $"Body contains {compileErrors.Count} statement-level error(s)."));
         foreach (var error in compileErrors)
