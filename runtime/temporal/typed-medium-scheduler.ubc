@@ -1479,6 +1479,66 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return 1
     }
 
+    // TJIT-OPT-05: compose the entire powered affine form in one
+    // binary-exponentiation pass, rather than evaluating three bases.
+    // The accumulator starts at identity; all cells are mod 2^64.
+    // Publish the exponent last, exactly as in the basis reference.
+    func TemporalTypedAffinePairMemoPowerDirect(t_uint64 a,t_uint64 b,t_uint64 c,t_uint64 d,t_uint64 e,t_uint64 f,t_uint64 n,t_uint64 memo) -> t_uint64
+    {
+        local
+        {
+            t_uint64 ra 1 t_uint64 rb 0 t_uint64 rc 0
+            t_uint64 rd 0 t_uint64 re 1 t_uint64 rf 0
+            t_uint64 aa 0 t_uint64 bb 0 t_uint64 cc 0
+            t_uint64 dd 0 t_uint64 ee 0 t_uint64 ff 0
+            t_uint64 remaining 0
+        }
+        if !TemporalTypedVectorExtent(@memo, 25)
+            return 0
+        end
+        remaining = @n
+        while @remaining != 0
+            if (@remaining & 1) != 0
+                aa = @a * @ra + @b * @rd
+                bb = @a * @rb + @b * @re
+                cc = @a * @rc + @b * @rf + @c
+                dd = @d * @ra + @e * @rd
+                ee = @d * @rb + @e * @re
+                ff = @d * @rc + @e * @rf + @f
+                ra = @aa
+                rb = @bb
+                rc = @cc
+                rd = @dd
+                re = @ee
+                rf = @ff
+            end
+            remaining = @remaining / 2
+            if @remaining != 0
+                aa = @a * @a + @b * @d
+                bb = @a * @b + @b * @e
+                cc = @a * @c + @b * @f + @c
+                dd = @d * @a + @e * @d
+                ee = @d * @b + @e * @e
+                ff = @d * @c + @e * @f + @f
+                a = @aa
+                b = @bb
+                c = @cc
+                d = @dd
+                e = @ee
+                f = @ff
+            end
+        end
+        call TemporalCellSet(@memo, 17, 0)
+        call TemporalCellSet(@memo, 18, @ra)
+        call TemporalCellSet(@memo, 19, @rb)
+        call TemporalCellSet(@memo, 20, @rc)
+        call TemporalCellSet(@memo, 21, @rd)
+        call TemporalCellSet(@memo, 22, @re)
+        call TemporalCellSet(@memo, 23, @rf)
+        call TemporalCellSet(@memo, 17, @n)
+        return 1
+    }
+
     // R6c uses unpublished window storage as transient proof scratch.
     // On rejection no execution state changes; unused output cells are
     // unspecified. On success every published row overwrites scratch.
@@ -1544,6 +1604,16 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             return 0
         end
         return TemporalTypedMediumExecuteAffinePairCycleCore(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 1, @memo, @memoExtent, 2)
+    }
+
+    // A/B path: keep the root boundary and all output guards, but
+    // compute powers directly and defer base coefficient reads on hits.
+    func TemporalTypedMediumExecuteAffinePairVirtualMemoDirectPower(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent,t_uint64 memo,t_uint64 memoExtent) -> t_uint64
+    {
+        if @memoExtent != 25 || !TemporalTypedVectorExtent(@memo, @memoExtent)
+            return 0
+        end
+        return TemporalTypedMediumExecuteAffinePairCycleCore(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 1, @memo, @memoExtent, 3)
     }
 
     // Equivalent to two JournalDisjoint predicates on the same range.
@@ -1677,7 +1747,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if !@virtualMode && @budget > @windowExtent / 39
             budget = @windowExtent / 39
         end
-        if @fused == 2
+        if @fused >= 2
             limit = TemporalTypedMediumCertifiedPairRootPrefix(@control, @extent, @expectedOrdinal, @budget)
         else
             limit = TemporalTypedMediumCertifiedLocalPrefix(@control, @extent, @expectedOrdinal, @budget, 3)
@@ -1752,12 +1822,14 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                     return 0
                 end
                 hit = 1
-                a = TemporalCellGet(@memo, 10)
-                b = TemporalCellGet(@memo, 11)
-                c = TemporalCellGet(@memo, 12)
-                d = TemporalCellGet(@memo, 13)
-                e = TemporalCellGet(@memo, 14)
-                f = TemporalCellGet(@memo, 15)
+                if @fused != 3
+                    a = TemporalCellGet(@memo, 10)
+                    b = TemporalCellGet(@memo, 11)
+                    c = TemporalCellGet(@memo, 12)
+                    d = TemporalCellGet(@memo, 13)
+                    e = TemporalCellGet(@memo, 14)
+                    f = TemporalCellGet(@memo, 15)
+                end
             end
         end
         if !@hit
@@ -1781,8 +1853,22 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         // result to the same unpublished scratch window.
         if @memoExtent == 25
             if !@hit || TemporalCellGet(@memo, 17) != @repetitions
-                if !TemporalTypedAffinePairMemoPower(@a, @b, @c, @d, @e, @f, @repetitions, @window, @memo)
-                    return 0
+                if @fused == 3
+                    if @hit
+                        a = TemporalCellGet(@memo, 10)
+                        b = TemporalCellGet(@memo, 11)
+                        c = TemporalCellGet(@memo, 12)
+                        d = TemporalCellGet(@memo, 13)
+                        e = TemporalCellGet(@memo, 14)
+                        f = TemporalCellGet(@memo, 15)
+                    end
+                    if !TemporalTypedAffinePairMemoPowerDirect(@a, @b, @c, @d, @e, @f, @repetitions, @memo)
+                        return 0
+                    end
+                else
+                    if !TemporalTypedAffinePairMemoPower(@a, @b, @c, @d, @e, @f, @repetitions, @window, @memo)
+                        return 0
+                    end
                 end
             else
                 if TemporalCellGet(@memo, 24) != 0xFFFF_FFFF_FFFF_FFFF

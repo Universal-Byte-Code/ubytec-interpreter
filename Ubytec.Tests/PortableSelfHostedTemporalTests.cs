@@ -4580,7 +4580,9 @@ public sealed partial class PortableSelfHostedTemporalTests
     {
         var runtime = NativeRuntime.Value;
         int entry = runtime.AuthorityEntries["TemporalTypedAffinePairPowerApply"];
+        int directPower = runtime.AuthorityEntries["TemporalTypedAffinePairMemoPowerDirect"];
         nint output = Marshal.AllocHGlobal(16);
+        nint memo = Marshal.AllocHGlobal(25 * 8);
         try
         {
             ulong Addr(nint p) => unchecked((ulong)(nuint)p);
@@ -4603,8 +4605,15 @@ public sealed partial class PortableSelfHostedTemporalTests
                 {
                     args[8] = n;
                     Assert.Equal(1UL, runtime.Image.Invoke(entry, args.AsSpan()));
-                    var expected = map.Power(n).Apply(x, y);
+                    var power = map.Power(n);
+                    var expected = power.Apply(x, y);
                     Assert.Equal(expected, (Read(0), Read(1)));
+                    ulong[] directArgs = [a, b, c, d, e, f, n, Addr(memo)];
+                    Assert.Equal(1UL, runtime.Image.Invoke(directPower, directArgs.AsSpan()));
+                    ulong ReadMemo(int index) => unchecked((ulong)Marshal.ReadInt64(memo, index * 8));
+                    Assert.Equal(n, ReadMemo(17));
+                    Assert.Equal((power.X.X, power.X.Y, power.X.Constant, power.Y.X, power.Y.Y, power.Y.Constant),
+                        (ReadMemo(18), ReadMemo(19), ReadMemo(20), ReadMemo(21), ReadMemo(22), ReadMemo(23)));
                     if (n <= 257)
                     {
                         ulong ex = x, ey = y;
@@ -4620,8 +4629,10 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal((first, second), (Read(0), Read(1)));
             args[9] = 0; args[10] = 2;
             Assert.Equal(0UL, runtime.Image.Invoke(entry, args.AsSpan()));
+            ulong[] invalidPower = [1, 0, 0, 0, 1, 0, 2, 0];
+            Assert.Equal(0UL, runtime.Image.Invoke(directPower, invalidPower.AsSpan()));
         }
-        finally { Marshal.FreeHGlobal(output); }
+        finally { Marshal.FreeHGlobal(memo); Marshal.FreeHGlobal(output); }
     }
 
     [Theory]
@@ -4859,6 +4870,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                     int memoEntry = Entry("MediumExecuteAffinePairVirtualMemo");
                     int fusedEntry = Entry("MediumExecuteAffinePairVirtualMemoFused");
                     int rootEntry = Entry("MediumExecuteAffinePairVirtualMemoRoot");
+                    int directPowerEntry = Entry("MediumExecuteAffinePairVirtualMemoDirectPower");
                     int directEntry = Entry("MediumExecuteAffinePairVirtual");
                     int virtualMemoEntry = Entry("ScheduleMediumPagedVirtualMemo");
                     ulong[] virtualMemo = [.. virt, Addr(memo), 25UL];
@@ -4866,11 +4878,11 @@ public sealed partial class PortableSelfHostedTemporalTests
                     ulong[] cached = [.. direct, Addr(memo), 17UL];
                     output("native-pair-memo,mode,sample,turns,windows,first_schedule_ns,mean_hot_schedule_ns,total_ns_per_window,hits,power_hits");
                     for (int sample = -1; sample < 5; sample++)
-                    for (int variant = 0; variant < 7; variant++)
+                    for (int variant = 0; variant < 8; variant++)
                     {
-                        int mode = (variant + sample + 1) % 7;
-                        bool useMemo = mode is 1 or 2 or 3 or 5 or 6;
-                        bool usePower = mode is 2 or 3 or 5 or 6;
+                        int mode = (variant + sample + 1) % 8;
+                        bool useMemo = mode is 1 or 2 or 3 or 5 or 6 or 7;
+                        bool usePower = mode is 2 or 3 or 5 or 6 or 7;
                         ulong extent = usePower ? 25UL : 17UL;
                         cached[7] = extent;
                         Start(turns);
@@ -4889,6 +4901,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                                 4 => Native(virtualEntry, virt),
                                 5 => Native(virtualMemoEntry, virtualMemo),
                                 6 => Native(rootEntry, cached),
+                                7 => Native(directPowerEntry, cached),
                                 _ => useMemo ? Native(mode == 3 ? fusedEntry : memoEntry, cached) : Native(directEntry, direct)
                             };
                             double scheduleNs = Ns(mark);
@@ -4907,7 +4920,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                         ulong powerHits = usePower ? Read(memo, 24) : 0;
                         if (usePower) Assert.Equal(windows - 2, powerHits);
                         if (sample >= 0)
-                            output(FormattableString.Invariant($"native-pair-memo,{(mode == 6 ? "root-fused" : mode == 5 ? "scheduler-memo" : mode == 4 ? "scheduler" : mode == 3 ? "fused" : mode == 2 ? "powered" : useMemo ? "cached" : "uncached")},{sample},{turns},{windows},{first:F1},{hot / (windows - 1):F1},{total / windows:F1},{Read(memo, 16)},{powerHits}"));
+                            output(FormattableString.Invariant($"native-pair-memo,{(mode == 7 ? "direct-power" : mode == 6 ? "root-fused" : mode == 5 ? "scheduler-memo" : mode == 4 ? "scheduler" : mode == 3 ? "fused" : mode == 2 ? "powered" : useMemo ? "cached" : "uncached")},{sample},{turns},{windows},{first:F1},{hot / (windows - 1):F1},{total / windows:F1},{Read(memo, 16)},{powerHits}"));
                     }
                 }
 
@@ -5226,7 +5239,7 @@ public sealed partial class PortableSelfHostedTemporalTests
             foreach (int budget in new[] { 16, 16, 32 })
             {
                 long prior = 3 + consumed;
-                Assert.Equal(6L, Invoke("TemporalTypedMediumExecuteAffinePairVirtualMemoRoot",
+                Assert.Equal(6L, Invoke("TemporalTypedMediumExecuteAffinePairVirtualMemoDirectPower",
                     Address(control), "20", prior.ToString(), budget.ToString(), Address(memoWindow), "234", Address(powerMemo), "25"));
                 Assert.Equal(consumed == 0 ? 0L : 1L, Marshal.ReadInt64(powerMemo, 24 * 8));
                 Assert.Equal((long)(budget / 8), Marshal.ReadInt64(powerMemo, 17 * 8));
