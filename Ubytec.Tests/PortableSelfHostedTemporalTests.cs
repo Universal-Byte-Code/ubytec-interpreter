@@ -8543,6 +8543,65 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativePeriodicStripsFitAllPhasesAndMatchManagedRadix()
+    {
+        const int count = 97, period = 3, strips = 2, extent = count * strips * 3;
+        const int modelCells = 3 + period * strips * 8;
+        var runtime = NativeRuntime.Value;
+        nint input = Marshal.AllocHGlobal(extent * 8), model = Marshal.AllocHGlobal((modelCells+1)*8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            void Write(nint p, int i, ulong value) => Marshal.WriteInt64(p,i*8,unchecked((long)value));
+            ulong Read(nint p,int i) => unchecked((ulong)Marshal.ReadInt64(p,i*8));
+            ulong Invoke(string name,params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausalPeriodic"+name],args.AsSpan());
+            var session = Guid.NewGuid();
+            var roots = new PortableCausalBoundary[count];
+            for(int i=0;i<count;i++)
+            {
+                ulong phase=(ulong)(i%period), cycle=(ulong)(i/period);
+                ulong first=phase*100+cycle, end=first+4+cycle;
+                ulong far=ulong.MaxValue-100-cycle;
+                PortableCausalBoundary.UniformInterval[] row=[
+                    new(first,(UInt128)end,phase+1+cycle),
+                    new(far,(UInt128)ulong.MaxValue+1,100-cycle)];
+                roots[i]=PortableCausalBoundary.FromUniformIntervals(session,row);
+                for(int s=0;s<strips;s++)
+                {
+                    Write(input,(i*strips+s)*3,(ulong)row[s].Start);
+                    Write(input,(i*strips+s)*3+1,(ulong)(row[s].End-1));
+                    Write(input,(i*strips+s)*3+2,row[s].Counter);
+                }
+            }
+            Write(model,modelCells,0xABCDEF);
+            Assert.Equal((ulong)modelCells,Invoke("Fit",Addr(input),extent,count,period,strips,Addr(model),modelCells));
+            Assert.Equal(1UL,Invoke("Validate",Addr(model),modelCells));
+            Assert.Equal(0xABCDEFUL,Read(model,modelCells));
+            for(int i=0;i<count;i++)
+            {
+                var dimensions=Enumerable.Range(0,250).Select(x=>(ulong)x)
+                    .Concat(new[]{ulong.MaxValue,ulong.MaxValue-110,ulong.MaxValue-140});
+                foreach(ulong d in dimensions)
+                    Assert.Equal(roots[i].Counter(d),Invoke("CounterCore",Addr(model),(ulong)i,d));
+            }
+            Assert.Equal(0UL,Invoke("CounterCore",Addr(model),count,ulong.MaxValue));
+            var saved=Enumerable.Range(0,modelCells+1).Select(i=>Read(model,i)).ToArray();
+            int bad=(91*strips+1)*3+2;
+            Write(input,bad,Read(input,bad)+1);
+            Assert.Equal(0UL,Invoke("Fit",Addr(input),extent,count,period,strips,Addr(model),modelCells));
+            Assert.Equal(saved,Enumerable.Range(0,modelCells+1).Select(i=>Read(model,i)).ToArray());
+            Write(input,bad,Read(input,bad)-1);
+            Assert.Equal(0UL,Invoke("Fit",Addr(input),extent,count,1,strips,Addr(model),modelCells));
+            Assert.Equal(0UL,Invoke("Fit",Addr(input),extent,count,period,strips,Addr(model),modelCells-1));
+            Assert.Equal(saved,Enumerable.Range(0,modelCells+1).Select(i=>Read(model,i)).ToArray());
+            Write(model,3+8+1,0); // overlapping second strip in phase zero
+            Assert.Equal(0UL,Invoke("Validate",Addr(model),modelCells));
+        }
+        finally { Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(model); }
+    }
+
+    [Fact]
     public void NativeAffineSurfaceFitsEveryRowAndQueriesExactU64Coordinates()
     {
         const int rows = 128, extent = rows * 3;

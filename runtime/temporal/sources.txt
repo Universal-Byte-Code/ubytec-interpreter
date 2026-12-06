@@ -58,3 +58,4 @@ typed-medium-vector.ubc
 typed-causal-frontier.ubc
 typed-causal-strips.ubc
 typed-causal-affine.ubc
+typed-causal-periodic.ubc

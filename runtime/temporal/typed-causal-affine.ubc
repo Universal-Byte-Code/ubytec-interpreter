@@ -69,6 +69,13 @@ module (name:"temporal_typed_causal_affine",version:"0.1",author:"Ubytec")
         if !TemporalTypedVectorExtent(@rows, @extent) || @count == 0 || @count > @extent / 3 || !TemporalTypedVectorExtent(@output, @outputExtent) || @outputExtent < 8 || !TemporalTypedJournalDisjoint(@rows, @extent, @output, @outputExtent)
             return 0
         end
+        return TemporalTypedCausalAffineFitCore(@rows, @count, 3, @output)
+    }
+
+    // Strided private fit over an already checked input extent.
+    // Output zero performs validation only, for atomic multi-model fits.
+    func TemporalTypedCausalAffineFitCore(t_uint64 rows,t_uint64 count,t_uint64 stride,t_uint64 output) -> t_uint64
+    {
         local
         {
             t_uint64 first 0 t_uint64 last 0 t_uint64 counter 0
@@ -79,17 +86,17 @@ module (name:"temporal_typed_causal_affine",version:"0.1",author:"Ubytec")
         last = TemporalCellGet(@rows, 1)
         counter = TemporalCellGet(@rows, 2)
         if @count > 1
-            next = TemporalCellGet(@rows, 3)
+            next = TemporalCellGet(@rows, @stride)
             fs = TemporalTypedCausalAffineDelta(@first, @next)
             if @next < @first
                 signs = @signs + 1
             end
-            next = TemporalCellGet(@rows, 4)
+            next = TemporalCellGet(@rows, @stride + 1)
             ls = TemporalTypedCausalAffineDelta(@last, @next)
             if @next < @last
                 signs = @signs + 2
             end
-            next = TemporalCellGet(@rows, 5)
+            next = TemporalCellGet(@rows, @stride + 2)
             cs = TemporalTypedCausalAffineDelta(@counter, @next)
             if @next < @counter
                 signs = @signs + 4
@@ -99,19 +106,21 @@ module (name:"temporal_typed_causal_affine",version:"0.1",author:"Ubytec")
             return 0
         end
         while @index < @count
-            if TemporalCellGet(@rows, @index * 3) != TemporalTypedCausalAffineCoordinate(@first, @fs, @signs & 1, @index) || TemporalCellGet(@rows, @index * 3 + 1) != TemporalTypedCausalAffineCoordinate(@last, @ls, @signs & 2, @index) || TemporalCellGet(@rows, @index * 3 + 2) != TemporalTypedCausalAffineCoordinate(@counter, @cs, @signs & 4, @index)
+            if TemporalCellGet(@rows, @index * @stride) != TemporalTypedCausalAffineCoordinate(@first, @fs, @signs & 1, @index) || TemporalCellGet(@rows, @index * @stride + 1) != TemporalTypedCausalAffineCoordinate(@last, @ls, @signs & 2, @index) || TemporalCellGet(@rows, @index * @stride + 2) != TemporalTypedCausalAffineCoordinate(@counter, @cs, @signs & 4, @index)
                 return 0
             end
             ++index
         end
-        call TemporalCellSet(@output, 0, @count)
-        call TemporalCellSet(@output, 1, @first)
-        call TemporalCellSet(@output, 2, @last)
-        call TemporalCellSet(@output, 3, @counter)
-        call TemporalCellSet(@output, 4, @signs)
-        call TemporalCellSet(@output, 5, @fs)
-        call TemporalCellSet(@output, 6, @ls)
-        call TemporalCellSet(@output, 7, @cs)
+        if @output != 0
+            call TemporalCellSet(@output, 0, @count)
+            call TemporalCellSet(@output, 1, @first)
+            call TemporalCellSet(@output, 2, @last)
+            call TemporalCellSet(@output, 3, @counter)
+            call TemporalCellSet(@output, 4, @signs)
+            call TemporalCellSet(@output, 5, @fs)
+            call TemporalCellSet(@output, 6, @ls)
+            call TemporalCellSet(@output, 7, @cs)
+        end
         return 1
     }
 

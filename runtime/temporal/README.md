@@ -648,3 +648,19 @@ Empty, nonaffine and multi-strip rows require another representation.
 This is not yet a VBP7 wire codec, a durable archive, or scheduler
 integration. The native test compares against managed affine and
 radix operations and rejects a perturbed interior row.
+
+## SH-C1c: fixed-width periodic affine strips
+
+The private periodic model generalizes SH-C1b to up to sixteen phase
+models and sixteen strips per row. For row i the phase is i % period
+and the affine coordinate is i / period. The private model occupies
+24 + 64 * period * strips bytes, independent of the row count.
+Period one represents nonperiodic multi-strip affine surfaces.
+Fit checks every canonical input row and every strided affine model
+before publishing any output; the second pass recomputes from immutable
+input. Structural validation of a supplied model checks exact phase
+lengths, finite affine bounds, and endpoint nonoverlap. Point queries
+binary-search the selected phase without reconstructing the row.
+This subset requires a constant positive strip count across phases;
+empty and variable-width phases, residuals, and VBPB/VBP8 wire formats
+remain unported. No scheduler admission or archive ownership is implied.
