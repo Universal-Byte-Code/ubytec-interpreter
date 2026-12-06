@@ -4538,15 +4538,34 @@ public sealed partial class PortableSelfHostedTemporalTests
                 "20", ordinal.ToString(), "1", Address(capture), "18");
             nint savedFrontier = Alloc(11), savedContexts = Alloc(11), savedFrames = Alloc(13),
                 savedOperands = Alloc(1028), savedIndividuals = Alloc(28), savedLoans = Alloc(18);
+            // The causal index consumes the same immutable resolved
+            // scheduler window, but remains independent of journal durability.
+            nint causalOwner = Alloc(866 + 3 * 32), causalArena = Alloc(8192), causalScratch = Alloc(512);
+            Assert.Equal(1L, Invoke("TemporalTypedMediumCausalCompactInit", Address(causalOwner),
+                (866 + 3 * 32).ToString(), Address(causalArena), "8192", "32", "3"));
+            long CausalCatchUp() => Invoke("TemporalTypedMediumPagedCausalCatchUp", Address(control), "20",
+                Address(causalOwner), (866 + 3 * 32).ToString(), Address(causalArena), "8192",
+                Address(causalScratch), "512", "0");
+            long CausalCounter(long ordinal) => Invoke("TemporalTypedMediumCausalCompactCounter",
+                Address(causalOwner), (866 + 3 * 32).ToString(), Address(causalArena), "8192",
+                ordinal.ToString(), "1", Address(causalScratch), "512");
             Assert.Equal(5L, Paged());
             Assert.Equal(0L, Capture(1));
+            Assert.Equal(1L, CausalCatchUp());
+            Assert.Equal(Marshal.ReadInt64(window, 2 * 8), CausalCounter(1));
+            Assert.Equal(5L, Marshal.ReadInt64(control));
             Assert.Equal(1L, Invoke("TemporalTypedMediumPagedAcknowledge", Address(control), "20", "1"));
             for (long ordinal = 2; ordinal <= 10; ordinal++)
             {
                 Assert.Equal(4L, Paged());
                 Assert.Equal(0L, Capture(ordinal));
+                Assert.Equal(0L, CausalCatchUp()); // unresolved window
                 Assert.Equal(5L, Invoke("TemporalTypedMediumPagedResolve", Address(control), "20",
                     Address(window), "0", "0", "0", "0"));
+                Assert.Equal(1L, CausalCatchUp());
+                Assert.Equal(Marshal.ReadInt64(window, 2 * 8), CausalCounter(ordinal));
+                Assert.Equal(1L, CausalCounter(1));
+                Assert.Equal(5L, Marshal.ReadInt64(control));
                 Assert.Equal(1L, Invoke("TemporalTypedMediumPagedAcknowledge", Address(control), "20", ordinal.ToString()));
                 Assert.Equal(1L, Capture(ordinal));
                 if (ordinal == 5)

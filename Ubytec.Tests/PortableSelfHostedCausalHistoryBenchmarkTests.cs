@@ -261,4 +261,87 @@ public sealed partial class PortableSelfHostedTemporalTests
             }
         }
     }
+    [Fact]
+    public void NativeCausalCatchUpRetainsOnlyAcceptedPrefixAndNeverAcknowledges()
+    {
+        const int events = 3, extent = 4096, scratchCells = 512;
+        var runtime = NativeRuntime.Value;
+        ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+        ulong Invoke(string name, params ulong[] args) =>
+            runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTyped" + name], args.AsSpan());
+        ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+        void Put(nint p, int i, ulong value) => Marshal.WriteInt64(p, i * 8, unchecked((long)value));
+        nint arena = 0, owner = 0, window = 0, scratch = 0, control = 0;
+        try
+        {
+            arena = Marshal.AllocHGlobal(extent * 8);
+            owner = Marshal.AllocHGlobal(1024 * 8);
+            window = Marshal.AllocHGlobal(events * 39 * 8);
+            scratch = Marshal.AllocHGlobal(scratchCells * 8);
+            control = Marshal.AllocHGlobal(20 * 8);
+            foreach (string init in new[] { "MediumCausalOwnerInit", "MediumCausalCompactInit",
+                "MediumCausalCompactIntervalInit", "MediumCausalCompactPeriodicInit", "MediumCausalCompactAdaptiveInit" })
+            {
+                bool eager = init == "MediumCausalOwnerInit";
+                ulong[] args = [Addr(owner), 1024, Addr(arena), extent, 8, 3];
+                if (init == "MediumCausalCompactPeriodicInit") args = [.. args, 2UL];
+                Assert.Equal(1UL, Invoke(init, args));
+                ulong CatchUp() => Invoke("MediumPagedCausalCatchUp", Addr(control), 20,
+                    Addr(owner), 1024, Addr(arena), extent, Addr(scratch), scratchCells, eager ? 1UL : 0UL);
+                ulong Counter(ulong ordinal, ulong context) => Invoke(eager ? "MediumCausalCounter" :
+                    "MediumCausalCompactCounter", Addr(owner), 1024, Addr(arena), extent,
+                    ordinal, context, Addr(scratch), scratchCells);
+                for (int i = 0; i < 20; i++) Put(control, i, 0);
+                Put(control, 0, 4); Put(control, 1, events);
+                Put(control, 16, 1); Put(control, 17, Addr(window)); Put(control, 18, events);
+                for (int i = 0; i < events * 39; i++) Put(window, i, 0);
+                void Row(int index, ulong context, ulong sequence, ulong prior, ulong remote)
+                {
+                    int i = index * 39;
+                    Put(window, i + 1, context); Put(window, i + 2, sequence);
+                    Put(window, i + 3, (ulong)index + 1); Put(window, i + 4, (ulong)index + 1);
+                    Put(window, i + 12, remote); Put(window, i + 13, prior);
+                }
+                Row(0, 1, 1, 0, 0);
+                Row(1, 2, 1, 0, 1);
+                Row(2, 1, 2, 1, 2);
+                // Unresolved window and malformed final ordinal cannot publish.
+                Assert.Equal(0UL, CatchUp());
+                Put(control, 0, 5);
+                Put(window, 2 * 39 + 4, 4);
+                Assert.Equal(0UL, CatchUp());
+                Assert.Equal(0UL, Read(owner, 2));
+                Put(window, 2 * 39 + 4, 3);
+                // Simulate transient bad dependency evidence in a not-yet
+                // projected row. The accepted prefix is immutable on retry.
+                Put(window, 39 + 12, 2);
+                Assert.Equal(0UL, CatchUp());
+                Assert.Equal(1UL, Read(owner, 2));
+                ulong used = Read(arena, 1);
+                Assert.Equal(0UL, CatchUp());
+                Assert.Equal(used, Read(arena, 1));
+                Put(window, 39 + 12, 1);
+                Assert.Equal(1UL, CatchUp());
+                Assert.Equal(3UL, Read(owner, 2));
+                Assert.Equal(1UL, Counter(1, 1)); Assert.Equal(0UL, Counter(1, 2));
+                Assert.Equal(1UL, Counter(2, 1)); Assert.Equal(1UL, Counter(2, 2));
+                Assert.Equal(2UL, Counter(3, 1)); Assert.Equal(1UL, Counter(3, 2));
+                used = Read(arena, 1);
+                Assert.Equal(1UL, CatchUp());
+                Assert.Equal(used, Read(arena, 1));
+                Assert.Equal(5UL, Read(control, 0));
+                Assert.Equal(3UL, Read(control, 1));
+                Assert.Equal(Addr(window), Read(control, 17));
+                Assert.Equal(3UL, Read(control, 18));
+                Assert.Equal(1UL, Invoke("MediumPagedAcknowledge", Addr(control), 20, events));
+                Assert.Equal(0UL, CatchUp());
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(control); Marshal.FreeHGlobal(scratch);
+            Marshal.FreeHGlobal(window); Marshal.FreeHGlobal(owner); Marshal.FreeHGlobal(arena);
+        }
+    }
+
 }

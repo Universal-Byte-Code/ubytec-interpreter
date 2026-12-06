@@ -642,4 +642,58 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         return @i
     }
 
+    // Trusted scheduler adapter: catch the private index up to the exact
+    // resolved pending window. No journal acknowledgement, durability or
+    // replay decision is implied. The caller retains exclusive custody of
+    // the immutable window and the owner for the entire retry sequence.
+    // 1 = complete (including an already projected window), 0 = rejected
+    // or partial prefix. Only the successful prefix survives a failure.
+    func TemporalTypedMediumPagedCausalCatchUp(t_uint64 control,t_uint64 controlExtent,t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 eager) -> t_uint64
+    {
+        local
+        {
+            t_uint64 count 0 t_uint64 last 0 t_uint64 first 0 t_uint64 window 0
+            t_uint64 published 0 t_uint64 i 0 t_uint64 result 0
+        }
+        if @eager > 1 || @controlExtent != 20 || !TemporalTypedVectorExtent(@control, 20) || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 5
+            return 0
+        end
+        count = TemporalCellGet(@control, 18)
+        last = TemporalCellGet(@control, 1)
+        window = TemporalCellGet(@control, 17)
+        if @count == 0 || @count > 128 || @count > @last || !TemporalTypedVectorExtent(@window, @count * 39) || !TemporalTypedVectorExtent(@scratch, @scratchExtent)
+            return 0
+        end
+        if @eager != 0
+            if !TemporalTypedMediumCausalOwnerValid(@owner, @ownerExtent, @arena, @extent)
+                return 0
+            end
+        else
+            if !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent)
+                return 0
+            end
+        end
+        if !TemporalTypedJournalDisjoint(@control, 20, @window, @count * 39) || !TemporalTypedJournalDisjoint(@control, 20, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@control, 20, @arena, @extent) || !TemporalTypedJournalDisjoint(@control, 20, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @arena, @extent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @arena, @extent)
+            return 0
+        end
+        first = @last - @count
+        published = TemporalCellGet(@owner, 2)
+        if @published < @first || @published > @last
+            return 0
+        end
+        // Check the entire ordinal range before any new publication.
+        while @i < @count
+            if TemporalCellGet(TemporalTypedMediumEvent(@window, @i), 4) != @first + @i + 1
+                return 0
+            end
+            ++i
+        end
+        if @published == @last
+            return 1
+        end
+        i = @published - @first
+        result = TemporalTypedMediumCausalProjectBatch(@owner, @ownerExtent, @arena, @extent, TemporalTypedMediumEvent(@window, @i), (@count - @i) * 39, @count - @i, @scratch, @scratchExtent, @eager)
+        return @result == @count - @i
+    }
+
 }
