@@ -35,7 +35,7 @@ public sealed partial class PortableSelfHostedTemporalTests
         var runtime = NativeRuntime.Value;
         int entry = runtime.AuthorityEntries["TemporalTypedResolveModuleBindings"];
         byte[] registry = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
-        void Case(string providerName, PortableTypedBinaryPlan supplied, bool expected, ulong extent = 6, bool reverse = false, bool semantic = true)
+        void Case(string providerName, PortableTypedBinaryPlan supplied, bool expected, ulong extent = 6, bool reverse = false, bool semantic = true, bool localCall = false)
         {
             var allocations = new List<nint>();
             nint Alloc(int cells)
@@ -56,7 +56,7 @@ public sealed partial class PortableSelfHostedTemporalTests
             try
             {
                 nint modules = Alloc(20), bindings = Alloc(7), trusted = Copy(registry);
-                nint proofs = Alloc(8), flow = Alloc(4096), work = Alloc(4096);
+                nint proofs = Alloc(8), flow = Alloc(4096), work = Alloc(4096), destination = Alloc(3);
                 var inputs = new[] { (Name: "consumer", Plan: consumer), (Name: providerName, Plan: supplied) };
                 if (reverse) Array.Reverse(inputs);
                 for (int i = 0; i < inputs.Length; i++)
@@ -76,7 +76,24 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Assert.Equal(1234567UL, Read(bindings, 6));
                 int prove = runtime.AuthorityEntries["TemporalTypedProveModuleBindings"];
                 ulong[] proofArgs = [.. args, Addr(proofs), 8, Addr(flow), 4096, Addr(work), 4096];
+                int resolve = runtime.AuthorityEntries["TemporalTypedResolveResidentCall"];
+                ulong Resolve(ulong module, ulong function, ulong pc, ulong outputExtent = 2)
+                {
+                    ulong[] call = [Addr(modules), 2, Addr(bindings), Addr(proofs), module, function, pc, Addr(destination), outputExtent];
+                    return runtime.Image.Invoke(resolve, call.AsSpan());
+                }
+                Write(destination, 0, 777);
+                Write(destination, 1, 888);
+                Write(destination, 2, 999);
+                Assert.Equal(0UL, Resolve(0, 0, 3)); // structural map is not executable evidence
                 Assert.Equal(expected && semantic ? 1UL : 0UL, runtime.Image.Invoke(prove, proofArgs.AsSpan()));
+                Assert.Equal(expected && semantic ? 2UL : 0UL, Read(bindings, 0));
+                if (!expected || !semantic)
+                {
+                    Assert.Equal(0UL, Resolve(0, 0, 3));
+                    Assert.Equal(777UL, Read(destination, 0));
+                    Assert.Equal(888UL, Read(destination, 1));
+                }
                 if (!expected) return;
                 if (!semantic)
                 {
@@ -91,10 +108,31 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Assert.Equal(new ulong[] { 0, 1, (ulong)target.Module, (ulong)target.Function },
                     Enumerable.Range(2, 4).Select(i => Read(bindings, i)).ToArray());
                 Assert.Equal(1UL, Read(bindings, 5)); // provider-local, not global function index
+                Assert.Equal(0UL, Resolve(0, 0, 3, 1)); // insufficient output extent
+                Assert.Equal(0UL, Resolve(0, 0, 2)); // designation, not CALL
+                Assert.Equal(0UL, Resolve(0, 1, 0)); // import stub cannot be active
+                Assert.Equal(0UL, Resolve(2, 0, 0)); // unknown caller module
+                Assert.Equal(777UL, Read(destination, 0));
+                Assert.Equal(1UL, Resolve(0, 0, 3));
+                Assert.Equal((ulong)target.Module, Read(destination, 0));
+                Assert.Equal((ulong)target.Function, Read(destination, 1));
+                if (localCall)
+                {
+                    Assert.Equal(1UL, Resolve(1, 1, 2));
+                    Assert.Equal(1UL, Read(destination, 0));
+                    Assert.Equal(0UL, Read(destination, 1));
+                }
+                Assert.Equal(999UL, Read(destination, 2));
             }
             finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }
         }
         Case("provider", provider, true);
+        var localReader = provider with
+        {
+            Functions = [provider.Functions[1], new([I(1)], 1, I(1),
+                [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Call, 0), new(Op.Return)])]
+        };
+        Case("provider", localReader, true, localCall: true);
         Case("wrong", provider, false); // unresolved module
         Case("consumer", provider, false); // duplicate identity
         Case("provider", provider, false, reverse: true); // noncanonical directory

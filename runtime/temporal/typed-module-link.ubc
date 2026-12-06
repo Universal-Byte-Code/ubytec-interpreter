@@ -239,7 +239,7 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
     // effects, including recursive cycles across independently typed modules.
     // No executable receipt or residence is created. The caller must not
     // treat a successful structural binding marker alone as semantic proof.
-    func TemporalTypedProveModuleBindings(t_uint64 modules,t_uint64 moduleExtent,t_uint64 count,t_uint64 bindings,t_uint64 bindingExtent,t_uint64 registry,t_uint64 registrySize,t_uint64 proofs,t_uint64 proofExtent,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 workExtent) -> t_uint64
+    func TemporalTypedProveModuleBindingsCore(t_uint64 modules,t_uint64 moduleExtent,t_uint64 count,t_uint64 bindings,t_uint64 bindingExtent,t_uint64 registry,t_uint64 registrySize,t_uint64 proofs,t_uint64 proofExtent,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 workExtent) -> t_uint64
     {
         local
         {
@@ -386,5 +386,85 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
             ++m;
         end;
         return 1;
+    }
+
+    // Distinguish an independently rebuilt structural map (1) from a
+    // completed semantic proof (2). Any failed proof invalidates the map.
+    // These are private scratch states, NOT authenticated receipts.
+    func TemporalTypedProveModuleBindings(t_uint64 modules,t_uint64 moduleExtent,t_uint64 count,t_uint64 bindings,t_uint64 bindingExtent,t_uint64 registry,t_uint64 registrySize,t_uint64 proofs,t_uint64 proofExtent,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 workExtent) -> t_uint64
+    {
+        if @bindings == 0 || @bindingExtent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@bindings, 0, 0);
+        if !TemporalTypedProveModuleBindingsCore(@modules, @moduleExtent, @count, @bindings, @bindingExtent, @registry, @registrySize, @proofs, @proofExtent, @flow, @flowExtent, @work, @workExtent);
+            call TemporalCellSet(@bindings, 0, 0);
+            return 0;
+        end;
+        call TemporalCellSet(@bindings, 0, 2);
+        return 1;
+    }
+
+    // Only the private, unchanged directory and site/effect tables from a
+    // successful proof may enter this resolver. Output is (module ordinal,
+    // local function index). The scheduler must supply the actual active
+    // frame's module/function/PC, not a guest-selected external target.
+    // No persistent residence ID or execution authority is assigned here.
+    func TemporalTypedResolveResidentCall(t_uint64 modules,t_uint64 count,t_uint64 bindings,t_uint64 proofs,t_uint64 callerModule,t_uint64 callerFunction,t_uint64 pc,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 caller 0 t_uint64 functions 0 t_uint64 bytes 0 t_uint64 length 0
+            t_uint64 sites 0 t_uint64 offset 0 t_uint64 target 0 t_uint64 contracts 0
+            t_uint64 lo 0 t_uint64 hi 0 t_uint64 mid 0 t_uint64 row 0
+            t_uint64 moduleIndex 0 t_uint64 stub 0
+        }
+        if @modules == 0 || @bindings == 0 || @proofs == 0 || @output == 0 || @extent < 2 || @count == 0 || @count > 256 || @callerModule >= @count;
+            return 0;
+        end;
+        if TemporalCellGet(@bindings, 0) != 2;
+            return 0;
+        end;
+        caller = TemporalTypedModuleLinkRow(@modules, @callerModule);
+        functions = TemporalCellGet(@caller, 6);
+        bytes = TemporalCellGet(@caller, 2);
+        length = TemporalCellGet(@caller, 3);
+        contracts = TemporalCellGet(@caller, 8);
+        sites = TemporalCellGet(TemporalTypedModuleProofRow(@proofs, @callerModule), 0);
+        if @callerFunction >= TemporalCellGet(@functions, 0) || TemporalTypedModuleStub(@contracts, TemporalCellGet(@contracts, 1), @callerFunction);
+            return 0;
+        end;
+        offset = TemporalTypedSite(@functions, @sites, @callerFunction, @pc);
+        if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != 96;
+            return 0;
+        end;
+        target = TemporalReadU32(@bytes, @offset + 1);
+        if @target >= TemporalCellGet(@functions, 0);
+            return 0;
+        end;
+        if !TemporalTypedModuleStub(@contracts, TemporalCellGet(@contracts, 1), @target);
+            call TemporalCellSet(@output, 0, @callerModule);
+            call TemporalCellSet(@output, 1, @target);
+            return 1;
+        end;
+        // The resolver emits rows ordered by caller module and stub.
+        hi = TemporalCellGet(@bindings, 1);
+        while @lo < @hi;
+            mid = @lo + (@hi - @lo) / 2;
+            row = TemporalTypedModuleBindingRow(@bindings, @mid);
+            moduleIndex = TemporalCellGet(@row, 0);
+            stub = TemporalCellGet(@row, 1);
+            if @moduleIndex == @callerModule && @stub == @target;
+                call TemporalCellSet(@output, 0, TemporalCellGet(@row, 2));
+                call TemporalCellSet(@output, 1, TemporalCellGet(@row, 3));
+                return 1;
+            end;
+            if @moduleIndex < @callerModule || (@moduleIndex == @callerModule && @stub < @target);
+                lo = @mid + 1;
+            else;
+                hi = @mid;
+            end;
+        end;
+        return 0;
     }
 }
