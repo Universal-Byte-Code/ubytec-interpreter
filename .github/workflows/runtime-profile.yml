@@ -70,6 +70,16 @@ jobs:
           dotnet exec "$app" regional-nop | tee artifacts/profile/regional-nop.csv
           grep -q '^paired_regional_virtual_summary,long-loop,' artifacts/profile/regional-nop.csv
           grep -q '^virtual_nop_coverage,' artifacts/profile/regional-nop.csv
+      - name: Measure certified public scalar regions end to end
+        if: matrix.workload == 'long-loop'
+        shell: bash
+        run: |
+          set -o pipefail
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          dotnet exec "$app" regional-scalar | tee artifacts/profile/regional-scalar.csv
+          grep -q '^virtual_scalar_coverage,' artifacts/profile/regional-scalar.csv
+          grep -q '^paired_regional_scalar_summary,scalar-region-loop,' artifacts/profile/regional-scalar.csv
+          grep -q '^paired_regional_scalar_summary,scalar-region-finite,' artifacts/profile/regional-scalar.csv
       - name: Probe experimental inline scalar backing
         if: matrix.workload == 'stack-shallow'
         shell: bash

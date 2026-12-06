@@ -200,6 +200,76 @@ public sealed class PortableTypedReferenceTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void VirtualScalarRegionsMatchEveryFuelCutAndPreciseTrap(bool trap)
+    {
+        var code = new List<PortableTypedInstruction> { Number(1) };
+        for (int i = 0; i < 32; ++i)
+        {
+            code.Add(Number(trap && i == 16 ? 0UL : 2UL));
+            code.Add(new(Op.Scalar, Opcode: trap && i == 16 ? (byte)0x23 : (byte)0x20));
+        }
+        code.Add(new(Op.Nop));
+        code.Add(new(Op.Return));
+        var function = new PortableTypedFunction([], 0, I(), code);
+        for (int fuel = 1; fuel <= code.Count + 1; ++fuel)
+        {
+            var reference = PortableTypedTemporal.Run([function], [0], fuel: fuel,
+                causalMode: PortableLiveCausalMode.Verify, specializeRegions: false);
+            using var expected = reference.Snapshot;
+            var optimized = PortableTypedTemporal.Run([function], [0], fuel: fuel,
+                causalMode: PortableLiveCausalMode.Adaptive, regionalScalarPublication: true);
+            using var actual = optimized.Snapshot;
+            Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+            Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+            Assert.True(PortableSnapshotResources.ReplayEquals(expected.Resources, actual.Resources));
+            Assert.Equal(expected.Round, actual.Round);
+            Assert.Equal(reference.Events.Count, optimized.Events.Count);
+            var a = reference.Results[0];
+            var b = optimized.Results[0];
+            Assert.Equal(a.Value, b.Value);
+            Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+            Assert.Equal(a.Fault?.GetType(), b.Fault?.GetType());
+            Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+            if (!trap && fuel == code.Count + 1)
+            {
+                Assert.Null(b.Fault);
+                Assert.Equal(65L, b.Value!.Value.Bits);
+                Assert.True(b.VirtualScalarInstructions >= 60);
+                Assert.True(b.VirtualScalarIntervals > 0);
+            }
+        }
+    }
+
+    [Fact]
+    public void ScalarRegionPublicationDoesNotActivateForParallelOrOracleModes()
+    {
+        var function = new PortableTypedFunction([], 0, I(),
+            [Number(2), Number(3), new(Op.Scalar, Opcode: 0x20),
+             Number(4), new(Op.Scalar, Opcode: 0x20), new(Op.Nop), new(Op.Return)]);
+        foreach (var (mode, participants, parallel) in new[]
+        {
+            (PortableLiveCausalMode.Verify, 1, false),
+            (PortableLiveCausalMode.Sparse, 1, false),
+            (PortableLiveCausalMode.Disabled, 1, false),
+            (PortableLiveCausalMode.Adaptive, 2, false),
+            (PortableLiveCausalMode.Adaptive, 2, true)
+        })
+        {
+            var run = PortableTypedTemporal.Run([function], Enumerable.Repeat(0, participants).ToArray(),
+                causalMode: mode, parallel: parallel, regionalScalarPublication: true);
+            using var snapshot = run.Snapshot;
+            Assert.All(run.Results, result =>
+            {
+                Assert.Null(result.Fault);
+                Assert.Equal(9L, result.Value!.Value.Bits);
+                Assert.Equal(0L, result.VirtualScalarInstructions);
+            });
+        }
+    }
+
     [Fact]
     public void ExclusiveNopIntervalsAreOptInAndDoNotCrossOtherParticipants()
     {

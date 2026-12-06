@@ -8,6 +8,34 @@ using Op = Ubytec.Language.Portable.PortableTypedOperation;
 using Outcome = Ubytec.Language.Operations.RuntimeExecutionSession.Outcome<Ubytec.Language.Portable.PortableTypedTemporalResult>;
 using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 
+if (args is ["regional-scalar"])
+{
+    var scalar = RegionalScalarLoop(new ProfileOptions("adaptive"));
+    var virtualized = RegionalScalarLoop(new ProfileOptions("regional-scalar-virtual"));
+    var run = virtualized();
+    using (var snapshot = run.Snapshot)
+    {
+        Check(run, null, 1);
+        var result = run.Results[0];
+        if (result.VirtualScalarIntervals == 0 || result.VirtualScalarInstructions < 30000)
+            throw new InvalidDataException("Virtual scalar path was not exercised.");
+        Console.WriteLine($"virtual_scalar_coverage,{run.Events.Count},{result.VirtualScalarIntervals},{result.VirtualScalarInstructions}");
+    }
+    RunPairedWorkloads("scalar-region-loop", null, 1, "paired_regional_scalar", 24, [scalar, virtualized]);
+
+    var baselineFinite = RegionalScalarFinite(new ProfileOptions("adaptive"));
+    var candidateFinite = RegionalScalarFinite(new ProfileOptions("regional-scalar-virtual"));
+    var finite = candidateFinite();
+    using (var snapshot = finite.Snapshot)
+    {
+        Check(finite, 257, 1);
+        if (finite.Results[0].VirtualScalarInstructions < 200)
+            throw new InvalidDataException("Finite scalar workload did not use virtual regions.");
+    }
+    RunPairedWorkloads("scalar-region-finite", 257, 1, "paired_regional_scalar", 24, [baselineFinite, candidateFinite]);
+    return;
+}
+
 if (args is ["regional-nop"])
 {
     var scalar = Workload("long-loop", new ProfileOptions("adaptive"));
@@ -257,7 +285,37 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         inlineOperandStack: options.Name is "inline-operand-stack" or "inline-operand-stack-legacy",
         inlineMaterializationElision: options.Name != "inline-operand-stack-legacy",
         regionalNopExecution: options.Name == "regional-nop-rounds",
-        regionalNopPublication: options.Name == "regional-nop-virtual");
+        regionalNopPublication: options.Name == "regional-nop-virtual",
+        regionalScalarPublication: options.Name == "regional-scalar-virtual");
+
+static Func<Outcome> RegionalScalarLoop(ProfileOptions options)
+{
+    var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0);
+    var code = new List<PortableTypedInstruction> { new(Op.Push, LiteralType: type, LiteralBits: 1) };
+    for (int i = 0; i < 48; ++i)
+    {
+        code.Add(new(Op.Push, LiteralType: type, LiteralBits: 2));
+        code.Add(new(Op.Scalar, Opcode: 0x20));
+    }
+    code.Add(new(Op.Jump, 1));
+    PortableTypedFunction[] functions = [new([], 0, type, code)];
+    return () => Execute(functions, [0], 32768, false, options);
+}
+
+static Func<Outcome> RegionalScalarFinite(ProfileOptions options)
+{
+    var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0);
+    var code = new List<PortableTypedInstruction> { new(Op.Push, LiteralType: type, LiteralBits: 1) };
+    for (int i = 0; i < 128; ++i)
+    {
+        code.Add(new(Op.Push, LiteralType: type, LiteralBits: 2));
+        code.Add(new(Op.Scalar, Opcode: 0x20));
+    }
+    code.Add(new(Op.Nop));
+    code.Add(new(Op.Return));
+    PortableTypedFunction[] functions = [new([], 0, type, code)];
+    return () => Execute(functions, [0], 512, false, options);
+}
 
 static Func<Outcome> LongLoop(ProfileOptions options)
 {

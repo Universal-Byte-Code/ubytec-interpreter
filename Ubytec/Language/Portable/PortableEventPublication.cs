@@ -957,7 +957,8 @@ internal class PortableDeferredInstructionSegment
 // The uniform NOP representation needs no reference to a resident table.
 internal sealed class PortableDeferredNopSegment(int start, int count, PortableRuntimeEventId first,
     ulong logical, ulong round, PortableTypedActivationSite activation, int firstPc)
-    : PortableDeferredInstructionSegment(start, count, first, logical, round, activation, firstPc, default);
+    : PortableDeferredInstructionSegment(start, count, first, logical, round, activation, firstPc, default)
+{ }
 
 internal readonly struct PortableAdmittedOrder
 {
