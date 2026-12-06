@@ -4705,6 +4705,223 @@ public sealed partial class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    internal static void MeasureNativeVirtualPairScheduler(Action<string> output)
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        PortableTypedInstruction Push(ulong value) => new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: value);
+        PortableTypedInstruction Scalar(byte opcode) => new(PortableTypedOperation.Scalar, Opcode: opcode);
+        PortableTypedInstruction Stack(byte opcode) => new(PortableTypedOperation.Stack, Opcode: opcode);
+        var root = new PortableTypedFunction([], 0, integer,
+            [Push(ulong.MaxValue), Push(17), Stack(0x14), Push(33),
+             Scalar(0x22), Stack(0x16), Scalar(0x20), Stack(0x14),
+             Scalar(0x25), new(PortableTypedOperation.Jump, 2)]);
+        var medium = new PortableTypedProcessMedium("M", [new("Value", 73)], []);
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(-1, [root],
+            Topology: new PortableTypedProcessTopology([new("Root", 0)], [], [medium])));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(64),
+                functions = Alloc(19), topology = Alloc(5), header = Alloc(6), names = Alloc(2304),
+                locations = Alloc(3), grants = Alloc(1), authorities = Alloc(1), relations = Alloc(1),
+                designations = Alloc(1), table = Alloc(11), dynamicTable = Alloc(20), queue = Alloc(1),
+                sites = Alloc(32), pool = Alloc(512), scratch = Alloc(128), flow = Alloc(1024),
+                work = Alloc(4), origins = Alloc(1024), effects = Alloc(8), digest = Alloc(4),
+                hashScratch = Alloc(352), receipt = Alloc(18), run = Alloc(11),
+                frames = Alloc(13), arena = Alloc(28), ledger = Alloc(18), operands = Alloc(1028);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
+            long Invoke(string name, params string[] args)
+            {
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
+            }
+            long Admit() => Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
+                Address(hashScratch), "352", Address(types), "64", Address(functions), "19",
+                Address(topology), "5", Address(header), Address(names), "2304", Address(locations), "3",
+                Address(grants), "0", Address(authorities), "0", Address(relations), "0", Address(designations), "0",
+                Address(trusted), binding.Length.ToString(), Address(table), "11", Address(dynamicTable), "20",
+                Address(queue), "1", "1", "1", "1", Address(sites), "32", Address(pool), "512", "32",
+                Address(scratch), "128", Address(work), "4", Address(flow), "1024", Address(origins), "1024",
+                Address(effects), "8", Address(receipt), "18");
+            long Prepare() => Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
+                "2", "4", "2", Address(frames), "13", Address(arena), "28", Address(ledger), "18", Address(operands), "1028");
+            const int materialCells = 128 * 39, ownerCells = 871, arenaCells = 4096;
+            nint control = Alloc(20), state = Alloc(11), scalarQueue = Alloc(12), effect = Alloc(24),
+                window = Alloc(materialCells), owner = Alloc(ownerCells), causalArena = Alloc(arenaCells),
+                causalScratch = Alloc(512), segment = Alloc(14), request = Alloc(12), durable = Alloc(12),
+                providerScratch = Alloc(44);
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+            int Entry(string name) => runtime.AuthorityEntries["TemporalTyped" + name];
+            ulong Native(int entry, ulong[] args) => runtime.Image.Invoke(entry, args.AsSpan());
+            int scalarEntry = Entry("ScheduleMediumPaged"), pairEntry = Entry("MediumExecuteAffinePairCycle"),
+                virtualEntry = Entry("ScheduleMediumPagedVirtual"), resolveEntry = Entry("MediumPagedResolve"),
+                catchEntry = Entry("MediumPagedCausalCatchUp"), virtualCatchEntry = Entry("MediumVirtualCausalCatchUp"),
+                ackEntry = Entry("MediumPagedAcknowledge"), virtualAckEntry = Entry("MediumVirtualAcknowledge"),
+                prepareEntry = Entry("JournalProviderVirtualPrepare"), providerAckEntry = Entry("JournalProviderVirtualAcknowledge");
+            ulong[] scalar = [Addr(run), 0, Addr(state), 11, Addr(scalarQueue), 12, 1, Addr(effect), 24,
+                Addr(window), materialCells, Addr(control), 20];
+            ulong[] pair = [Addr(control), 20, 0, 128, Addr(window), materialCells];
+            ulong[] virt = [Addr(run), 0, Addr(state), 11, Addr(scalarQueue), 12, 1, Addr(effect), 24,
+                Addr(window), 234, Addr(control), 20, 0, Addr(owner), ownerCells, Addr(causalArena), arenaCells];
+            ulong[] resolve = [Addr(control), 20, Addr(window), 0, 0, 0, 0];
+            ulong[] catchUp = [Addr(control), 20, Addr(owner), ownerCells, Addr(causalArena), arenaCells,
+                Addr(causalScratch), 512, 0];
+            ulong[] virtualCatch = [Addr(control), 20, Addr(owner), ownerCells, Addr(causalArena), arenaCells];
+            ulong[] ack = [Addr(control), 20, 0];
+            ulong[] prepare = [Addr(control), 20, Addr(segment), 14, Addr(request), 12, Addr(providerScratch), 352];
+            ulong[] providerAck = [Addr(control), 20, Addr(segment), 14, Addr(request), 12,
+                Addr(durable), 12, Addr(providerScratch), 352];
+            var prefixRows = new long[3 * 39];
+            void Start(int turns)
+            {
+                Assert.Equal(1L, Admit()); Assert.Equal(1L, Prepare());
+                Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
+                Assert.Equal(1L, Invoke("TemporalTypedMediumCausalCompactIntervalInit",
+                    Address(owner), ownerCells.ToString(), Address(causalArena), arenaCells.ToString(), "1", "3"));
+                scalar[1] = virt[1] = (ulong)turns + 2;
+                virt[13] = (ulong)turns;
+                for (int i = 0; i < 3; i++)
+                {
+                    ulong status = Native(scalarEntry, scalar);
+                    if (i != 0)
+                    {
+                        Assert.Equal(4UL, status);
+                        status = Native(resolveEntry, resolve);
+                    }
+                    Assert.Equal(5UL, status);
+                    Marshal.Copy(window, prefixRows, i * 39, 39);
+                    Assert.Equal(1UL, Native(catchEntry, catchUp));
+                    ack[2] = (ulong)i + 1;
+                    Assert.Equal(1UL, Native(ackEntry, ack));
+                }
+            }
+            double Ns(long start) => System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+            output("native-pair-region,turns,mode,sample,total_ns,ns_per_turn,windows,output_bytes,causal_live_bytes");
+            output("native-pair-persistence,turns,sample,schedule_ns,causal_ns,seal_hash_ns,host_publish_ns,receipt_ack_ns,segment_bytes");
+            output("managed-pair-workload,turns,sample,total_ns,logical_events,allocated_bytes,covered_instructions");
+            foreach (int turns in new[] { 128, 1024, 10_000, 100_000, 999_992 })
+            {
+                ulong x = ulong.MaxValue, y = 17;
+                for (int i = 0; i < turns / 8; i++) (x, y) = (unchecked(33 * x + y), unchecked(y + 1));
+                void CheckState()
+                {
+                    Assert.Equal(x, Read(operands, 66)); Assert.Equal(y, Read(operands, 67));
+                    Assert.Equal(2UL, Read(frames, 7)); Assert.Equal(2UL, Read(frames, 8));
+                    Assert.Equal(0UL, Read(state, 1));
+                    Assert.Equal((ulong)turns + 3, Read(owner, 2));
+                    Assert.Equal(1UL, Read(owner, 866));
+                }
+                // Rotate order, warm each path, report uninstrumented totals.
+                for (int sample = -1; sample < 5; sample++)
+                for (int variant = 0; variant < 2; variant++)
+                {
+                    bool useVirtual = (variant + sample + 1) % 2 == 1;
+                    Start(turns);
+                    ulong current = 3, windows = 0, outputBytes = 0;
+                    long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                    while (current < (ulong)turns + 3)
+                    {
+                        pair[2] = current;
+                        ulong status = useVirtual ? Native(virtualEntry, virt) : Native(pairEntry, pair);
+                        if (status != (useVirtual ? 6UL : 5UL))
+                            throw new InvalidOperationException($"Pair scheduler rejected {turns}/{useVirtual}/{current}: {status}");
+                        ulong next = Read(control, 1), count = Read(control, 18);
+                        if (next <= current || next > (ulong)turns + 3 || next - current != count)
+                            throw new InvalidOperationException("Invalid pair region frontier.");
+                        if (Native(useVirtual ? virtualCatchEntry : catchEntry, useVirtual ? virtualCatch : catchUp) != 1)
+                            throw new InvalidOperationException("Pair causal publication failed.");
+                        ack[2] = next;
+                        if (Native(useVirtual ? virtualAckEntry : ackEntry, ack) != 1)
+                            throw new InvalidOperationException("Pair acknowledgement failed.");
+                        windows++; outputBytes += useVirtual ? 64UL : count * 312;
+                        current = next;
+                    }
+                    double elapsed = Ns(start);
+                    CheckState();
+                    if (useVirtual) Assert.Equal(1UL, windows);
+                    if (sample >= 0)
+                        output(FormattableString.Invariant($"native-pair-region,{turns},{(useVirtual ? "virtual" : "materialized")},{sample},{elapsed:F1},{elapsed / turns:F3},{windows},{outputBytes},{(871UL + Read(causalArena, 1)) * 8}"));
+                }
+
+                // Separate real file-backed publication phase. Setup and
+                // prefix publication excluded; SHA and receipt included.
+                for (int sample = -1; sample < 5; sample++)
+                {
+                    Start(turns);
+                    string directory = Directory.CreateTempSubdirectory("ubytec-pair-bench-").FullName;
+                    try
+                    {
+                        var store = new FileJournalBlockStore(Path.Combine(directory, "blocks"), JournalStorageAccess.Buffered);
+                        using var heads = new FileJournalHeadStore(Path.Combine(directory, "heads"), store,
+                            Guid.NewGuid(), 39, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                        using var prefix = new PublicJournalSegment(directory, JournalStorageAccess.Buffered, 39, 128, 1);
+                        for (int i = 0; i < 3; i++)
+                            Assert.True(prefix.TryAppend(prefixRows.Skip(i * 39).Take(39).Select(v => unchecked((ulong)v)).ToArray()));
+                        var predecessor = heads.Append(heads.Create(), 1, 3, prefix.Seal());
+                        var image = new byte[112]; var words = new long[12];
+                        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                        ulong status = Native(virtualEntry, virt);
+                        double scheduleNs = Ns(start);
+                        Assert.Equal(6UL, status);
+                        start = System.Diagnostics.Stopwatch.GetTimestamp();
+                        ulong projected = Native(virtualCatchEntry, virtualCatch);
+                        double causalNs = Ns(start);
+                        Assert.Equal(1UL, projected);
+                        start = System.Diagnostics.Stopwatch.GetTimestamp();
+                        ulong prepared = Native(prepareEntry, prepare);
+                        double sealNs = Ns(start);
+                        Assert.Equal(1UL, prepared);
+                        Marshal.Copy(segment, image, 0, image.Length); Marshal.Copy(request, words, 0, 12);
+                        start = System.Diagnostics.Stopwatch.GetTimestamp();
+                        var published = NativePublicJournalProvider.Publish(heads, predecessor, image, words);
+                        double hostNs = Ns(start);
+                        Marshal.Copy(published.Receipt, 0, durable, 12);
+                        start = System.Diagnostics.Stopwatch.GetTimestamp();
+                        ulong accepted = Native(providerAckEntry, providerAck);
+                        double ackNs = Ns(start);
+                        Assert.Equal(1UL, accepted);
+                        Assert.Equal((ulong)turns + 3, published.Checkpoint.LastOrdinal);
+                        CheckState();
+                        if (sample >= 0)
+                            output(FormattableString.Invariant($"native-pair-persistence,{turns},{sample},{scheduleNs:F1},{causalNs:F1},{sealNs:F1},{hostNs:F1},{ackNs:F1},112"));
+                    }
+                    finally { Directory.Delete(directory, recursive: true); }
+                }
+
+                // Managed reference: same instruction stream and fuel.
+                // Includes admission, lifecycle and snapshot creation,
+                // unlike the native region-only measurement; no disk.
+                // Keep the large managed workload bounded independently.
+                if (turns <= 100_000)
+                for (int sample = -1; sample < 5; sample++)
+                {
+                    long allocated = GC.GetAllocatedBytesForCurrentThread();
+                    long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var managed = PortableTypedTemporal.Run(new[] { root }, new[] { 0 }, fuel: turns + 2,
+                        parallel: false, causalMode: PortableLiveCausalMode.Adaptive,
+                        regionalScalarPublication: true, regionalCertificates: true,
+                        regionalAffine: true, regionalAffineCycles: true, regionalAffinePairs: true);
+                    double elapsed = Ns(start);
+                    long bytesAllocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+                    using var snapshot = managed.Snapshot;
+                    var result = Assert.Single(managed.Results);
+                    Assert.Equal(0, result.RemainingFuel);
+                    Assert.IsType<InvalidDataException>(result.Fault);
+                    if (sample >= 0)
+                        output(FormattableString.Invariant($"managed-pair-workload,{turns},{sample},{elapsed:F1},{managed.Events.Count},{bytesAllocated},{result.AffinePairCycleInstructions}"));
+                }
+            }
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     [Fact]
     public void NativeCertifiedAffinePairCycleMatchesScalarJournalAtFuelAndWindowCuts()
     {

@@ -14,6 +14,7 @@ public sealed class PortableSelfHostedCausalHistoryBenchmarkTests(ITestOutputHel
             return;
         PortableSelfHostedTemporalTests.MeasureNativeHistoryProfiles(output.WriteLine);
         PortableSelfHostedTemporalTests.MeasureNativeAffineScheduler(output.WriteLine);
+        PortableSelfHostedTemporalTests.MeasureNativeVirtualPairScheduler(output.WriteLine);
     }
 }
 
