@@ -8543,6 +8543,74 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalTopologyPreparedMeetReusesSparseIntersectionsAcrossPlacements()
+    {
+        const int extent = 8192;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), catalog = Marshal.AllocHGlobal(34 * 8),
+            input = Marshal.AllocHGlobal(16 * 8), scratch = Marshal.AllocHGlobal(128 * 8),
+            prepared = Marshal.AllocHGlobal(91 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausal" + name], args.AsSpan());
+            ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+            void Write(int i, ulong value) => Marshal.WriteInt64(input, i * 8, unchecked((long)value));
+            ulong Append(ulong origin, ulong factor, ulong spacing, ulong value, bool dense = false)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    ulong first = origin + (dense ? 0UL : (ulong)i * spacing * factor);
+                    Write(i * 4, first);
+                    Write(i * 4 + 1, dense ? origin + 12 * factor : first);
+                    Write(i * 4 + 2, factor);
+                    Write(i * 4 + 3, value + (ulong)i);
+                }
+                ulong root = Invoke("TopologyMemoAppend", Addr(arena), extent, 0, Addr(input), 16, 4, Addr(catalog), 34, Addr(scratch), 128);
+                Assert.NotEqual(0UL, root);
+                return root;
+            }
+            ulong Prepare(ulong lhs, ulong rhs) =>
+                Invoke("TopologyMeetPrepare", Addr(arena), extent, lhs, rhs, Addr(prepared), 91);
+            ulong Meet(ulong lhs, ulong rhs, ulong d) =>
+                Invoke("TopologyMeetPreparedCounter", Addr(arena), extent, lhs, rhs, d, Addr(prepared), 91, Addr(scratch), 128);
+            ulong Counter(ulong root, ulong d) =>
+                Invoke("HierarchyCounter", Addr(arena), extent, root, d, Addr(scratch), 128);
+            void Check(ulong lhs, ulong rhs, ulong end)
+            {
+                for (ulong d = 0; d < end; d++)
+                    Assert.Equal(Math.Min(Counter(lhs, d), Counter(rhs, d)), Meet(lhs, rhs, d));
+            }
+            Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), extent));
+            Assert.Equal(1UL, Invoke("TopologyMemoInit", Addr(catalog), 34));
+            ulong lhs = Append(100, 1, 4, 10), rhs = Append(100, 1, 6, 20);
+            ulong used = Invoke("HierarchyUsed", Addr(arena), extent);
+            Assert.Equal(1UL, Prepare(lhs, rhs));
+            Assert.Equal(2UL, Read(prepared, 7));
+            Assert.Equal(used, Invoke("HierarchyUsed", Addr(arena), extent));
+            Check(lhs, rhs, 125);
+            ulong a = Append(1000, 7, 4, 30), b = Append(1000, 7, 6, 40);
+            Check(a, b, 1140);
+            Assert.Equal(30UL, Meet(a, b, 1000));
+            Assert.Equal(33UL, Meet(a, b, 1084));
+            ulong shifted = Append(101, 1, 6, 20);
+            Check(lhs, shifted, 125); // key mismatch uses fallback
+            Assert.Equal(1UL, Prepare(lhs, shifted));
+            Assert.Equal(0UL, Read(prepared, 7));
+            Check(lhs, shifted, 125);
+            ulong denseA = Append(0, 1, 1, 50, true), denseB = Append(0, 1, 1, 60, true);
+            Assert.Equal(2UL, Prepare(denseA, denseB));
+            Check(denseA, denseB, 20);
+            Assert.Equal(53UL, Meet(denseA, denseB, 6));
+            Assert.Equal(1UL, Prepare(lhs, rhs));
+            Assert.Equal(1UL, Invoke("TopologyMemoInit", Addr(catalog), 34));
+            Check(lhs, rhs, 125);
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(catalog); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); Marshal.FreeHGlobal(prepared); }
+    }
+
+    [Fact]
     public void NativeCausalHierarchyMeetSharesAlignedDagGeometryAndPreservesIndependentMaxima()
     {
         const int extent = 8192;

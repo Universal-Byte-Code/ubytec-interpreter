@@ -889,3 +889,23 @@ The test exercises cross-child maxima, aligned and shifted DAGs,
 mixed forests, bounded fallback, empty/self meet and index reset.
 This is a point-query kernel, not materialized meet, general comparison
 or generated native TJIT code. CI pending.
+
+## SH-C2d3b: reusable sparse finite-intersection meet plans
+
+An explicit 91-cell owner-issued prepared plan compiles the CRT
+intersections of two memoized single-leaf roots in a common normalized
+coordinate system. The key consists of immutable plan offsets and
+relative affine placements, not absolute anchors or causal counters.
+A plan can therefore be reused across common translations/scalings
+and new counter bindings. The intersection list stores geometry and
+two canonical slots per row; the query computes max of the pairwise
+minima of all matching intersections. This is equivalent to min of
+the independent maxima by distributivity. Compilation stops and
+records dense fallback if hits exceed half the combined input rows.
+An empty intersection plan is a positive geometric certificate.
+Mismatched or dense keys use ordinary exact meet. No arena allocation
+or dependence on the catalog lifetime. Tests exercise sparse reuse,
+different values, key mismatch, empty and dense plans and reset.
+The prepared buffer is private to the same arena lifetime. This
+stage covers memoized leaf pairs, not arbitrary DAG-pair compilation
+or adaptive promotion. CI pending.

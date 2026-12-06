@@ -575,4 +575,186 @@ module (name:"temporal_typed_causal_topology_memo",version:"0.1",author:"Ubytec"
         end
         return @rightMax
     }
+
+    // Common positive affine scale of two occurrence placements.
+    // Singleton hull zero imposes no stride constraint.
+    func TemporalTypedCausalTopologyMeetScale(t_uint64 arena,t_uint64 lhs,t_uint64 rhs) -> t_uint64
+    {
+        local
+        {
+            t_uint64 a 0 t_uint64 b 0 t_uint64 delta 0 t_uint64 step 0
+        }
+        a = TemporalCellGet(@arena, @lhs + 2)
+        b = TemporalCellGet(@arena, @rhs + 2)
+        if @a >= @b
+            delta = @a - @b
+        else
+            delta = @b - @a
+        end
+        step = TemporalTypedCausalHierarchyGcd(TemporalTypedCausalHierarchyGcd(TemporalCellGet(@arena, @lhs + 5), TemporalCellGet(@arena, @rhs + 5)), @delta)
+        if @step == 0
+            return 1
+        end
+        return @step
+    }
+
+    func TemporalTypedCausalTopologyMeetAnchor(t_uint64 arena,t_uint64 lhs,t_uint64 rhs) -> t_uint64
+    {
+        t_uint64 a = TemporalCellGet(@arena, @lhs + 2)
+        t_uint64 b = TemporalCellGet(@arena, @rhs + 2)
+        if @a < @b
+            return @a
+        end
+        return @b
+    }
+
+    func TemporalTypedCausalTopologyMeetRelativeScale(t_uint64 arena,t_uint64 tree,t_uint64 step) -> t_uint64
+    {
+        t_uint64 hull = TemporalCellGet(@arena, @tree + 5)
+        if @hull == 0
+            return 1
+        end
+        return @hull / @step
+    }
+
+    // Private caller-owned 91-cell prepared plan:
+    // status, two immutable leaf plan offsets, two relative anchors,
+    // two relative scales, intersection count; sixteen five-cell
+    // intersection rows (first,last,step,leftSlot,rightSlot);
+    // final three cells are compile-only CRT workspace.
+    // Status 1 sparse (including empty), 2 dense fallback.
+    // Only geometry and canonical slots are stored, never counters.
+    func TemporalTypedCausalTopologyMeetPrepare(t_uint64 arena,t_uint64 extent,t_uint64 lhs,t_uint64 rhs,t_uint64 prepared,t_uint64 preparedExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 used 0 t_uint64 leftTree 0 t_uint64 rightTree 0
+            t_uint64 anchor 0 t_uint64 step 0 t_uint64 leftPlan 0 t_uint64 rightPlan 0
+            t_uint64 leftAnchor 0 t_uint64 rightAnchor 0 t_uint64 leftScale 0 t_uint64 rightScale 0
+            t_uint64 leftCount 0 t_uint64 rightCount 0 t_uint64 limit 0 t_uint64 count 0
+            t_uint64 i 0 t_uint64 j 0 t_uint64 aFirst 0 t_uint64 aLast 0 t_uint64 aStep 0
+            t_uint64 bFirst 0 t_uint64 bLast 0 t_uint64 bStep 0 t_uint64 work 0
+        }
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
+        if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @lhs) || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @rhs) || @preparedExtent < 91 || !TemporalTypedVectorExtent(@prepared, @preparedExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @prepared, @preparedExtent)
+            return 0
+        end
+        call TemporalCellSet(@prepared, 0, 0)
+        if @lhs == 0 || @rhs == 0 || TemporalCellGet(@arena, @lhs + 2) != 0 || TemporalCellGet(@arena, @rhs + 2) != 0
+            return 0
+        end
+        leftTree = TemporalCellGet(@arena, @lhs + 1)
+        rightTree = TemporalCellGet(@arena, @rhs + 1)
+        if TemporalCellGet(@arena, @leftTree) != 5 || TemporalCellGet(@arena, @rightTree) != 5
+            return 0
+        end
+        anchor = TemporalTypedCausalTopologyMeetAnchor(@arena, @leftTree, @rightTree)
+        step = TemporalTypedCausalTopologyMeetScale(@arena, @leftTree, @rightTree)
+        leftPlan = TemporalCellGet(@arena, @leftTree + 7)
+        rightPlan = TemporalCellGet(@arena, @rightTree + 7)
+        leftAnchor = (TemporalCellGet(@arena, @leftTree + 2) - @anchor) / @step
+        rightAnchor = (TemporalCellGet(@arena, @rightTree + 2) - @anchor) / @step
+        leftScale = TemporalTypedCausalTopologyMeetRelativeScale(@arena, @leftTree, @step)
+        rightScale = TemporalTypedCausalTopologyMeetRelativeScale(@arena, @rightTree, @step)
+        leftCount = TemporalCellGet(@arena, @leftPlan)
+        rightCount = TemporalCellGet(@arena, @rightPlan)
+        limit = (@leftCount + @rightCount) / 2
+        call TemporalCellSet(@prepared, 1, @leftPlan)
+        call TemporalCellSet(@prepared, 2, @rightPlan)
+        call TemporalCellSet(@prepared, 3, @leftAnchor)
+        call TemporalCellSet(@prepared, 4, @rightAnchor)
+        call TemporalCellSet(@prepared, 5, @leftScale)
+        call TemporalCellSet(@prepared, 6, @rightScale)
+        call TemporalCellSet(@prepared, 7, 0)
+        work = TemporalCellAddress(@prepared, 88)
+        while @i < @leftCount
+            aFirst = @leftAnchor + TemporalCellGet(@arena, @leftPlan + 1 + @i * 3) * @leftScale
+            aLast = @leftAnchor + TemporalCellGet(@arena, @leftPlan + 2 + @i * 3) * @leftScale
+            aStep = 1
+            if @aFirst != @aLast
+                aStep = TemporalCellGet(@arena, @leftPlan + 3 + @i * 3) * @leftScale
+            end
+            j = 0
+            while @j < @rightCount
+                bFirst = @rightAnchor + TemporalCellGet(@arena, @rightPlan + 1 + @j * 3) * @rightScale
+                bLast = @rightAnchor + TemporalCellGet(@arena, @rightPlan + 2 + @j * 3) * @rightScale
+                bStep = 1
+                if @bFirst != @bLast
+                    bStep = TemporalCellGet(@arena, @rightPlan + 3 + @j * 3) * @rightScale
+                end
+                if TemporalTypedCausalCollectiveIntersect(@aFirst, @aLast, @aStep, @bFirst, @bLast, @bStep, @work)
+                    if @count == @limit
+                        call TemporalCellSet(@prepared, 0, 2)
+                        return 2
+                    end
+                    call TemporalCellSet(@prepared, 8 + @count * 5, TemporalCellGet(@work, 0))
+                    call TemporalCellSet(@prepared, 9 + @count * 5, TemporalCellGet(@work, 1))
+                    call TemporalCellSet(@prepared, 10 + @count * 5, TemporalCellGet(@work, 2))
+                    call TemporalCellSet(@prepared, 11 + @count * 5, @i)
+                    call TemporalCellSet(@prepared, 12 + @count * 5, @j)
+                    ++count
+                end
+                ++j
+            end
+            ++i
+        end
+        call TemporalCellSet(@prepared, 7, @count)
+        call TemporalCellSet(@prepared, 0, 1)
+        return 1
+    }
+
+    // Same geometry identities and relative placements establish reuse
+    // under arbitrary common translation and positive scaling. A stale
+    // or dense plan falls back to the exact ordinary point meet.
+    func TemporalTypedCausalTopologyMeetPreparedCounter(t_uint64 arena,t_uint64 extent,t_uint64 lhs,t_uint64 rhs,t_uint64 dimension,t_uint64 prepared,t_uint64 preparedExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 used 0 t_uint64 leftTree 0 t_uint64 rightTree 0
+            t_uint64 anchor 0 t_uint64 step 0 t_uint64 coordinate 0
+            t_uint64 count 0 t_uint64 i 0 t_uint64 first 0 t_uint64 value 0
+            t_uint64 other 0 t_uint64 known 0
+        }
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
+        if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @lhs) || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @rhs)
+            return 0
+        end
+        if @preparedExtent < 91 || !TemporalTypedVectorExtent(@prepared, @preparedExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @prepared, @preparedExtent) || !TemporalTypedJournalDisjoint(@prepared, @preparedExtent, @scratch, @scratchExtent)
+            return TemporalTypedCausalHierarchyMeetCounter(@arena, @extent, @lhs, @rhs, @dimension, @scratch, @scratchExtent)
+        end
+        if TemporalCellGet(@prepared, 0) != 1 || @lhs == 0 || @rhs == 0 || TemporalCellGet(@arena, @lhs + 2) != 0 || TemporalCellGet(@arena, @rhs + 2) != 0
+            return TemporalTypedCausalHierarchyMeetCounter(@arena, @extent, @lhs, @rhs, @dimension, @scratch, @scratchExtent)
+        end
+        leftTree = TemporalCellGet(@arena, @lhs + 1)
+        rightTree = TemporalCellGet(@arena, @rhs + 1)
+        if TemporalCellGet(@arena, @leftTree) != 5 || TemporalCellGet(@arena, @rightTree) != 5 || TemporalCellGet(@arena, @leftTree + 7) != TemporalCellGet(@prepared, 1) || TemporalCellGet(@arena, @rightTree + 7) != TemporalCellGet(@prepared, 2)
+            return TemporalTypedCausalHierarchyMeetCounter(@arena, @extent, @lhs, @rhs, @dimension, @scratch, @scratchExtent)
+        end
+        anchor = TemporalTypedCausalTopologyMeetAnchor(@arena, @leftTree, @rightTree)
+        step = TemporalTypedCausalTopologyMeetScale(@arena, @leftTree, @rightTree)
+        if (TemporalCellGet(@arena, @leftTree + 2) - @anchor) / @step != TemporalCellGet(@prepared, 3) || (TemporalCellGet(@arena, @rightTree + 2) - @anchor) / @step != TemporalCellGet(@prepared, 4) || TemporalTypedCausalTopologyMeetRelativeScale(@arena, @leftTree, @step) != TemporalCellGet(@prepared, 5) || TemporalTypedCausalTopologyMeetRelativeScale(@arena, @rightTree, @step) != TemporalCellGet(@prepared, 6)
+            return TemporalTypedCausalHierarchyMeetCounter(@arena, @extent, @lhs, @rhs, @dimension, @scratch, @scratchExtent)
+        end
+        if @dimension < @anchor || (@dimension - @anchor) % @step != 0
+            return 0
+        end
+        coordinate = (@dimension - @anchor) / @step
+        count = TemporalCellGet(@prepared, 7)
+        if @count > 16
+            return TemporalTypedCausalHierarchyMeetCounter(@arena, @extent, @lhs, @rhs, @dimension, @scratch, @scratchExtent)
+        end
+        while @i < @count
+            value = TemporalCellGet(@arena, @leftTree + 10 + TemporalCellGet(@prepared, 11 + @i * 5))
+            other = TemporalCellGet(@arena, @rightTree + 10 + TemporalCellGet(@prepared, 12 + @i * 5))
+            if @other < @value
+                value = @other
+            end
+            first = TemporalCellGet(@prepared, 8 + @i * 5)
+            if @value > @known && @coordinate >= @first && @coordinate <= TemporalCellGet(@prepared, 9 + @i * 5) && (@coordinate - @first) % TemporalCellGet(@prepared, 10 + @i * 5) == 0
+                known = @value
+            end
+            ++i
+        end
+        return @known
+    }
 }
