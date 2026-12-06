@@ -138,4 +138,37 @@ module (name:"multiline", version:"0.1", author:"Ubytec")
         Assert.Equal(new[] { "Add", "Main", "Inline" },
             module.Functions.Select(function => function.Name));
     }
+
+    [Fact]
+    public void StrictStatementsIgnorePhysicalNewlines()
+    {
+        const string source = """
+module (name:"strict-multiline", version:"0.1", author:"Ubytec")
+{
+    func Main() -> t_uint64
+    {
+        t_uint64 value = 20
+            + 22;
+        value = @value + 1; return @value;
+    }
+
+    func Inline() -> t_uint64 => 20
+        + 22;
+}
+""";
+        var module = SourceCompiler.CompileSemantic(source, processImage: false,
+            requireStatementTerminators: true).Module;
+        Assert.Equal(new[] { "Main", "Inline" }, module.Functions.Select(f => f.Name));
+    }
+
+    [Theory]
+    [InlineData("func Main() -> t_uint64 { return 42 }")]
+    [InlineData("func Main() -> t_uint64 => 42")]
+    public void StrictStatementsRejectMissingSemicolon(string function)
+    {
+        string source = "module (name:\"strict-missing\", version:\"0.1\", author:\"Ubytec\")\n{\n" + function + "\n}";
+        var error = Assert.Throws<FormatException>(() =>
+            SourceCompiler.CompileSemantic(source, processImage: false, requireStatementTerminators: true));
+        Assert.Contains("Expected ';'", error.Message);
+    }
 }
