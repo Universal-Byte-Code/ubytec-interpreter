@@ -4576,6 +4576,55 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeAffinePairPowerMatchesManagedAndIndependentIteration()
+    {
+        var runtime = NativeRuntime.Value;
+        int entry = runtime.AuthorityEntries["TemporalTypedAffinePairPowerApply"];
+        nint output = Marshal.AllocHGlobal(16);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Read(int i) => unchecked((ulong)Marshal.ReadInt64(output, i * 8));
+            var random = new Random(55063);
+            var bytes = new byte[8];
+            ulong Next() { random.NextBytes(bytes); return BinaryPrimitives.ReadUInt64LittleEndian(bytes); }
+            ulong[] args = new ulong[11];
+            args[9] = Addr(output); args[10] = 2;
+            for (int trial = 0; trial < 96; trial++)
+            {
+                ulong a = Next(), b = Next(), c = Next(), d = Next(), e = Next(), f = Next();
+                if (trial % 4 == 0) { a = 0; b = 0; }
+                if (trial % 4 == 1) { a = 33; b = 1; c = 0; d = 0; e = 1; f = 1; }
+                ulong x = Next(), y = trial % 2 == 0 ? ulong.MaxValue : Next();
+                var map = new PortableAffinePair(new(a, b, c), new(d, e, f));
+                args[0] = a; args[1] = b; args[2] = c; args[3] = d; args[4] = e; args[5] = f;
+                args[6] = x; args[7] = y;
+                foreach (ulong n in new ulong[] { 0, 1, 2, 3, 7, 31, 64, 257, 1UL << 63, ulong.MaxValue })
+                {
+                    args[8] = n;
+                    Assert.Equal(1UL, runtime.Image.Invoke(entry, args.AsSpan()));
+                    var expected = map.Power(n).Apply(x, y);
+                    Assert.Equal(expected, (Read(0), Read(1)));
+                    if (n <= 257)
+                    {
+                        ulong ex = x, ey = y;
+                        for (ulong i = 0; i < n; i++)
+                            (ex, ey) = (unchecked(a * ex + b * ey + c), unchecked(d * ex + e * ey + f));
+                        Assert.Equal((ex, ey), expected);
+                    }
+                }
+            }
+            ulong first = Read(0), second = Read(1);
+            args[10] = 1;
+            Assert.Equal(0UL, runtime.Image.Invoke(entry, args.AsSpan()));
+            Assert.Equal((first, second), (Read(0), Read(1)));
+            args[9] = 0; args[10] = 2;
+            Assert.Equal(0UL, runtime.Image.Invoke(entry, args.AsSpan()));
+        }
+        finally { Marshal.FreeHGlobal(output); }
+    }
+
+    [Fact]
     public void NativeCertifiedAffineCycleMatchesScalarJournalAtFuelAndWindowCuts()
     {
         var integer = new PortableEntityTypeEntry(

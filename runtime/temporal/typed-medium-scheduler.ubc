@@ -1149,6 +1149,50 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
 
     // Whole root-scope affine cycles; bounded by the existing journal
     // window and external observation budget. No conditional exits.
+    // R6c value algebra only. The six coefficients are the two
+    // affine forms (a,b,c; d,e,f). Both outputs use the old inputs.
+    // No scheduler or authority admission is implied by this kernel.
+    func TemporalTypedAffinePairPowerApply(t_uint64 a,t_uint64 b,t_uint64 c,t_uint64 d,t_uint64 e,t_uint64 f,t_uint64 x,t_uint64 y,t_uint64 repetitions,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 nx 0 t_uint64 ny 0
+            t_uint64 aa 0 t_uint64 bb 0 t_uint64 cc 0
+            t_uint64 dd 0 t_uint64 ee 0 t_uint64 ff 0
+        }
+        if @extent != 2 || !TemporalTypedVectorExtent(@output, @extent)
+            return 0
+        end
+        // Applying successive powers directly to the vector avoids
+        // accumulating a second matrix. All arithmetic is mod 2^64.
+        while @repetitions != 0
+            if (@repetitions & 1) != 0
+                nx = @a * @x + @b * @y + @c
+                ny = @d * @x + @e * @y + @f
+                x = @nx
+                y = @ny
+            end
+            repetitions = @repetitions / 2
+            if @repetitions != 0
+                aa = @a * @a + @b * @d
+                bb = @a * @b + @b * @e
+                cc = @a * @c + @b * @f + @c
+                dd = @d * @a + @e * @d
+                ee = @d * @b + @e * @e
+                ff = @d * @c + @e * @f + @f
+                a = @aa
+                b = @bb
+                c = @cc
+                d = @dd
+                e = @ee
+                f = @ff
+            end
+        end
+        call TemporalCellSet(@output, 0, @x)
+        call TemporalCellSet(@output, 1, @y)
+        return 1
+    }
+
     func TemporalTypedMediumExecuteAffineCycle(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent) -> t_uint64
     {
         return TemporalTypedMediumExecuteLocalRegion(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 3)
