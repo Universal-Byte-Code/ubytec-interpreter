@@ -9,43 +9,43 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
     // Import rows: stub, module offset/size, symbol offset/size,
     // access offset, origin-count offset. Access count is stub arity.
     // Export rows follow imports: symbol offset/size, function.
-    func TemporalTypedModuleImportRow(t_uint64 contracts,t_uint64 index) -> t_uint64 => TemporalCellAddress(@contracts, 3 + @index * 7)
+    func TemporalTypedModuleImportRow(t_uint64 contracts,t_uint64 index) -> t_uint64 => TemporalCellAddress(@contracts, 3 + @index * 7);
 
-    func TemporalTypedModuleExportRow(t_uint64 contracts,t_uint64 importCount,t_uint64 index) -> t_uint64 => TemporalCellAddress(@contracts, 3 + @importCount * 7 + @index * 3)
+    func TemporalTypedModuleExportRow(t_uint64 contracts,t_uint64 importCount,t_uint64 index) -> t_uint64 => TemporalCellAddress(@contracts, 3 + @importCount * 7 + @index * 3);
 
     // Canonical import rows are sorted by strictly increasing stub index.
     func TemporalTypedModuleStub(t_uint64 contracts,t_uint64 count,t_uint64 target) -> t_uint64
     {
-        t_uint64 lo = 0
-        t_uint64 hi = @count
-        while @lo < @hi
-            t_uint64 mid = @lo + (@hi - @lo) / 2
-            t_uint64 actual = TemporalCellGet(TemporalTypedModuleImportRow(@contracts, @mid), 0)
-            if @actual == @target
-                return 1
-            end
-            if @actual < @target
-                lo = @mid + 1
-            else
-                hi = @mid
-            end
-        end
-        return 0
+        t_uint64 lo = 0;
+        t_uint64 hi = @count;
+        while @lo < @hi;
+            t_uint64 mid = @lo + (@hi - @lo) / 2;
+            t_uint64 actual = TemporalCellGet(TemporalTypedModuleImportRow(@contracts, @mid), 0);
+            if @actual == @target;
+                return 1;
+            end;
+            if @actual < @target;
+                lo = @mid + 1;
+            else;
+                hi = @mid;
+            end;
+        end;
+        return 0;
     }
 
     // Returns first byte after the name, or zero. Caller establishes
     // the containing wire extent before reading either length or bytes.
     func TemporalTypedModuleNameEnd(t_uint64 bytes,t_uint64 length,t_uint64 cursor) -> t_uint64
     {
-        if @cursor > @length || @length - @cursor < 4
-            return 0
-        end
-        t_uint64 size = TemporalReadU32(@bytes, @cursor)
-        cursor = @cursor + 4
-        if @size > @length - @cursor || !TemporalTypedProcessName(@bytes, @cursor, @size)
-            return 0
-        end
-        return @cursor + @size
+        if @cursor > @length || @length - @cursor < 4;
+            return 0;
+        end;
+        t_uint64 size = TemporalReadU32(@bytes, @cursor);
+        cursor = @cursor + 4;
+        if @size > @length - @cursor || !TemporalTypedProcessName(@bytes, @cursor, @size);
+            return 0;
+        end;
+        return @cursor + @size;
     }
 
     func TemporalTypedReadModuleContracts(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 contracts,t_uint64 contractExtent,t_uint64 trustedBinding,t_uint64 bindingSize) -> t_uint64
@@ -59,173 +59,173 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
             t_uint64 typeRow 0 t_uint64 resultIndex 0 t_uint64 originCount 0
             t_uint64 previousOffset 0 t_uint64 previousSize 0
         }
-        if @contracts == 0 || @contractExtent == 0
-            return 0
-        end
-        call TemporalCellSet(@contracts, 0, 0)
-        if @contractExtent < 3 || @bytes == 0 || @types == 0 || @functions == 0 || @functionExtent < 3 || @trustedBinding == 0 || @bindingSize == 0 || @bindingSize > 16777216
-            return 0
-        end
-        call TemporalCellSet(@functions, 0, 0)
+        if @contracts == 0 || @contractExtent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@contracts, 0, 0);
+        if @contractExtent < 3 || @bytes == 0 || @types == 0 || @functions == 0 || @functionExtent < 3 || @trustedBinding == 0 || @bindingSize == 0 || @bindingSize > 16777216;
+            return 0;
+        end;
+        call TemporalCellSet(@functions, 0, 0);
         // Profile 3 is conventional unowned v20 (entry or library).
         // Function parsing uses existing restricted domain invocation ABI.
-        if !TemporalTypedReadPrefixCore(@bytes, @length, @types, @typeExtent, 3)
-            return 0
-        end
-        count = TemporalCellGet(@types, 2)
-        if 3 + @count * 8 > @functionExtent
-            return 0
-        end
-        cursor = TemporalCellGet(@types, 4)
-        while @i < @count
-            row = TemporalTypedFunctionRow(@functions, @i)
-            cursor = TemporalTypedReadFunctionCore(@bytes, @length, @cursor, @types, @i, @row, @budget, 2)
-            if @cursor == 0
-                return 0
-            end
-            budget = @budget - TemporalCellGet(@row, 4)
-            ++i
-        end
-        if @length - @cursor < 4
-            return 0
-        end
-        importCount = TemporalReadU32(@bytes, @cursor)
-        cursor = @cursor + 4
-        if @importCount > @count || @importCount > (@contractExtent - 3) / 7
-            return 0
-        end
-        i = 0
-        while @i < @importCount
-            if @length - @cursor < 4
-                return 0
-            end
-            stub = TemporalReadU32(@bytes, @cursor)
-            cursor = @cursor + 4
-            if @stub >= @count || @stub == TemporalCellGet(@types, 1) || (@i != 0 && @stub <= @prior)
-                return 0
-            end
-            prior = @stub
-            fn = TemporalTypedFunctionRow(@functions, @stub)
-            arity = TemporalCellGet(@fn, 0)
-            if TemporalCellGet(@fn, 1) != @arity || TemporalCellGet(@fn, 4) != 1 || TemporalTypedIdentity(@bytes, @length, TemporalCellGet(@fn, 5), 20) != 0
-                return 0
-            end
-            row = TemporalTypedModuleImportRow(@contracts, @i)
-            call TemporalCellSet(@row, 0, @stub)
-            start = @cursor
-            cursor = TemporalTypedModuleNameEnd(@bytes, @length, @cursor)
-            if @cursor == 0
-                return 0
-            end
-            call TemporalCellSet(@row, 1, @start + 4)
-            call TemporalCellSet(@row, 2, @cursor - @start - 4)
-            start = @cursor
-            cursor = TemporalTypedModuleNameEnd(@bytes, @length, @cursor)
-            if @cursor == 0 || @length - @cursor < 4
-                return 0
-            end
-            call TemporalCellSet(@row, 3, @start + 4)
-            call TemporalCellSet(@row, 4, @cursor - @start - 4)
-            size = TemporalReadU32(@bytes, @cursor)
-            cursor = @cursor + 4
-            if @size != @arity || @size > @length - @cursor
-                return 0
-            end
-            call TemporalCellSet(@row, 5, @cursor)
-            j = 0
-            while @j < @arity
-                flag = TemporalAuthorityReadByte(@bytes, @cursor + @j)
-                typeRow = TemporalTypedTypeRow(@types, TemporalReadU32(@bytes, TemporalCellGet(@fn, 3) + @j * 4))
-                if @flag > 3 || (TemporalCellGet(@typeRow, 3) == 0 && @flag != 0)
-                    return 0
-                end
-                ++j
-            end
-            cursor = @cursor + @size
-            if @length - @cursor < 4
-                return 0
-            end
-            call TemporalCellSet(@row, 6, @cursor)
-            originCount = TemporalReadU32(@bytes, @cursor)
-            cursor = @cursor + 4
-            if @originCount > 64 || @originCount * 4 > @length - @cursor
-                return 0
-            end
-            resultIndex = TemporalCellGet(@fn, 2)
-            if @originCount != 0 && TemporalCellGet(TemporalTypedTypeRow(@types, @resultIndex), 3) == 0
-                return 0
-            end
-            j = 0
-            target = 0
-            while @j < @originCount
-                flag = TemporalReadU32(@bytes, @cursor)
-                if @flag >= @arity || (@j != 0 && @flag <= @target)
-                    return 0
-                end
+        if !TemporalTypedReadPrefixCore(@bytes, @length, @types, @typeExtent, 3);
+            return 0;
+        end;
+        count = TemporalCellGet(@types, 2);
+        if 3 + @count * 8 > @functionExtent;
+            return 0;
+        end;
+        cursor = TemporalCellGet(@types, 4);
+        while @i < @count;
+            row = TemporalTypedFunctionRow(@functions, @i);
+            cursor = TemporalTypedReadFunctionCore(@bytes, @length, @cursor, @types, @i, @row, @budget, 2);
+            if @cursor == 0;
+                return 0;
+            end;
+            budget = @budget - TemporalCellGet(@row, 4);
+            ++i;
+        end;
+        if @length - @cursor < 4;
+            return 0;
+        end;
+        importCount = TemporalReadU32(@bytes, @cursor);
+        cursor = @cursor + 4;
+        if @importCount > @count || @importCount > (@contractExtent - 3) / 7;
+            return 0;
+        end;
+        i = 0;
+        while @i < @importCount;
+            if @length - @cursor < 4;
+                return 0;
+            end;
+            stub = TemporalReadU32(@bytes, @cursor);
+            cursor = @cursor + 4;
+            if @stub >= @count || @stub == TemporalCellGet(@types, 1) || (@i != 0 && @stub <= @prior);
+                return 0;
+            end;
+            prior = @stub;
+            fn = TemporalTypedFunctionRow(@functions, @stub);
+            arity = TemporalCellGet(@fn, 0);
+            if TemporalCellGet(@fn, 1) != @arity || TemporalCellGet(@fn, 4) != 1 || TemporalTypedIdentity(@bytes, @length, TemporalCellGet(@fn, 5), 20) != 0;
+                return 0;
+            end;
+            row = TemporalTypedModuleImportRow(@contracts, @i);
+            call TemporalCellSet(@row, 0, @stub);
+            start = @cursor;
+            cursor = TemporalTypedModuleNameEnd(@bytes, @length, @cursor);
+            if @cursor == 0;
+                return 0;
+            end;
+            call TemporalCellSet(@row, 1, @start + 4);
+            call TemporalCellSet(@row, 2, @cursor - @start - 4);
+            start = @cursor;
+            cursor = TemporalTypedModuleNameEnd(@bytes, @length, @cursor);
+            if @cursor == 0 || @length - @cursor < 4;
+                return 0;
+            end;
+            call TemporalCellSet(@row, 3, @start + 4);
+            call TemporalCellSet(@row, 4, @cursor - @start - 4);
+            size = TemporalReadU32(@bytes, @cursor);
+            cursor = @cursor + 4;
+            if @size != @arity || @size > @length - @cursor;
+                return 0;
+            end;
+            call TemporalCellSet(@row, 5, @cursor);
+            j = 0;
+            while @j < @arity;
+                flag = TemporalAuthorityReadByte(@bytes, @cursor + @j);
+                typeRow = TemporalTypedTypeRow(@types, TemporalReadU32(@bytes, TemporalCellGet(@fn, 3) + @j * 4));
+                if @flag > 3 || (TemporalCellGet(@typeRow, 3) == 0 && @flag != 0);
+                    return 0;
+                end;
+                ++j;
+            end;
+            cursor = @cursor + @size;
+            if @length - @cursor < 4;
+                return 0;
+            end;
+            call TemporalCellSet(@row, 6, @cursor);
+            originCount = TemporalReadU32(@bytes, @cursor);
+            cursor = @cursor + 4;
+            if @originCount > 64 || @originCount * 4 > @length - @cursor;
+                return 0;
+            end;
+            resultIndex = TemporalCellGet(@fn, 2);
+            if @originCount != 0 && TemporalCellGet(TemporalTypedTypeRow(@types, @resultIndex), 3) == 0;
+                return 0;
+            end;
+            j = 0;
+            target = 0;
+            while @j < @originCount;
+                flag = TemporalReadU32(@bytes, @cursor);
+                if @flag >= @arity || (@j != 0 && @flag <= @target);
+                    return 0;
+                end;
                 // Exact contextual scalar descriptor for this restricted ABI.
-                if TemporalReadU32(@bytes, TemporalCellGet(@fn, 3) + @flag * 4) != @resultIndex
-                    return 0
-                end
-                target = @flag
-                cursor = @cursor + 4
-                ++j
-            end
-            ++i
-        end
-        if @length - @cursor < 4
-            return 0
-        end
-        exportCount = TemporalReadU32(@bytes, @cursor)
-        cursor = @cursor + 4
-        if @exportCount > 100000 || @exportCount > (@contractExtent - 3 - @importCount * 7) / 3
-            return 0
-        end
-        i = 0
-        while @i < @exportCount
-            start = @cursor
-            cursor = TemporalTypedModuleNameEnd(@bytes, @length, @cursor)
-            if @cursor == 0 || @length - @cursor < 4
-                return 0
-            end
-            size = @cursor - @start - 4
-            start = @start + 4
-            if @i != 0 && !TemporalTypedBytesLess(@bytes, @previousOffset, @previousSize, @start, @size)
-                return 0
-            end
-            previousOffset = @start
-            previousSize = @size
-            target = TemporalReadU32(@bytes, @cursor)
-            cursor = @cursor + 4
-            if @target >= @count || TemporalTypedModuleStub(@contracts, @importCount, @target)
-                return 0
-            end
-            row = TemporalTypedModuleExportRow(@contracts, @importCount, @i)
-            call TemporalCellSet(@row, 0, @start)
-            call TemporalCellSet(@row, 1, @size)
-            call TemporalCellSet(@row, 2, @target)
-            ++i
-        end
+                if TemporalReadU32(@bytes, TemporalCellGet(@fn, 3) + @flag * 4) != @resultIndex;
+                    return 0;
+                end;
+                target = @flag;
+                cursor = @cursor + 4;
+                ++j;
+            end;
+            ++i;
+        end;
+        if @length - @cursor < 4;
+            return 0;
+        end;
+        exportCount = TemporalReadU32(@bytes, @cursor);
+        cursor = @cursor + 4;
+        if @exportCount > 100000 || @exportCount > (@contractExtent - 3 - @importCount * 7) / 3;
+            return 0;
+        end;
+        i = 0;
+        while @i < @exportCount;
+            start = @cursor;
+            cursor = TemporalTypedModuleNameEnd(@bytes, @length, @cursor);
+            if @cursor == 0 || @length - @cursor < 4;
+                return 0;
+            end;
+            size = @cursor - @start - 4;
+            start = @start + 4;
+            if @i != 0 && !TemporalTypedBytesLess(@bytes, @previousOffset, @previousSize, @start, @size);
+                return 0;
+            end;
+            previousOffset = @start;
+            previousSize = @size;
+            target = TemporalReadU32(@bytes, @cursor);
+            cursor = @cursor + 4;
+            if @target >= @count || TemporalTypedModuleStub(@contracts, @importCount, @target);
+                return 0;
+            end;
+            row = TemporalTypedModuleExportRow(@contracts, @importCount, @i);
+            call TemporalCellSet(@row, 0, @start);
+            call TemporalCellSet(@row, 1, @size);
+            call TemporalCellSet(@row, 2, @target);
+            ++i;
+        end;
         // Conventional module only: zero process count, exact registry.
-        if @length - @cursor < 8 || TemporalReadU32(@bytes, @cursor) != 0 || TemporalReadU32(@bytes, @cursor + 4) != @bindingSize
-            return 0
-        end
-        cursor = @cursor + 8
-        if @bindingSize != @length - @cursor
-            return 0
-        end
-        i = 0
-        while @i < @bindingSize
-            if TemporalAuthorityReadByte(@bytes, @cursor + @i) != TemporalAuthorityReadByte(@trustedBinding, @i)
-                return 0
-            end
-            ++i
-        end
-        call TemporalCellSet(@functions, 1, 100000 - @budget)
-        call TemporalCellSet(@functions, 2, @cursor)
-        call TemporalCellSet(@functions, 0, @count)
-        call TemporalCellSet(@contracts, 1, @importCount)
-        call TemporalCellSet(@contracts, 2, @exportCount)
-        call TemporalCellSet(@contracts, 0, 1)
-        return 1
+        if @length - @cursor < 8 || TemporalReadU32(@bytes, @cursor) != 0 || TemporalReadU32(@bytes, @cursor + 4) != @bindingSize;
+            return 0;
+        end;
+        cursor = @cursor + 8;
+        if @bindingSize != @length - @cursor;
+            return 0;
+        end;
+        i = 0;
+        while @i < @bindingSize;
+            if TemporalAuthorityReadByte(@bytes, @cursor + @i) != TemporalAuthorityReadByte(@trustedBinding, @i);
+                return 0;
+            end;
+            ++i;
+        end;
+        call TemporalCellSet(@functions, 1, 100000 - @budget);
+        call TemporalCellSet(@functions, 2, @cursor);
+        call TemporalCellSet(@functions, 0, @count);
+        call TemporalCellSet(@contracts, 1, @importCount);
+        call TemporalCellSet(@contracts, 2, @exportCount);
+        call TemporalCellSet(@contracts, 0, 1);
+        return 1;
     }
 }

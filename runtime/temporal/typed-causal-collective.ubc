@@ -3,26 +3,26 @@ module (name:"temporal_typed_causal_collective",version:"0.1",author:"Ubytec")
     // Modular operations on reduced operands, no wrapping arithmetic.
     func TemporalTypedCausalCollectiveAddMod(t_uint64 a,t_uint64 b,t_uint64 modulus) -> t_uint64
     {
-        if @a >= @modulus - @b
-            return @a - (@modulus - @b)
-        end
-        return @a + @b
+        if @a >= @modulus - @b;
+            return @a - (@modulus - @b);
+        end;
+        return @a + @b;
     }
 
     func TemporalTypedCausalCollectiveMulMod(t_uint64 a,t_uint64 b,t_uint64 modulus) -> t_uint64
     {
-        t_uint64 result = 0
-        a = @a % @modulus
-        while @b != 0
-            if (@b & 1) != 0
-                result = TemporalTypedCausalCollectiveAddMod(@result, @a, @modulus)
-            end
-            b = @b / 2
-            if @b != 0
-                a = TemporalTypedCausalCollectiveAddMod(@a, @a, @modulus)
-            end
-        end
-        return @result
+        t_uint64 result = 0;
+        a = @a % @modulus;
+        while @b != 0;
+            if (@b & 1) != 0;
+                result = TemporalTypedCausalCollectiveAddMod(@result, @a, @modulus);
+            end;
+            b = @b / 2;
+            if @b != 0;
+                a = TemporalTypedCausalCollectiveAddMod(@a, @a, @modulus);
+            end;
+        end;
+        return @result;
     }
 
     // Extended Euclid, coefficients maintained modulo modulus.
@@ -34,23 +34,23 @@ module (name:"temporal_typed_causal_collective",version:"0.1",author:"Ubytec")
             t_uint64 a 0 t_uint64 b 0 t_uint64 x 0 t_uint64 y 1
             t_uint64 quotient 0 t_uint64 remainder 0 t_uint64 product 0 t_uint64 nextValue 0
         }
-        a = @modulus
-        b = @value % @modulus
-        while @b != 0
-            quotient = @a / @b
-            remainder = @a % @b
-            product = TemporalTypedCausalCollectiveMulMod(@quotient, @y, @modulus)
-            if @x >= @product
-                nextValue = @x - @product
-            else
-                nextValue = @modulus - (@product - @x)
-            end
-            a = @b
-            b = @remainder
-            x = @y
-            y = @nextValue
-        end
-        return @x
+        a = @modulus;
+        b = @value % @modulus;
+        while @b != 0;
+            quotient = @a / @b;
+            remainder = @a % @b;
+            product = TemporalTypedCausalCollectiveMulMod(@quotient, @y, @modulus);
+            if @x >= @product;
+                nextValue = @x - @product;
+            else;
+                nextValue = @modulus - (@product - @x);
+            end;
+            a = @b;
+            b = @remainder;
+            x = @y;
+            y = @nextValue;
+        end;
+        return @x;
     }
 
     // Exact finite CRT intersection. The first solution at or above
@@ -66,68 +66,68 @@ module (name:"temporal_typed_causal_collective",version:"0.1",author:"Ubytec")
             t_uint64 delta 0 t_uint64 k 0 t_uint64 z 0 t_uint64 period 0
             t_uint64 distance 0 t_uint64 cycles 0 t_uint64 last 0
         }
-        if @aStep == 0 || @bStep == 0 || @aFirst > @aLast || @bFirst > @bLast || (@aLast - @aFirst) % @aStep != 0 || (@bLast - @bFirst) % @bStep != 0
-            return 0
-        end
-        lo = @aFirst
-        if @bFirst > @lo
-            lo = @bFirst
-        end
-        hi = @aLast
-        if @bLast < @hi
-            hi = @bLast
-        end
-        if @lo > @hi
-            return 0
-        end
-        divisor = TemporalTypedCausalHierarchyGcd(@aStep, @bStep)
-        if @aFirst % @divisor != @bFirst % @divisor
-            return 0
-        end
-        q = @bStep / @divisor
-        if @q > 1
-            if @bFirst >= @aFirst
-                delta = ((@bFirst - @aFirst) / @divisor) % @q
-            else
-                delta = ((@aFirst - @bFirst) / @divisor) % @q
-                if @delta != 0
-                    delta = @q - @delta
-                end
-            end
-            k = TemporalTypedCausalCollectiveMulMod(@delta, TemporalTypedCausalCollectiveInverse(@aStep / @divisor, @q), @q)
-        end
-        if @k > (@hi - @aFirst) / @aStep
-            return 0
-        end
-        z = @aFirst + @aStep * @k
-        if @q > 0xFFFF_FFFF_FFFF_FFFF / @aStep
-            if @z < @lo
-                return 0
-            end
-            last = @z
-            period = 1
-        else
-            period = @aStep * @q
-            if @z < @lo
-                distance = @lo - @z
-                cycles = @distance / @period
-                if @distance % @period != 0
-                    ++cycles
-                end
-                if @cycles > (@hi - @z) / @period
-                    return 0
-                end
-                z = @z + @cycles * @period
-            end
-            last = @z + ((@hi - @z) / @period) * @period
-            if @last == @z
-                period = 1
-            end
-        end
-        call TemporalCellSet(@output, 0, @z)
-        call TemporalCellSet(@output, 1, @last)
-        call TemporalCellSet(@output, 2, @period)
-        return 1
+        if @aStep == 0 || @bStep == 0 || @aFirst > @aLast || @bFirst > @bLast || (@aLast - @aFirst) % @aStep != 0 || (@bLast - @bFirst) % @bStep != 0;
+            return 0;
+        end;
+        lo = @aFirst;
+        if @bFirst > @lo;
+            lo = @bFirst;
+        end;
+        hi = @aLast;
+        if @bLast < @hi;
+            hi = @bLast;
+        end;
+        if @lo > @hi;
+            return 0;
+        end;
+        divisor = TemporalTypedCausalHierarchyGcd(@aStep, @bStep);
+        if @aFirst % @divisor != @bFirst % @divisor;
+            return 0;
+        end;
+        q = @bStep / @divisor;
+        if @q > 1;
+            if @bFirst >= @aFirst;
+                delta = ((@bFirst - @aFirst) / @divisor) % @q;
+            else;
+                delta = ((@aFirst - @bFirst) / @divisor) % @q;
+                if @delta != 0;
+                    delta = @q - @delta;
+                end;
+            end;
+            k = TemporalTypedCausalCollectiveMulMod(@delta, TemporalTypedCausalCollectiveInverse(@aStep / @divisor, @q), @q);
+        end;
+        if @k > (@hi - @aFirst) / @aStep;
+            return 0;
+        end;
+        z = @aFirst + @aStep * @k;
+        if @q > 0xFFFF_FFFF_FFFF_FFFF / @aStep;
+            if @z < @lo;
+                return 0;
+            end;
+            last = @z;
+            period = 1;
+        else;
+            period = @aStep * @q;
+            if @z < @lo;
+                distance = @lo - @z;
+                cycles = @distance / @period;
+                if @distance % @period != 0;
+                    ++cycles;
+                end;
+                if @cycles > (@hi - @z) / @period;
+                    return 0;
+                end;
+                z = @z + @cycles * @period;
+            end;
+            last = @z + ((@hi - @z) / @period) * @period;
+            if @last == @z;
+                period = 1;
+            end;
+        end;
+        call TemporalCellSet(@output, 0, @z);
+        call TemporalCellSet(@output, 1, @last);
+        call TemporalCellSet(@output, 2, @period);
+        return 1;
     }
 
     // Iterative inclusion-exclusion over disjoint runs within groups.
@@ -148,71 +148,71 @@ module (name:"temporal_typed_causal_collective",version:"0.1",author:"Ubytec")
             t_uint64 aFirst 0 t_uint64 aLast 0 t_uint64 result 0 t_uint64 budget 0
             t_uint64 hitCount 0 t_uint64 parent 0
         }
-        parts = TemporalCellGet(@state, 1)
-        frame = TemporalCellAddress(@scratch, 1)
-        call TemporalCellSet(@frame, 0, @first)
-        call TemporalCellSet(@frame, 1, @last)
-        call TemporalCellSet(@frame, 2, @step)
-        call TemporalCellSet(@frame, 3, 0)
-        call TemporalCellSet(@frame, 4, 0)
-        call TemporalCellSet(@frame, 5, 0)
-        while 1
-            frame = TemporalCellAddress(@scratch, 1 + @depth * 7)
-            group = TemporalCellGet(@frame, 3)
-            rowIndex = TemporalCellGet(@frame, 4)
-            if @group > @parts
-                result = TemporalCellGet(@frame, 5)
-                if @depth == 0
-                    return @result
-                end
-                --depth
-                parent = TemporalCellAddress(@scratch, 1 + @depth * 7)
-                hitCount = TemporalCellGet(@parent, 6)
-                call TemporalCellSet(@parent, 5, TemporalCellGet(@parent, 5) + (@hitCount - @result))
-            else
-                count = 0
-                if @group == @parts
-                    strips = @extra
-                    count = @extraCount
-                    stride = @extraStride
-                    residue = @extraResidue
-                else
-                    if @group != @excluded
-                        slot = TemporalTypedCausalCompositeSlot(@state, @group)
-                        strips = TemporalCellAddress(@slot, 3)
-                        count = TemporalCellGet(@slot, 0)
-                        stride = TemporalCellGet(@slot, 1)
-                        residue = TemporalCellGet(@slot, 2)
-                    end
-                end
-                if @rowIndex >= @count
-                    call TemporalCellSet(@frame, 3, @group + 1)
-                    call TemporalCellSet(@frame, 4, 0)
-                else
-                    budget = TemporalCellGet(@scratch, 0)
-                    if @budget <= 1
-                        call TemporalCellSet(@scratch, 0, 0)
-                        return 0
-                    end
-                    call TemporalCellSet(@scratch, 0, @budget - 1)
-                    call TemporalCellSet(@frame, 4, @rowIndex + 1)
-                    if TemporalCellGet(@strips, @rowIndex * 3 + 2) >= @wanted
-                        aFirst = TemporalCellGet(@strips, @rowIndex * 3) * @stride + @residue
-                        aLast = TemporalCellGet(@strips, @rowIndex * 3 + 1) * @stride + @residue
-                        child = TemporalCellAddress(@scratch, 1 + (@depth + 1) * 7)
-                        if TemporalTypedCausalCollectiveIntersect(TemporalCellGet(@frame, 0), TemporalCellGet(@frame, 1), TemporalCellGet(@frame, 2), @aFirst, @aLast, @stride, @child)
-                            hitCount = (TemporalCellGet(@child, 1) - TemporalCellGet(@child, 0)) / TemporalCellGet(@child, 2) + 1
-                            call TemporalCellSet(@frame, 6, @hitCount)
-                            call TemporalCellSet(@child, 3, @group + 1)
-                            call TemporalCellSet(@child, 4, 0)
-                            call TemporalCellSet(@child, 5, 0)
-                            ++depth
-                        end
-                    end
-                end
-            end
-        end
-        return 0
+        parts = TemporalCellGet(@state, 1);
+        frame = TemporalCellAddress(@scratch, 1);
+        call TemporalCellSet(@frame, 0, @first);
+        call TemporalCellSet(@frame, 1, @last);
+        call TemporalCellSet(@frame, 2, @step);
+        call TemporalCellSet(@frame, 3, 0);
+        call TemporalCellSet(@frame, 4, 0);
+        call TemporalCellSet(@frame, 5, 0);
+        while 1;
+            frame = TemporalCellAddress(@scratch, 1 + @depth * 7);
+            group = TemporalCellGet(@frame, 3);
+            rowIndex = TemporalCellGet(@frame, 4);
+            if @group > @parts;
+                result = TemporalCellGet(@frame, 5);
+                if @depth == 0;
+                    return @result;
+                end;
+                --depth;
+                parent = TemporalCellAddress(@scratch, 1 + @depth * 7);
+                hitCount = TemporalCellGet(@parent, 6);
+                call TemporalCellSet(@parent, 5, TemporalCellGet(@parent, 5) + (@hitCount - @result));
+            else;
+                count = 0;
+                if @group == @parts;
+                    strips = @extra;
+                    count = @extraCount;
+                    stride = @extraStride;
+                    residue = @extraResidue;
+                else;
+                    if @group != @excluded;
+                        slot = TemporalTypedCausalCompositeSlot(@state, @group);
+                        strips = TemporalCellAddress(@slot, 3);
+                        count = TemporalCellGet(@slot, 0);
+                        stride = TemporalCellGet(@slot, 1);
+                        residue = TemporalCellGet(@slot, 2);
+                    end;
+                end;
+                if @rowIndex >= @count;
+                    call TemporalCellSet(@frame, 3, @group + 1);
+                    call TemporalCellSet(@frame, 4, 0);
+                else;
+                    budget = TemporalCellGet(@scratch, 0);
+                    if @budget <= 1;
+                        call TemporalCellSet(@scratch, 0, 0);
+                        return 0;
+                    end;
+                    call TemporalCellSet(@scratch, 0, @budget - 1);
+                    call TemporalCellSet(@frame, 4, @rowIndex + 1);
+                    if TemporalCellGet(@strips, @rowIndex * 3 + 2) >= @wanted;
+                        aFirst = TemporalCellGet(@strips, @rowIndex * 3) * @stride + @residue;
+                        aLast = TemporalCellGet(@strips, @rowIndex * 3 + 1) * @stride + @residue;
+                        child = TemporalCellAddress(@scratch, 1 + (@depth + 1) * 7);
+                        if TemporalTypedCausalCollectiveIntersect(TemporalCellGet(@frame, 0), TemporalCellGet(@frame, 1), TemporalCellGet(@frame, 2), @aFirst, @aLast, @stride, @child);
+                            hitCount = (TemporalCellGet(@child, 1) - TemporalCellGet(@child, 0)) / TemporalCellGet(@child, 2) + 1;
+                            call TemporalCellSet(@frame, 6, @hitCount);
+                            call TemporalCellSet(@child, 3, @group + 1);
+                            call TemporalCellSet(@child, 4, 0);
+                            call TemporalCellSet(@child, 5, 0);
+                            ++depth;
+                        end;
+                    end;
+                end;
+            end;
+        end;
+        return 0;
     }
 
     // General proof over admitted finite lattices. Split only the full
@@ -225,26 +225,26 @@ module (name:"temporal_typed_causal_collective",version:"0.1",author:"Ubytec")
             t_uint64 i 0 t_uint64 first 0 t_uint64 last 0
             t_uint64 wanted 0 t_uint64 distance 0 t_uint64 result 0
         }
-        call TemporalCellSet(@scratch, 0, 4097)
-        while @i < @targetCount
-            first = TemporalCellGet(@target, @i * 3) * @targetStride + @targetResidue
-            last = TemporalCellGet(@target, @i * 3 + 1) * @targetStride + @targetResidue
-            wanted = TemporalCellGet(@target, @i * 3 + 2)
-            distance = (@last - @first) / @targetStride
-            if @distance == 0xFFFF_FFFF_FFFF_FFFF
-                result = TemporalTypedCausalCollectiveCount(@state, @excluded, @extra, @extraCount, @extraStride, @extraResidue, @wanted, 0, 0x7FFF_FFFF_FFFF_FFFF, 1, @scratch)
-                if @result != 0x8000_0000_0000_0000 || TemporalCellGet(@scratch, 0) == 0
-                    return 0
-                end
-                first = 0x8000_0000_0000_0000
-                distance = 0x7FFF_FFFF_FFFF_FFFF
-            end
-            result = TemporalTypedCausalCollectiveCount(@state, @excluded, @extra, @extraCount, @extraStride, @extraResidue, @wanted, @first, @last, @targetStride, @scratch)
-            if @result != @distance + 1 || TemporalCellGet(@scratch, 0) == 0
-                return 0
-            end
-            ++i
-        end
-        return 1
+        call TemporalCellSet(@scratch, 0, 4097);
+        while @i < @targetCount;
+            first = TemporalCellGet(@target, @i * 3) * @targetStride + @targetResidue;
+            last = TemporalCellGet(@target, @i * 3 + 1) * @targetStride + @targetResidue;
+            wanted = TemporalCellGet(@target, @i * 3 + 2);
+            distance = (@last - @first) / @targetStride;
+            if @distance == 0xFFFF_FFFF_FFFF_FFFF;
+                result = TemporalTypedCausalCollectiveCount(@state, @excluded, @extra, @extraCount, @extraStride, @extraResidue, @wanted, 0, 0x7FFF_FFFF_FFFF_FFFF, 1, @scratch);
+                if @result != 0x8000_0000_0000_0000 || TemporalCellGet(@scratch, 0) == 0;
+                    return 0;
+                end;
+                first = 0x8000_0000_0000_0000;
+                distance = 0x7FFF_FFFF_FFFF_FFFF;
+            end;
+            result = TemporalTypedCausalCollectiveCount(@state, @excluded, @extra, @extraCount, @extraStride, @extraResidue, @wanted, @first, @last, @targetStride, @scratch);
+            if @result != @distance + 1 || TemporalCellGet(@scratch, 0) == 0;
+                return 0;
+            end;
+            ++i;
+        end;
+        return 1;
     }
 }

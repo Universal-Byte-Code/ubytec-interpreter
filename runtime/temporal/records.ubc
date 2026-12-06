@@ -3,373 +3,373 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     // Internal typed cell abstraction. Addresses never originate in guest cells.
     func TemporalCellAddress(t_uint64 address,t_uint64 index) -> t_uint64
     {
-        load address
-        load index
-        block (t_uint64,t_uint64) -> t_uint64
-            push 8
-            mul
-            add
-        end
-        return
+        load address;
+        load index;
+        block (t_uint64,t_uint64) -> t_uint64;
+            push 8;
+            mul;
+            add;
+        end;
+        return;
     }
 
     func TemporalCellGet(t_uint64 address,t_uint64 index) -> t_uint64
     {
-        call TemporalCellAddress(@address, @index)
-        load t_uint64
-        return
+        call TemporalCellAddress(@address, @index);
+        load t_uint64;
+        return;
     }
 
     func TemporalCellSet(t_uint64 address,t_uint64 index,t_uint64 value) -> t_void
     {
-        call TemporalCellAddress(@address, @index)
-        load value
-        store t_uint64
-        return
+        call TemporalCellAddress(@address, @index);
+        load value;
+        store t_uint64;
+        return;
     }
 
-    func TemporalPlanRow(t_uint64 plan,t_uint64 site) -> t_uint64 => @plan + 8 + @site * 32
+    func TemporalPlanRow(t_uint64 plan,t_uint64 site) -> t_uint64 => @plan + 8 + @site * 32;
 
-    func TemporalPlanOrdinal(t_uint64 row,t_uint64 plan) -> t_uint64 => (@row - @plan - 8) / 32
+    func TemporalPlanOrdinal(t_uint64 row,t_uint64 plan) -> t_uint64 => (@row - @plan - 8) / 32;
 
     // Context records and instruction records have independent layouts,
     // even though their bootstrap strides happen to be equal.
     // Fourteen header cells and a bounded context-wide scope stack.
     // Each scope record contains activation ordinal, static region and dynamic ordinal.
-    func TemporalContextRow(t_uint64 states,t_uint64 ordinal,t_uint64 capacity) -> t_uint64 => @states + @ordinal * (112 + @capacity * 24)
+    func TemporalContextRow(t_uint64 states,t_uint64 ordinal,t_uint64 capacity) -> t_uint64 => @states + @ordinal * (112 + @capacity * 24);
 
-    func TemporalScopeRow(t_uint64 state,t_uint64 index) -> t_uint64 => @state + 112 + @index * 24
+    func TemporalScopeRow(t_uint64 state,t_uint64 index) -> t_uint64 => @state + 112 + @index * 24;
 
-    func TemporalStateActivation(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 8)
-    func TemporalStateScopeDepth(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 9)
-    func TemporalStateScopeOrdinal(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 10)
-    func TemporalStateReentry(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 11)
-    func TemporalStateScopeEvent(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 12)
-    func TemporalStateScopeLimit(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 13)
+    func TemporalStateActivation(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 8);
+    func TemporalStateScopeDepth(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 9);
+    func TemporalStateScopeOrdinal(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 10);
+    func TemporalStateReentry(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 11);
+    func TemporalStateScopeEvent(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 12);
+    func TemporalStateScopeLimit(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 13);
 
-    func TemporalLedgerRow(t_uint64 ledger,t_uint64 ordinal) -> t_uint64 => @ledger + @ordinal * 72
+    func TemporalLedgerRow(t_uint64 ledger,t_uint64 ordinal) -> t_uint64 => @ledger + @ordinal * 72;
 
     // The event projection is written in a single place for all boundary kinds.
     func TemporalLedgerWrite(t_uint64 row,t_uint64 round,t_uint64 context,t_uint64 seq,t_uint64 logical,t_uint64 commit,t_uint64 kind,t_uint64 fuel,t_uint64 site,t_uint64 result) -> t_void
     {
-        call TemporalCellSet(@row, 0, @round)
-        call TemporalCellSet(@row, 1, @context)
-        call TemporalCellSet(@row, 2, @seq)
-        call TemporalCellSet(@row, 3, @logical)
-        call TemporalCellSet(@row, 4, @commit)
-        call TemporalCellSet(@row, 5, @kind)
-        call TemporalCellSet(@row, 6, @fuel)
-        call TemporalCellSet(@row, 7, @site)
-        call TemporalCellSet(@row, 8, @result)
-        return
+        call TemporalCellSet(@row, 0, @round);
+        call TemporalCellSet(@row, 1, @context);
+        call TemporalCellSet(@row, 2, @seq);
+        call TemporalCellSet(@row, 3, @logical);
+        call TemporalCellSet(@row, 4, @commit);
+        call TemporalCellSet(@row, 5, @kind);
+        call TemporalCellSet(@row, 6, @fuel);
+        call TemporalCellSet(@row, 7, @site);
+        call TemporalCellSet(@row, 8, @result);
+        return;
     }
 
     // Named instruction fields: the compact physical layout is local to this module.
     func TemporalPlanOpcode(t_uint64 row) -> t_uint64
     {
-        load row
-        load t_uint16
-        return
+        load row;
+        load t_uint16;
+        return;
     }
 
     func TemporalPlanSetOpcode(t_uint64 row,t_uint64 value) -> t_void
     {
-        load row
-        load value
-        store t_uint16
-        return
+        load row;
+        load value;
+        store t_uint16;
+        return;
     }
 
     func TemporalPlanNext(t_uint64 row) -> t_uint64
     {
-        push @row + 2
-        load t_uint16
-        return
+        push @row + 2;
+        load t_uint16;
+        return;
     }
 
     func TemporalPlanSetNext(t_uint64 row,t_uint64 value) -> t_void
     {
-        push @row + 2
-        load value
-        store t_uint16
-        return
+        push @row + 2;
+        load value;
+        store t_uint16;
+        return;
     }
 
     func TemporalPlanTarget(t_uint64 row) -> t_uint64
     {
-        push @row + 4
-        load t_uint16
-        return
+        push @row + 4;
+        load t_uint16;
+        return;
     }
 
     func TemporalPlanSetTarget(t_uint64 row,t_uint64 value) -> t_void
     {
-        push @row + 4
-        load value
-        store t_uint16
-        return
+        push @row + 4;
+        load value;
+        store t_uint16;
+        return;
     }
 
     func TemporalPlanParentLink(t_uint64 row) -> t_uint64
     {
-        push @row + 6
-        load t_uint16
-        return
+        push @row + 6;
+        load t_uint16;
+        return;
     }
 
     func TemporalPlanSetParentLink(t_uint64 row,t_uint64 value) -> t_void
     {
-        push @row + 6
-        load value
-        store t_uint16
-        return
+        push @row + 6;
+        load value;
+        store t_uint16;
+        return;
     }
 
     func TemporalPlanElseLink(t_uint64 row) -> t_uint64
     {
-        push @row + 8
-        load t_uint16
-        return
+        push @row + 8;
+        load t_uint16;
+        return;
     }
 
     func TemporalPlanSetElseLink(t_uint64 row,t_uint64 value) -> t_void
     {
-        push @row + 8
-        load value
-        store t_uint16
-        return
+        push @row + 8;
+        load value;
+        store t_uint16;
+        return;
     }
 
     func TemporalPlanDepthMark(t_uint64 row) -> t_uint64
     {
-        push @row + 10
-        load t_uint16
-        return
+        push @row + 10;
+        load t_uint16;
+        return;
     }
 
     func TemporalPlanSetDepthMark(t_uint64 row,t_uint64 value) -> t_void
     {
-        push @row + 10
-        load value
-        store t_uint16
-        return
+        push @row + 10;
+        load value;
+        store t_uint16;
+        return;
     }
 
     func TemporalPlanOperand(t_uint64 row) -> t_uint64
     {
-        push @row + 16
-        load t_uint64
-        return
+        push @row + 16;
+        load t_uint64;
+        return;
     }
 
     func TemporalPlanSetOperand(t_uint64 row,t_uint64 value) -> t_void
     {
-        push @row + 16
-        load value
-        store t_uint64
-        return
+        push @row + 16;
+        load value;
+        store t_uint64;
+        return;
     }
 
     func TemporalPlanExit(t_uint64 row) -> t_uint64
     {
-        push @row + 12
-        load t_uint16
-        return
+        push @row + 12;
+        load t_uint16;
+        return;
     }
 
     func TemporalPlanSetExit(t_uint64 row,t_uint64 value) -> t_void
     {
-        push @row + 12
-        load value
-        store t_uint16
-        return
+        push @row + 12;
+        load value;
+        store t_uint16;
+        return;
     }
 
     func TemporalPlanWireOffset(t_uint64 row) -> t_uint64
     {
-        push @row + 14
-        load t_uint16
-        return
+        push @row + 14;
+        load t_uint16;
+        return;
     }
 
     func TemporalPlanSetWireOffset(t_uint64 row,t_uint64 value) -> t_void
     {
-        push @row + 14
-        load value
-        store t_uint16
-        return
+        push @row + 14;
+        load value;
+        store t_uint16;
+        return;
     }
 
     func TemporalPlanContractLink(t_uint64 row) -> t_uint64
     {
-        push @row + 24
-        load t_uint16
-        return
+        push @row + 24;
+        load t_uint16;
+        return;
     }
 
     func TemporalPlanSetContractLink(t_uint64 row,t_uint64 value) -> t_void
     {
-        push @row + 24
-        load value
-        store t_uint16
-        return
+        push @row + 24;
+        load value;
+        store t_uint16;
+        return;
     }
 
     func TemporalPlanInputs(t_uint64 row) -> t_uint64
     {
-        push @row + 26
-        load t_uint16
-        return
+        push @row + 26;
+        load t_uint16;
+        return;
     }
 
     func TemporalPlanSetInputs(t_uint64 row,t_uint64 value) -> t_void
     {
-        push @row + 26
-        load value
-        store t_uint16
-        return
+        push @row + 26;
+        load value;
+        store t_uint16;
+        return;
     }
 
     // Separate lexical ownership from branch/transfer metadata.
     func TemporalPlanLexicalOwner(t_uint64 row) -> t_uint64
     {
-        push @row + 28
-        load t_uint16
-        return
+        push @row + 28;
+        load t_uint16;
+        return;
     }
 
     func TemporalPlanSetLexicalOwner(t_uint64 row,t_uint64 value) -> t_void
     {
-        push @row + 28
-        load value
-        store t_uint16
-        return
+        push @row + 28;
+        load value;
+        store t_uint16;
+        return;
     }
 
     func TemporalPlanScopeParent(t_uint64 row) -> t_uint64
     {
-        push @row + 30
-        load t_uint16
-        return
+        push @row + 30;
+        load t_uint16;
+        return;
     }
 
     func TemporalPlanSetScopeParent(t_uint64 row,t_uint64 value) -> t_void
     {
-        push @row + 30
-        load value
-        store t_uint16
-        return
+        push @row + 30;
+        load value;
+        store t_uint16;
+        return;
     }
 
     func TemporalPlanCount(t_uint64 plan) -> t_uint64
     {
-        load plan
-        load t_uint32
-        return
+        load plan;
+        load t_uint32;
+        return;
     }
 
     func TemporalPlanSetCount(t_uint64 plan,t_uint64 count) -> t_void
     {
-        load plan
-        load count
-        store t_uint32
-        return
+        load plan;
+        load count;
+        store t_uint32;
+        return;
     }
 
     func TemporalPlanBindingCount(t_uint64 plan) -> t_uint64
     {
-        push @plan + 4
-        load t_uint16
-        return
+        push @plan + 4;
+        load t_uint16;
+        return;
     }
 
     func TemporalPlanSlotCount(t_uint64 plan) -> t_uint64
     {
-        push @plan + 6
-        load t_uint16
-        return
+        push @plan + 6;
+        load t_uint16;
+        return;
     }
 
     func TemporalPlanSetSlotCount(t_uint64 plan,t_uint64 count) -> t_void
     {
-        push @plan + 6
-        load count
-        store t_uint16
-        return
+        push @plan + 6;
+        load count;
+        store t_uint16;
+        return;
     }
 
-    func TemporalPlanReservedCells(t_uint64 plan) -> t_uint64 => 2 * TemporalPlanBindingCount(@plan) + TemporalPlanSlotCount(@plan)
+    func TemporalPlanReservedCells(t_uint64 plan) -> t_uint64 => 2 * TemporalPlanBindingCount(@plan) + TemporalPlanSlotCount(@plan);
 
     func TemporalPlanSetBindingCount(t_uint64 plan,t_uint64 count) -> t_void
     {
-        push @plan + 4
-        load count
-        store t_uint32
-        return
+        push @plan + 4;
+        load count;
+        store t_uint32;
+        return;
     }
 
     // Named context fields: distinct from instruction records and ledger rows.
-    func TemporalStatePc(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 0)
+    func TemporalStatePc(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 0);
 
     func TemporalStateSetPc(t_uint64 state,t_uint64 value) -> t_void
     {
-        call TemporalCellSet(@state, 0, @value)
-        return
+        call TemporalCellSet(@state, 0, @value);
+        return;
     }
 
-    func TemporalStateDepth(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 1)
+    func TemporalStateDepth(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 1);
 
     func TemporalStateSetDepth(t_uint64 state,t_uint64 value) -> t_void
     {
-        call TemporalCellSet(@state, 1, @value)
-        return
+        call TemporalCellSet(@state, 1, @value);
+        return;
     }
 
-    func TemporalStateFuel(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 2)
+    func TemporalStateFuel(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 2);
 
     func TemporalStateSetFuel(t_uint64 state,t_uint64 value) -> t_void
     {
-        call TemporalCellSet(@state, 2, @value)
-        return
+        call TemporalCellSet(@state, 2, @value);
+        return;
     }
 
-    func TemporalStatePhase(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 3)
+    func TemporalStatePhase(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 3);
 
     func TemporalStateSetPhase(t_uint64 state,t_uint64 value) -> t_void
     {
-        call TemporalCellSet(@state, 3, @value)
-        return
+        call TemporalCellSet(@state, 3, @value);
+        return;
     }
 
-    func TemporalStateSite(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 4)
+    func TemporalStateSite(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 4);
 
     func TemporalStateSetSite(t_uint64 state,t_uint64 value) -> t_void
     {
-        call TemporalCellSet(@state, 4, @value)
-        return
+        call TemporalCellSet(@state, 4, @value);
+        return;
     }
 
-    func TemporalStateResult(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 5)
+    func TemporalStateResult(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 5);
 
     func TemporalStateSetResult(t_uint64 state,t_uint64 value) -> t_void
     {
-        call TemporalCellSet(@state, 5, @value)
-        return
+        call TemporalCellSet(@state, 5, @value);
+        return;
     }
 
-    func TemporalStateSequence(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 6)
+    func TemporalStateSequence(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 6);
 
     func TemporalStateSetSequence(t_uint64 state,t_uint64 value) -> t_void
     {
-        call TemporalCellSet(@state, 6, @value)
-        return
+        call TemporalCellSet(@state, 6, @value);
+        return;
     }
 
-    func TemporalStateClock(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 7)
+    func TemporalStateClock(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 7);
 
     func TemporalStateSetClock(t_uint64 state,t_uint64 value) -> t_void
     {
-        call TemporalCellSet(@state, 7, @value)
-        return
+        call TemporalCellSet(@state, 7, @value);
+        return;
     }
 }

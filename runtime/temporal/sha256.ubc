@@ -8,19 +8,19 @@ module (name:"temporal_sha256",version:"0.1",author:"Ubytec")
         {
             t_uint64 wireVersion 0
         }
-        if @typedLength < 36
-            return 0
-        end
-        wireVersion = TemporalReadU32(@typedPayload, 0)
-        if @wireVersion < 21 || @wireVersion > 23
-            return 0
-        end
-        if !TemporalAuthorityValidateDescriptor(@descriptor, @length)
-            return 0
-        end
-        if !Sha256(@descriptor, @length, @scratch, @extent)
-            return 0
-        end
-        return ShaMatches(@scratch, @typedPayload + 4)
+        if @typedLength < 36;
+            return 0;
+        end;
+        wireVersion = TemporalReadU32(@typedPayload, 0);
+        if @wireVersion < 21 || @wireVersion > 23;
+            return 0;
+        end;
+        if !TemporalAuthorityValidateDescriptor(@descriptor, @length);
+            return 0;
+        end;
+        if !Sha256(@descriptor, @length, @scratch, @extent);
+            return 0;
+        end;
+        return ShaMatches(@scratch, @typedPayload + 4);
     }
 }

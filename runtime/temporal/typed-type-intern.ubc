@@ -7,25 +7,25 @@ module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
     // Hashes are only accelerators. Compare the entire structural tuple.
     func TemporalTypedInternCells(t_uint64 capacity,t_uint64 wireCount) -> t_uint64
     {
-        if @capacity == 0 || @capacity > 65536 || @wireCount > 8192
-            return 0
-        end
-        return 5 + @wireCount + @capacity * 9
+        if @capacity == 0 || @capacity > 65536 || @wireCount > 8192;
+            return 0;
+        end;
+        return 5 + @wireCount + @capacity * 9;
     }
 
-    func TemporalTypedInternBuckets(t_uint64 pool) -> t_uint64 => TemporalCellAddress(@pool, 4 + TemporalCellGet(@pool, 3))
+    func TemporalTypedInternBuckets(t_uint64 pool) -> t_uint64 => TemporalCellAddress(@pool, 4 + TemporalCellGet(@pool, 3));
 
-    func TemporalTypedInternRow(t_uint64 pool,t_uint64 identity) -> t_uint64 => TemporalCellAddress(TemporalTypedInternBuckets(@pool), TemporalCellGet(@pool, 1) * 2 + 1 + (@identity - 1) * 7)
+    func TemporalTypedInternRow(t_uint64 pool,t_uint64 identity) -> t_uint64 => TemporalCellAddress(TemporalTypedInternBuckets(@pool), TemporalCellGet(@pool, 1) * 2 + 1 + (@identity - 1) * 7);
 
     func TemporalTypedInternValid(t_uint64 pool,t_uint64 identity) -> t_uint64
     {
-        if @pool == 0 || TemporalCellGet(@pool, 0) != 1
-            return 0
-        end
-        return @identity != 0 && @identity <= TemporalCellGet(@pool, 2)
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1;
+            return 0;
+        end;
+        return @identity != 0 && @identity <= TemporalCellGet(@pool, 2);
     }
 
-    func TemporalTypedInternMod(t_uint64 value,t_uint64 modulus) -> t_uint64 => @value - (@value / @modulus) * @modulus
+    func TemporalTypedInternMod(t_uint64 value,t_uint64 modulus) -> t_uint64 => @value - (@value / @modulus) * @modulus;
 
     // Bounded open addressing, fail closed if an adversarial collision
     // cluster exceeds 256 probes. No mutation before an exact hit/empty
@@ -38,90 +38,90 @@ module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
             t_uint64 modulus 0 t_uint64 bucket 0 t_uint64 buckets 0 t_uint64 probes 0
             t_uint64 identity 0
         }
-        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || @tag > 2
-            return 0
-        end
-        if @tag == 0
-            if @lo != 0 || @hi != 0 || @content != 0 || @primitive > 11 || (@flags & 1536) != @flags || (@primitive == 0 && @flags != 0)
-                return 0
-            end
-        else
-            if !TemporalTypedInternValid(@pool, @content) || (@tag == 1 && (@lo != 0 || @hi != 0)) || (@tag == 2 && @lo == 0 && @hi == 0)
-                return 0
-            end
-            row = TemporalTypedInternRow(@pool, @content)
-            depth = TemporalCellGet(@row, 4) + 1
-            if @depth > 128 || TemporalCellGet(@row, 5) == 0 || @primitive != TemporalCellGet(@row, 5) || @flags != TemporalCellGet(@row, 6)
-                return 0
-            end
-        end
-        capacity = TemporalCellGet(@pool, 1)
-        count = TemporalCellGet(@pool, 2)
-        modulus = @capacity * 2 + 1
-        buckets = TemporalTypedInternBuckets(@pool)
-        bucket = TemporalTypedInternMod(@tag * 13 + TemporalTypedInternMod(@lo, @modulus) * 17 + TemporalTypedInternMod(@hi, @modulus) * 31 + @content * 37 + @primitive * 41 + @flags * 43, @modulus)
-        while @probes < 256 && @probes < @modulus
-            identity = TemporalCellGet(@buckets, @bucket)
-            if @identity == 0
-                if @count >= @capacity
-                    return 0
-                end
-                identity = @count + 1
-                row = TemporalTypedInternRow(@pool, @identity)
-                call TemporalCellSet(@row, 0, @tag)
-                call TemporalCellSet(@row, 1, @lo)
-                call TemporalCellSet(@row, 2, @hi)
-                call TemporalCellSet(@row, 3, @content)
-                call TemporalCellSet(@row, 4, @depth)
-                call TemporalCellSet(@row, 5, @primitive)
-                call TemporalCellSet(@row, 6, @flags)
-                call TemporalCellSet(@buckets, @bucket, @identity)
-                call TemporalCellSet(@pool, 2, @identity)
-                return @identity
-            end
-            if @identity > @count
-                return 0
-            end
-            row = TemporalTypedInternRow(@pool, @identity)
-            if TemporalCellGet(@row, 0) == @tag && TemporalCellGet(@row, 1) == @lo && TemporalCellGet(@row, 2) == @hi && TemporalCellGet(@row, 3) == @content && TemporalCellGet(@row, 5) == @primitive && TemporalCellGet(@row, 6) == @flags
-                return @identity
-            end
-            ++bucket
-            if @bucket == @modulus
-                bucket = 0
-            end
-            ++probes
-        end
-        return 0
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || @tag > 2;
+            return 0;
+        end;
+        if @tag == 0;
+            if @lo != 0 || @hi != 0 || @content != 0 || @primitive > 11 || (@flags & 1536) != @flags || (@primitive == 0 && @flags != 0);
+                return 0;
+            end;
+        else;
+            if !TemporalTypedInternValid(@pool, @content) || (@tag == 1 && (@lo != 0 || @hi != 0)) || (@tag == 2 && @lo == 0 && @hi == 0);
+                return 0;
+            end;
+            row = TemporalTypedInternRow(@pool, @content);
+            depth = TemporalCellGet(@row, 4) + 1;
+            if @depth > 128 || TemporalCellGet(@row, 5) == 0 || @primitive != TemporalCellGet(@row, 5) || @flags != TemporalCellGet(@row, 6);
+                return 0;
+            end;
+        end;
+        capacity = TemporalCellGet(@pool, 1);
+        count = TemporalCellGet(@pool, 2);
+        modulus = @capacity * 2 + 1;
+        buckets = TemporalTypedInternBuckets(@pool);
+        bucket = TemporalTypedInternMod(@tag * 13 + TemporalTypedInternMod(@lo, @modulus) * 17 + TemporalTypedInternMod(@hi, @modulus) * 31 + @content * 37 + @primitive * 41 + @flags * 43, @modulus);
+        while @probes < 256 && @probes < @modulus;
+            identity = TemporalCellGet(@buckets, @bucket);
+            if @identity == 0;
+                if @count >= @capacity;
+                    return 0;
+                end;
+                identity = @count + 1;
+                row = TemporalTypedInternRow(@pool, @identity);
+                call TemporalCellSet(@row, 0, @tag);
+                call TemporalCellSet(@row, 1, @lo);
+                call TemporalCellSet(@row, 2, @hi);
+                call TemporalCellSet(@row, 3, @content);
+                call TemporalCellSet(@row, 4, @depth);
+                call TemporalCellSet(@row, 5, @primitive);
+                call TemporalCellSet(@row, 6, @flags);
+                call TemporalCellSet(@buckets, @bucket, @identity);
+                call TemporalCellSet(@pool, 2, @identity);
+                return @identity;
+            end;
+            if @identity > @count;
+                return 0;
+            end;
+            row = TemporalTypedInternRow(@pool, @identity);
+            if TemporalCellGet(@row, 0) == @tag && TemporalCellGet(@row, 1) == @lo && TemporalCellGet(@row, 2) == @hi && TemporalCellGet(@row, 3) == @content && TemporalCellGet(@row, 5) == @primitive && TemporalCellGet(@row, 6) == @flags;
+                return @identity;
+            end;
+            ++bucket;
+            if @bucket == @modulus;
+                bucket = 0;
+            end;
+            ++probes;
+        end;
+        return 0;
     }
 
-    func TemporalTypedInternScalar(t_uint64 pool,t_uint64 primitive,t_uint64 flags) -> t_uint64 => TemporalTypedInternNode(@pool, 0, 0, 0, 0, @primitive, @flags)
+    func TemporalTypedInternScalar(t_uint64 pool,t_uint64 primitive,t_uint64 flags) -> t_uint64 => TemporalTypedInternNode(@pool, 0, 0, 0, 0, @primitive, @flags);
 
     // Construct an exact type even when the descriptor was absent from
     // the executable. Evaluating it returns its already interned suffix.
     func TemporalTypedInternDesignate(t_uint64 pool,t_uint64 content,t_uint64 tag,t_uint64 lo,t_uint64 hi) -> t_uint64
     {
-        if !TemporalTypedInternValid(@pool, @content) || @tag == 0
-            return 0
-        end
-        t_uint64 row = TemporalTypedInternRow(@pool, @content)
-        return TemporalTypedInternNode(@pool, @tag, @lo, @hi, @content, TemporalCellGet(@row, 5), TemporalCellGet(@row, 6))
+        if !TemporalTypedInternValid(@pool, @content) || @tag == 0;
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedInternRow(@pool, @content);
+        return TemporalTypedInternNode(@pool, @tag, @lo, @hi, @content, TemporalCellGet(@row, 5), TemporalCellGet(@row, 6));
     }
 
     func TemporalTypedInternEvaluate(t_uint64 pool,t_uint64 identity) -> t_uint64
     {
-        if !TemporalTypedInternValid(@pool, @identity)
-            return 0
-        end
-        return TemporalCellGet(TemporalTypedInternRow(@pool, @identity), 3)
+        if !TemporalTypedInternValid(@pool, @identity);
+            return 0;
+        end;
+        return TemporalCellGet(TemporalTypedInternRow(@pool, @identity), 3);
     }
 
     func TemporalTypedInternWire(t_uint64 pool,t_uint64 index) -> t_uint64
     {
-        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || @index >= TemporalCellGet(@pool, 3)
-            return 0
-        end
-        return TemporalCellGet(@pool, 4 + @index)
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || @index >= TemporalCellGet(@pool, 3);
+            return 0;
+        end;
+        return TemporalCellGet(@pool, 4 + @index);
     }
 
     // Intern a validated descriptor from the terminal outwards. The
@@ -134,40 +134,40 @@ module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
             t_uint64 depthCode 0 t_uint64 depth 0 t_uint64 cursor 0 t_uint64 tag 0
             t_uint64 identity 0 t_uint64 lo 0 t_uint64 hi 0 t_uint64 i 0
         }
-        depthCode = TemporalTypedDomainType(@bytes, @size)
-        if @depthCode == 0 || @scratch == 0 || @scratchExtent < @depthCode - 1
-            return 0
-        end
-        depth = @depthCode - 1
-        while @i < @depth
-            call TemporalCellSet(@scratch, @i, @cursor)
-            if TemporalAuthorityReadByte(@bytes, @cursor) == 2
-                cursor = @cursor + 17
-            else
-                ++cursor
-            end
-            ++i
-        end
-        identity = TemporalTypedInternScalar(@pool, TemporalAuthorityReadByte(@bytes, @cursor + 1), TemporalReadU32(@bytes, @cursor + 2))
-        if @identity == 0
-            return 0
-        end
-        while @i != 0
-            --i
-            cursor = TemporalCellGet(@scratch, @i)
-            tag = TemporalAuthorityReadByte(@bytes, @cursor)
-            lo = 0
-            hi = 0
-            if @tag == 2
-                lo = TemporalTypedWireU64(@bytes, @cursor + 1)
-                hi = TemporalTypedWireU64(@bytes, @cursor + 9)
-            end
-            identity = TemporalTypedInternDesignate(@pool, @identity, @tag, @lo, @hi)
-            if @identity == 0
-                return 0
-            end
-        end
-        return @identity
+        depthCode = TemporalTypedDomainType(@bytes, @size);
+        if @depthCode == 0 || @scratch == 0 || @scratchExtent < @depthCode - 1;
+            return 0;
+        end;
+        depth = @depthCode - 1;
+        while @i < @depth;
+            call TemporalCellSet(@scratch, @i, @cursor);
+            if TemporalAuthorityReadByte(@bytes, @cursor) == 2;
+                cursor = @cursor + 17;
+            else;
+                ++cursor;
+            end;
+            ++i;
+        end;
+        identity = TemporalTypedInternScalar(@pool, TemporalAuthorityReadByte(@bytes, @cursor + 1), TemporalReadU32(@bytes, @cursor + 2));
+        if @identity == 0;
+            return 0;
+        end;
+        while @i != 0;
+            --i;
+            cursor = TemporalCellGet(@scratch, @i);
+            tag = TemporalAuthorityReadByte(@bytes, @cursor);
+            lo = 0;
+            hi = 0;
+            if @tag == 2;
+                lo = TemporalTypedWireU64(@bytes, @cursor + 1);
+                hi = TemporalTypedWireU64(@bytes, @cursor + 9);
+            end;
+            identity = TemporalTypedInternDesignate(@pool, @identity, @tag, @lo, @hi);
+            if @identity == 0;
+                return 0;
+            end;
+        end;
+        return @identity;
     }
 
     // Import every wire entry and its recursive suffixes. A failed
@@ -180,54 +180,54 @@ module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
             t_uint64 count 0 t_uint64 needed 0 t_uint64 i 0 t_uint64 row 0
             t_uint64 offset 0 t_uint64 size 0 t_uint64 identity 0
         }
-        if @pool == 0 || @extent == 0
-            return 0
-        end
-        call TemporalCellSet(@pool, 0, 0)
-        if @types == 0 || @bytes == 0 || @scratch == 0 || @scratchExtent < 128
-            return 0
-        end
-        count = TemporalCellGet(@types, 3)
-        needed = TemporalTypedInternCells(@capacity, @count)
-        if @count == 0 || @needed == 0 || @needed > @extent || TemporalCellGet(@types, 0) != 20
-            return 0
-        end
-        while @i < @needed
-            call TemporalCellSet(@pool, @i, 0)
-            ++i
-        end
-        call TemporalCellSet(@pool, 1, @capacity)
-        call TemporalCellSet(@pool, 3, @count)
-        call TemporalCellSet(@pool, 0, 1)
-        i = 0
-        while @i < @count
-            row = TemporalTypedTypeRow(@types, @i)
-            offset = TemporalCellGet(@row, 0)
-            size = TemporalCellGet(@row, 1)
-            if @offset > @length || @size > @length - @offset
-                call TemporalCellSet(@pool, 0, 0)
-                return 0
-            end
-            identity = TemporalTypedInternDescriptor(@pool, @bytes + @offset, @size, @scratch, @scratchExtent)
-            if @identity == 0
-                call TemporalCellSet(@pool, 0, 0)
-                return 0
-            end
-            call TemporalCellSet(@pool, 4 + @i, @identity)
-            ++i
-        end
-        return 1
+        if @pool == 0 || @extent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@pool, 0, 0);
+        if @types == 0 || @bytes == 0 || @scratch == 0 || @scratchExtent < 128;
+            return 0;
+        end;
+        count = TemporalCellGet(@types, 3);
+        needed = TemporalTypedInternCells(@capacity, @count);
+        if @count == 0 || @needed == 0 || @needed > @extent || TemporalCellGet(@types, 0) != 20;
+            return 0;
+        end;
+        while @i < @needed;
+            call TemporalCellSet(@pool, @i, 0);
+            ++i;
+        end;
+        call TemporalCellSet(@pool, 1, @capacity);
+        call TemporalCellSet(@pool, 3, @count);
+        call TemporalCellSet(@pool, 0, 1);
+        i = 0;
+        while @i < @count;
+            row = TemporalTypedTypeRow(@types, @i);
+            offset = TemporalCellGet(@row, 0);
+            size = TemporalCellGet(@row, 1);
+            if @offset > @length || @size > @length - @offset;
+                call TemporalCellSet(@pool, 0, 0);
+                return 0;
+            end;
+            identity = TemporalTypedInternDescriptor(@pool, @bytes + @offset, @size, @scratch, @scratchExtent);
+            if @identity == 0;
+                call TemporalCellSet(@pool, 0, 0);
+                return 0;
+            end;
+            call TemporalCellSet(@pool, 4 + @i, @identity);
+            ++i;
+        end;
+        return 1;
     }
 
     // Metadata is an exact structural view of a valid pool-local ID.
     // Never use the ID as a location, binder or execution capability.
     func TemporalTypedInternDescribe(t_uint64 pool,t_uint64 identity,t_uint64 output,t_uint64 extent) -> t_uint64
     {
-        if !TemporalTypedInternValid(@pool, @identity) || @output == 0 || @extent < 7
-            return 0
-        end
-        call TemporalTypedFlowCopy(TemporalTypedInternRow(@pool, @identity), @output, 7)
-        return 1
+        if !TemporalTypedInternValid(@pool, @identity) || @output == 0 || @extent < 7;
+            return 0;
+        end;
+        call TemporalTypedFlowCopy(TemporalTypedInternRow(@pool, @identity), @output, 7);
+        return 1;
     }
 
     // Canonical checkpoint: header (marker, capacity, count, wire count),
@@ -235,35 +235,35 @@ module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
     // admitted capacity. Hash buckets are accelerators, not persisted state.
     func TemporalTypedInternCheckpointCells(t_uint64 capacity,t_uint64 wireCount) -> t_uint64
     {
-        if TemporalTypedInternCells(@capacity, @wireCount) == 0 || @wireCount == 0
-            return 0
-        end
-        return 4 + @wireCount + @capacity * 7
+        if TemporalTypedInternCells(@capacity, @wireCount) == 0 || @wireCount == 0;
+            return 0;
+        end;
+        return 4 + @wireCount + @capacity * 7;
     }
 
-    func TemporalTypedInternCheckpointRow(t_uint64 image,t_uint64 identity) -> t_uint64 => TemporalCellAddress(@image, 4 + TemporalCellGet(@image, 3) + (@identity - 1) * 7)
+    func TemporalTypedInternCheckpointRow(t_uint64 image,t_uint64 identity) -> t_uint64 => TemporalCellAddress(@image, 4 + TemporalCellGet(@image, 3) + (@identity - 1) * 7);
 
     // Validate a structural node with its strictly earlier content
     // row, or zero for a terminal. No hash or pointer identity is used.
     func TemporalTypedInternCheckpointNodeValid(t_uint64 row,t_uint64 identity,t_uint64 contentRow) -> t_uint64
     {
-        t_uint64 tag = TemporalCellGet(@row, 0)
-        t_uint64 lo = TemporalCellGet(@row, 1)
-        t_uint64 hi = TemporalCellGet(@row, 2)
-        t_uint64 content = TemporalCellGet(@row, 3)
-        t_uint64 depth = TemporalCellGet(@row, 4)
-        t_uint64 primitive = TemporalCellGet(@row, 5)
-        t_uint64 flags = TemporalCellGet(@row, 6)
-        if @tag > 2 || @primitive > 11 || (@flags & 1536) != @flags
-            return 0
-        end
-        if @tag == 0
-            return @lo == 0 && @hi == 0 && @content == 0 && @depth == 0 && (@primitive != 0 || @flags == 0)
-        end
-        if @content == 0 || @content >= @identity || @contentRow == 0 || @depth == 0 || @depth > 128 || @primitive == 0 || (@tag == 1 && (@lo != 0 || @hi != 0)) || (@tag == 2 && @lo == 0 && @hi == 0)
-            return 0
-        end
-        return TemporalCellGet(@contentRow, 4) + 1 == @depth && TemporalCellGet(@contentRow, 5) == @primitive && TemporalCellGet(@contentRow, 6) == @flags
+        t_uint64 tag = TemporalCellGet(@row, 0);
+        t_uint64 lo = TemporalCellGet(@row, 1);
+        t_uint64 hi = TemporalCellGet(@row, 2);
+        t_uint64 content = TemporalCellGet(@row, 3);
+        t_uint64 depth = TemporalCellGet(@row, 4);
+        t_uint64 primitive = TemporalCellGet(@row, 5);
+        t_uint64 flags = TemporalCellGet(@row, 6);
+        if @tag > 2 || @primitive > 11 || (@flags & 1536) != @flags;
+            return 0;
+        end;
+        if @tag == 0;
+            return @lo == 0 && @hi == 0 && @content == 0 && @depth == 0 && (@primitive != 0 || @flags == 0);
+        end;
+        if @content == 0 || @content >= @identity || @contentRow == 0 || @depth == 0 || @depth > 128 || @primitive == 0 || (@tag == 1 && (@lo != 0 || @hi != 0)) || (@tag == 2 && @lo == 0 && @hi == 0);
+            return 0;
+        end;
+        return TemporalCellGet(@contentRow, 4) + 1 == @depth && TemporalCellGet(@contentRow, 5) == @primitive && TemporalCellGet(@contentRow, 6) == @flags;
     }
 
     // Trusted private live pool; no mutation or re-interning on capture.
@@ -275,51 +275,51 @@ module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
             t_uint64 i 0 t_uint64 row 0 t_uint64 content 0 t_uint64 parent 0
             t_uint64 destination 0 t_uint64 j 0
         }
-        if @pool == 0 || TemporalCellGet(@pool, 0) != 1
-            return 0
-        end
-        t_uint64 capacity = TemporalCellGet(@pool, 1)
-        t_uint64 count = TemporalCellGet(@pool, 2)
-        t_uint64 wire = TemporalCellGet(@pool, 3)
-        t_uint64 needed = TemporalTypedInternCheckpointCells(@capacity, @wire)
-        if @needed == 0 || @needed != @outputExtent || @count == 0 || @count > @capacity || !TemporalTypedJournalDisjoint(@pool, TemporalTypedInternCells(@capacity, @wire), @output, @outputExtent)
-            return 0
-        end
-        while @i < @wire
-            if !TemporalTypedInternValid(@pool, TemporalCellGet(@pool, 4 + @i))
-                return 0
-            end
-            ++i
-        end
-        i = 1
-        while @i <= @count
-            row = TemporalTypedInternRow(@pool, @i)
-            content = TemporalCellGet(@row, 3)
-            parent = 0
-            if @content != 0 && @content < @i
-                parent = TemporalTypedInternRow(@pool, @content)
-            end
-            if !TemporalTypedInternCheckpointNodeValid(@row, @i, @parent)
-                return 0
-            end
-            ++i
-        end
-        call TemporalTypedFlowCopy(@pool, @output, 4 + @wire)
-        i = 1
-        while @i <= @capacity
-            destination = TemporalTypedInternCheckpointRow(@output, @i)
-            if @i <= @count
-                call TemporalTypedFlowCopy(TemporalTypedInternRow(@pool, @i), @destination, 7)
-            else
-                j = 0
-                while @j < 7
-                    call TemporalCellSet(@destination, @j, 0)
-                    ++j
-                end
-            end
-            ++i
-        end
-        return 1
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1;
+            return 0;
+        end;
+        t_uint64 capacity = TemporalCellGet(@pool, 1);
+        t_uint64 count = TemporalCellGet(@pool, 2);
+        t_uint64 wire = TemporalCellGet(@pool, 3);
+        t_uint64 needed = TemporalTypedInternCheckpointCells(@capacity, @wire);
+        if @needed == 0 || @needed != @outputExtent || @count == 0 || @count > @capacity || !TemporalTypedJournalDisjoint(@pool, TemporalTypedInternCells(@capacity, @wire), @output, @outputExtent);
+            return 0;
+        end;
+        while @i < @wire;
+            if !TemporalTypedInternValid(@pool, TemporalCellGet(@pool, 4 + @i));
+                return 0;
+            end;
+            ++i;
+        end;
+        i = 1;
+        while @i <= @count;
+            row = TemporalTypedInternRow(@pool, @i);
+            content = TemporalCellGet(@row, 3);
+            parent = 0;
+            if @content != 0 && @content < @i;
+                parent = TemporalTypedInternRow(@pool, @content);
+            end;
+            if !TemporalTypedInternCheckpointNodeValid(@row, @i, @parent);
+                return 0;
+            end;
+            ++i;
+        end;
+        call TemporalTypedFlowCopy(@pool, @output, 4 + @wire);
+        i = 1;
+        while @i <= @capacity;
+            destination = TemporalTypedInternCheckpointRow(@output, @i);
+            if @i <= @count;
+                call TemporalTypedFlowCopy(TemporalTypedInternRow(@pool, @i), @destination, 7);
+            else;
+                j = 0;
+                while @j < 7;
+                    call TemporalCellSet(@destination, @j, 0);
+                    ++j;
+                end;
+            end;
+            ++i;
+        end;
+        return 1;
     }
 
     // Restore into a freshly independently admitted, unpublished staging
@@ -335,66 +335,66 @@ module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
             t_uint64 i 0 t_uint64 j 0 t_uint64 row 0 t_uint64 previous 0
             t_uint64 content 0 t_uint64 parent 0 t_uint64 rebuilt 0
         }
-        if @pool == 0 || @extent < 4 || @image == 0 || @imageExtent < 4 || TemporalCellGet(@pool, 0) != 1 || TemporalCellGet(@image, 0) != 1
-            return 0
-        end
-        t_uint64 capacity = TemporalCellGet(@pool, 1)
-        t_uint64 wire = TemporalCellGet(@pool, 3)
-        t_uint64 prefix = TemporalCellGet(@pool, 2)
-        t_uint64 count = TemporalCellGet(@image, 2)
-        t_uint64 needed = TemporalTypedInternCheckpointCells(@capacity, @wire)
-        if @needed == 0 || @imageExtent != @needed || TemporalTypedInternCells(@capacity, @wire) > @extent || TemporalCellGet(@image, 1) != @capacity || TemporalCellGet(@image, 3) != @wire || @prefix == 0 || @count < @prefix || @count > @capacity || !TemporalTypedJournalDisjoint(@pool, @extent, @image, @imageExtent)
-            return 0
-        end
-        while @i < @wire
-            if TemporalCellGet(@image, 4 + @i) != TemporalCellGet(@pool, 4 + @i) || !TemporalTypedInternValid(@pool, TemporalCellGet(@pool, 4 + @i))
-                return 0
-            end
-            ++i
-        end
-        i = 1
-        while @i <= @capacity
-            row = TemporalTypedInternCheckpointRow(@image, @i)
-            if @i <= @count
-                content = TemporalCellGet(@row, 3)
-                parent = 0
-                if @content != 0 && @content < @i
-                    parent = TemporalTypedInternCheckpointRow(@image, @content)
-                end
-                if !TemporalTypedInternCheckpointNodeValid(@row, @i, @parent)
-                    return 0
-                end
-                if @i <= @prefix
-                    previous = TemporalTypedInternRow(@pool, @i)
-                    j = 0
-                    while @j < 7
-                        if TemporalCellGet(@row, @j) != TemporalCellGet(@previous, @j)
-                            return 0
-                        end
-                        ++j
-                    end
-                end
-            else
-                j = 0
-                while @j < 7
-                    if TemporalCellGet(@row, @j) != 0
-                        return 0
-                    end
-                    ++j
-                end
-            end
-            ++i
-        end
-        i = @prefix + 1
-        while @i <= @count
-            row = TemporalTypedInternCheckpointRow(@image, @i)
-            rebuilt = TemporalTypedInternNode(@pool, TemporalCellGet(@row, 0), TemporalCellGet(@row, 1), TemporalCellGet(@row, 2), TemporalCellGet(@row, 3), TemporalCellGet(@row, 5), TemporalCellGet(@row, 6))
-            if @rebuilt != @i
-                call TemporalCellSet(@pool, 0, 0)
-                return 0
-            end
-            ++i
-        end
-        return 1
+        if @pool == 0 || @extent < 4 || @image == 0 || @imageExtent < 4 || TemporalCellGet(@pool, 0) != 1 || TemporalCellGet(@image, 0) != 1;
+            return 0;
+        end;
+        t_uint64 capacity = TemporalCellGet(@pool, 1);
+        t_uint64 wire = TemporalCellGet(@pool, 3);
+        t_uint64 prefix = TemporalCellGet(@pool, 2);
+        t_uint64 count = TemporalCellGet(@image, 2);
+        t_uint64 needed = TemporalTypedInternCheckpointCells(@capacity, @wire);
+        if @needed == 0 || @imageExtent != @needed || TemporalTypedInternCells(@capacity, @wire) > @extent || TemporalCellGet(@image, 1) != @capacity || TemporalCellGet(@image, 3) != @wire || @prefix == 0 || @count < @prefix || @count > @capacity || !TemporalTypedJournalDisjoint(@pool, @extent, @image, @imageExtent);
+            return 0;
+        end;
+        while @i < @wire;
+            if TemporalCellGet(@image, 4 + @i) != TemporalCellGet(@pool, 4 + @i) || !TemporalTypedInternValid(@pool, TemporalCellGet(@pool, 4 + @i));
+                return 0;
+            end;
+            ++i;
+        end;
+        i = 1;
+        while @i <= @capacity;
+            row = TemporalTypedInternCheckpointRow(@image, @i);
+            if @i <= @count;
+                content = TemporalCellGet(@row, 3);
+                parent = 0;
+                if @content != 0 && @content < @i;
+                    parent = TemporalTypedInternCheckpointRow(@image, @content);
+                end;
+                if !TemporalTypedInternCheckpointNodeValid(@row, @i, @parent);
+                    return 0;
+                end;
+                if @i <= @prefix;
+                    previous = TemporalTypedInternRow(@pool, @i);
+                    j = 0;
+                    while @j < 7;
+                        if TemporalCellGet(@row, @j) != TemporalCellGet(@previous, @j);
+                            return 0;
+                        end;
+                        ++j;
+                    end;
+                end;
+            else;
+                j = 0;
+                while @j < 7;
+                    if TemporalCellGet(@row, @j) != 0;
+                        return 0;
+                    end;
+                    ++j;
+                end;
+            end;
+            ++i;
+        end;
+        i = @prefix + 1;
+        while @i <= @count;
+            row = TemporalTypedInternCheckpointRow(@image, @i);
+            rebuilt = TemporalTypedInternNode(@pool, TemporalCellGet(@row, 0), TemporalCellGet(@row, 1), TemporalCellGet(@row, 2), TemporalCellGet(@row, 3), TemporalCellGet(@row, 5), TemporalCellGet(@row, 6));
+            if @rebuilt != @i;
+                call TemporalCellSet(@pool, 0, 0);
+                return 0;
+            end;
+            ++i;
+        end;
+        return 1;
     }
 }

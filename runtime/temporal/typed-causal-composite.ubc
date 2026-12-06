@@ -3,17 +3,17 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
     // Private exclusive active cursor: root, component count, eight
     // fixed 51-cell slots (count, stride, residue, sixteen triples).
     // Seal produces one compact immutable composite hierarchy leaf.
-    func TemporalTypedCausalCompositeSlot(t_uint64 state,t_uint64 index) -> t_uint64 => TemporalCellAddress(@state, 2 + @index * 51)
+    func TemporalTypedCausalCompositeSlot(t_uint64 state,t_uint64 index) -> t_uint64 => TemporalCellAddress(@state, 2 + @index * 51);
 
     func TemporalTypedCausalCompositeInit(t_uint64 state,t_uint64 stateExtent,t_uint64 arena,t_uint64 extent,t_uint64 root) -> t_uint64
     {
-        t_uint64 used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
-        if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @root) || @stateExtent < 410 || !TemporalTypedVectorExtent(@state, @stateExtent) || !TemporalTypedJournalDisjoint(@state, @stateExtent, @arena, @extent)
-            return 0
-        end
-        call TemporalCellSet(@state, 0, @root)
-        call TemporalCellSet(@state, 1, 0)
-        return 1
+        t_uint64 used = TemporalTypedCausalHierarchyUsed(@arena, @extent);
+        if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @root) || @stateExtent < 410 || !TemporalTypedVectorExtent(@state, @stateExtent) || !TemporalTypedJournalDisjoint(@state, @stateExtent, @arena, @extent);
+            return 0;
+        end;
+        call TemporalCellSet(@state, 0, @root);
+        call TemporalCellSet(@state, 1, 0);
+        return 1;
     }
 
     func TemporalTypedCausalCompositeValid(t_uint64 state,t_uint64 stateExtent,t_uint64 arena,t_uint64 extent) -> t_uint64
@@ -22,47 +22,47 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
         {
             t_uint64 used 0 t_uint64 count 0 t_uint64 i 0 t_uint64 slot 0 t_uint64 runs 0
         }
-        used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
-        if @used == 0 || @stateExtent < 410 || !TemporalTypedVectorExtent(@state, @stateExtent) || !TemporalTypedJournalDisjoint(@state, @stateExtent, @arena, @extent)
-            return 0
-        end
-        count = TemporalCellGet(@state, 1)
-        if @count > 8 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, TemporalCellGet(@state, 0))
-            return 0
-        end
-        while @i < @count
-            slot = TemporalTypedCausalCompositeSlot(@state, @i)
-            runs = TemporalCellGet(@slot, 0)
-            if @runs == 0 || @runs > 16 || !TemporalTypedCausalActiveLattice(TemporalCellAddress(@slot, 3), 48, @runs, TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2))
-                return 0
-            end
-            ++i
-        end
-        return 1
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent);
+        if @used == 0 || @stateExtent < 410 || !TemporalTypedVectorExtent(@state, @stateExtent) || !TemporalTypedJournalDisjoint(@state, @stateExtent, @arena, @extent);
+            return 0;
+        end;
+        count = TemporalCellGet(@state, 1);
+        if @count > 8 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, TemporalCellGet(@state, 0));
+            return 0;
+        end;
+        while @i < @count;
+            slot = TemporalTypedCausalCompositeSlot(@state, @i);
+            runs = TemporalCellGet(@slot, 0);
+            if @runs == 0 || @runs > 16 || !TemporalTypedCausalActiveLattice(TemporalCellAddress(@slot, 3), 48, @runs, TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2));
+                return 0;
+            end;
+            ++i;
+        end;
+        return 1;
     }
 
     func TemporalTypedCausalCompositeReplace(t_uint64 slot,t_uint64 strips,t_uint64 count,t_uint64 stride,t_uint64 residue) -> t_void
     {
-        t_uint64 i = 0
-        while @i < @count * 3
-            call TemporalCellSet(@slot, 3 + @i, TemporalCellGet(@strips, @i))
-            ++i
-        end
-        call TemporalCellSet(@slot, 0, @count)
-        call TemporalCellSet(@slot, 1, @stride)
-        call TemporalCellSet(@slot, 2, @residue)
+        t_uint64 i = 0;
+        while @i < @count * 3;
+            call TemporalCellSet(@slot, 3 + @i, TemporalCellGet(@strips, @i));
+            ++i;
+        end;
+        call TemporalCellSet(@slot, 0, @count);
+        call TemporalCellSet(@slot, 1, @stride);
+        call TemporalCellSet(@slot, 2, @residue);
     }
 
     func TemporalTypedCausalCompositeScratch(t_uint64 state,t_uint64 stateExtent,t_uint64 arena,t_uint64 extent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
     {
-        return TemporalTypedVectorExtent(@scratch, @scratchExtent) && TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @state, @stateExtent) && TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @arena, @extent)
+        return TemporalTypedVectorExtent(@scratch, @scratchExtent) && TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @state, @stateExtent) && TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @arena, @extent);
     }
 
     // No persistent raw addresses. Scratch packs at most 128 rows.
     // Failed sealing leaves both live cursor and arena unchanged.
     func TemporalTypedCausalCompositeSeal(t_uint64 state,t_uint64 stateExtent,t_uint64 arena,t_uint64 extent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
     {
-        return TemporalTypedCausalCompositeSealMemo(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent, 0, 0)
+        return TemporalTypedCausalCompositeSealMemo(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent, 0, 0);
     }
 
     // Explicit owner-selected memo profile; default rotation retains
@@ -74,61 +74,61 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
             t_uint64 root 0 t_uint64 count 0 t_uint64 i 0 t_uint64 j 0
             t_uint64 slot 0 t_uint64 rows 0 t_uint64 stride 0 t_uint64 residue 0
         }
-        if !TemporalTypedCausalCompositeValid(@state, @stateExtent, @arena, @extent)
-            return 0
-        end
-        root = TemporalCellGet(@state, 0)
-        count = TemporalCellGet(@state, 1)
-        if @count == 0
-            return @root + 1
-        end
-        if @count == 1
-            slot = TemporalTypedCausalCompositeSlot(@state, 0)
-            root = TemporalTypedCausalHierarchyAppend(@arena, @extent, @root, TemporalCellAddress(@slot, 3), 48, TemporalCellGet(@slot, 0), TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2))
-        else
-            if !TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent)
-                return 0
-            end
-            while @i < @count
-                slot = TemporalTypedCausalCompositeSlot(@state, @i)
-                rows = @rows + TemporalCellGet(@slot, 0)
-                ++i
-            end
-            if @rows > @scratchExtent / 4
-                return 0
-            end
-            rows = 0
-            i = 0
-            while @i < @count
-                slot = TemporalTypedCausalCompositeSlot(@state, @i)
-                stride = TemporalCellGet(@slot, 1)
-                residue = TemporalCellGet(@slot, 2)
-                j = 0
-                while @j < TemporalCellGet(@slot, 0)
-                    call TemporalCellSet(@scratch, @rows * 4, TemporalCellGet(@slot, 3 + @j * 3) * @stride + @residue)
-                    call TemporalCellSet(@scratch, @rows * 4 + 1, TemporalCellGet(@slot, 4 + @j * 3) * @stride + @residue)
-                    call TemporalCellSet(@scratch, @rows * 4 + 2, @stride)
-                    call TemporalCellSet(@scratch, @rows * 4 + 3, TemporalCellGet(@slot, 5 + @j * 3))
-                    ++rows
-                    ++j
-                end
-                ++i
-            end
-            if @catalog != 0 && @rows >= 4 && @rows <= 16 && @scratchExtent >= @rows * 8
-                if !TemporalTypedJournalDisjoint(@catalog, @catalogExtent, @state, @stateExtent)
-                    return 0
-                end
-                root = TemporalTypedCausalTopologyMemoAppend(@arena, @extent, @root, @scratch, @rows * 4, @rows, @catalog, @catalogExtent, TemporalCellAddress(@scratch, @rows * 4), @scratchExtent - @rows * 4)
-            else
-                root = TemporalTypedCausalHierarchyAppendPacked(@arena, @extent, @root, @scratch, @scratchExtent, @rows)
-            end
-        end
-        if @root == 0
-            return 0
-        end
-        call TemporalCellSet(@state, 0, @root)
-        call TemporalCellSet(@state, 1, 0)
-        return @root + 1
+        if !TemporalTypedCausalCompositeValid(@state, @stateExtent, @arena, @extent);
+            return 0;
+        end;
+        root = TemporalCellGet(@state, 0);
+        count = TemporalCellGet(@state, 1);
+        if @count == 0;
+            return @root + 1;
+        end;
+        if @count == 1;
+            slot = TemporalTypedCausalCompositeSlot(@state, 0);
+            root = TemporalTypedCausalHierarchyAppend(@arena, @extent, @root, TemporalCellAddress(@slot, 3), 48, TemporalCellGet(@slot, 0), TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2));
+        else;
+            if !TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent);
+                return 0;
+            end;
+            while @i < @count;
+                slot = TemporalTypedCausalCompositeSlot(@state, @i);
+                rows = @rows + TemporalCellGet(@slot, 0);
+                ++i;
+            end;
+            if @rows > @scratchExtent / 4;
+                return 0;
+            end;
+            rows = 0;
+            i = 0;
+            while @i < @count;
+                slot = TemporalTypedCausalCompositeSlot(@state, @i);
+                stride = TemporalCellGet(@slot, 1);
+                residue = TemporalCellGet(@slot, 2);
+                j = 0;
+                while @j < TemporalCellGet(@slot, 0);
+                    call TemporalCellSet(@scratch, @rows * 4, TemporalCellGet(@slot, 3 + @j * 3) * @stride + @residue);
+                    call TemporalCellSet(@scratch, @rows * 4 + 1, TemporalCellGet(@slot, 4 + @j * 3) * @stride + @residue);
+                    call TemporalCellSet(@scratch, @rows * 4 + 2, @stride);
+                    call TemporalCellSet(@scratch, @rows * 4 + 3, TemporalCellGet(@slot, 5 + @j * 3));
+                    ++rows;
+                    ++j;
+                end;
+                ++i;
+            end;
+            if @catalog != 0 && @rows >= 4 && @rows <= 16 && @scratchExtent >= @rows * 8;
+                if !TemporalTypedJournalDisjoint(@catalog, @catalogExtent, @state, @stateExtent);
+                    return 0;
+                end;
+                root = TemporalTypedCausalTopologyMemoAppend(@arena, @extent, @root, @scratch, @rows * 4, @rows, @catalog, @catalogExtent, TemporalCellAddress(@scratch, @rows * 4), @scratchExtent - @rows * 4);
+            else;
+                root = TemporalTypedCausalHierarchyAppendPacked(@arena, @extent, @root, @scratch, @scratchExtent, @rows);
+            end;
+        end;
+        if @root == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@state, 0, @root);
+        call TemporalCellSet(@state, 1, 0);
+        return @root + 1;
     }
 
     // Exact pairwise coverage on admitted lattices. Each requested
@@ -145,40 +145,40 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
             t_uint64 remaining 0 t_uint64 covered 0 t_uint64 wanted 0
             t_uint64 complete 0
         }
-        while @i < @requestedCount
-            cursor = TemporalCellGet(@requested, @i * 3)
-            lastQ = TemporalCellGet(@requested, @i * 3 + 1)
-            wanted = TemporalCellGet(@requested, @i * 3 + 2)
-            point = @cursor * @requestedStride + @requestedResidue
-            if @point % @availableStride != @availableResidue || (@cursor != @lastQ && @requestedStride % @availableStride != 0)
-                return 0
-            end
-            complete = 0
-            j = 0
-            while @j < @availableCount
-                first = TemporalCellGet(@available, @j * 3) * @availableStride + @availableResidue
-                last = TemporalCellGet(@available, @j * 3 + 1) * @availableStride + @availableResidue
-                if @last >= @point
-                    if @first > @point || TemporalCellGet(@available, @j * 3 + 2) < @wanted
-                        return 0
-                    end
-                    remaining = @lastQ - @cursor
-                    covered = (@last - @point) / @requestedStride
-                    if @covered >= @remaining
-                        complete = 1
-                        break
-                    end
-                    cursor = @cursor + @covered + 1
-                    point = @cursor * @requestedStride + @requestedResidue
-                end
-                ++j
-            end
-            if @complete == 0
-                return 0
-            end
-            ++i
-        end
-        return 1
+        while @i < @requestedCount;
+            cursor = TemporalCellGet(@requested, @i * 3);
+            lastQ = TemporalCellGet(@requested, @i * 3 + 1);
+            wanted = TemporalCellGet(@requested, @i * 3 + 2);
+            point = @cursor * @requestedStride + @requestedResidue;
+            if @point % @availableStride != @availableResidue || (@cursor != @lastQ && @requestedStride % @availableStride != 0);
+                return 0;
+            end;
+            complete = 0;
+            j = 0;
+            while @j < @availableCount;
+                first = TemporalCellGet(@available, @j * 3) * @availableStride + @availableResidue;
+                last = TemporalCellGet(@available, @j * 3 + 1) * @availableStride + @availableResidue;
+                if @last >= @point;
+                    if @first > @point || TemporalCellGet(@available, @j * 3 + 2) < @wanted;
+                        return 0;
+                    end;
+                    remaining = @lastQ - @cursor;
+                    covered = (@last - @point) / @requestedStride;
+                    if @covered >= @remaining;
+                        complete = 1;
+                        break;
+                    end;
+                    cursor = @cursor + @covered + 1;
+                    point = @cursor * @requestedStride + @requestedResidue;
+                end;
+                ++j;
+            end;
+            if @complete == 0;
+                return 0;
+            end;
+            ++i;
+        end;
+        return 1;
     }
 
     // Shift live components only; uninitialized padding is not read.
@@ -188,13 +188,13 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
         {
             t_uint64 slot 0 t_uint64 nextSlot 0
         }
-        while @index + 1 < @parts
-            slot = TemporalTypedCausalCompositeSlot(@state, @index)
-            nextSlot = TemporalTypedCausalCompositeSlot(@state, @index + 1)
-            call TemporalTypedCausalCompositeReplace(@slot, TemporalCellAddress(@nextSlot, 3), TemporalCellGet(@nextSlot, 0), TemporalCellGet(@nextSlot, 1), TemporalCellGet(@nextSlot, 2))
-            ++index
-        end
-        call TemporalCellSet(@state, 1, @parts - 1)
+        while @index + 1 < @parts;
+            slot = TemporalTypedCausalCompositeSlot(@state, @index);
+            nextSlot = TemporalTypedCausalCompositeSlot(@state, @index + 1);
+            call TemporalTypedCausalCompositeReplace(@slot, TemporalCellAddress(@nextSlot, 3), TemporalCellGet(@nextSlot, 0), TemporalCellGet(@nextSlot, 1), TemporalCellGet(@nextSlot, 2));
+            ++index;
+        end;
+        call TemporalCellSet(@state, 1, @parts - 1);
     }
 
     // Prove two nonempty finite progressions are disjoint and fill a
@@ -209,41 +209,41 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
             t_uint64 divisor 0 t_uint64 step 0 t_uint64 first 0 t_uint64 last 0
             t_uint64 aDistance 0 t_uint64 bDistance 0 t_uint64 total 0
         }
-        if @aStep == 0 || @bStep == 0 || @aFirst > @aLast || @bFirst > @bLast || (@aLast - @aFirst) % @aStep != 0 || (@bLast - @bFirst) % @bStep != 0
-            return 0
-        end
-        divisor = TemporalTypedCausalHierarchyGcd(@aStep, @bStep)
-        if @aLast >= @bFirst && @bLast >= @aFirst && @aFirst % @divisor == @bFirst % @divisor
-            return 0
-        end
-        first = @aFirst
-        last = @aLast
-        if @bFirst < @first
-            first = @bFirst
-        end
-        if @bLast > @last
-            last = @bLast
-        end
-        step = TemporalTypedCausalHierarchyGcd(@aFirst - @first, @bFirst - @first)
-        if @aFirst != @aLast
-            step = TemporalTypedCausalHierarchyGcd(@step, @aStep)
-        end
-        if @bFirst != @bLast
-            step = TemporalTypedCausalHierarchyGcd(@step, @bStep)
-        end
-        if @step == 0
-            return 0
-        end
-        aDistance = (@aLast - @aFirst) / @aStep
-        bDistance = (@bLast - @bFirst) / @bStep
-        if @aDistance >= 0xFFFF_FFFF_FFFF_FFFF - @bDistance
-            return 0
-        end
-        total = @aDistance + @bDistance + 1
-        if (@last - @first) / @step != @total
-            return 0
-        end
-        return @step
+        if @aStep == 0 || @bStep == 0 || @aFirst > @aLast || @bFirst > @bLast || (@aLast - @aFirst) % @aStep != 0 || (@bLast - @bFirst) % @bStep != 0;
+            return 0;
+        end;
+        divisor = TemporalTypedCausalHierarchyGcd(@aStep, @bStep);
+        if @aLast >= @bFirst && @bLast >= @aFirst && @aFirst % @divisor == @bFirst % @divisor;
+            return 0;
+        end;
+        first = @aFirst;
+        last = @aLast;
+        if @bFirst < @first;
+            first = @bFirst;
+        end;
+        if @bLast > @last;
+            last = @bLast;
+        end;
+        step = TemporalTypedCausalHierarchyGcd(@aFirst - @first, @bFirst - @first);
+        if @aFirst != @aLast;
+            step = TemporalTypedCausalHierarchyGcd(@step, @aStep);
+        end;
+        if @bFirst != @bLast;
+            step = TemporalTypedCausalHierarchyGcd(@step, @bStep);
+        end;
+        if @step == 0;
+            return 0;
+        end;
+        aDistance = (@aLast - @aFirst) / @aStep;
+        bDistance = (@bLast - @bFirst) / @bStep;
+        if @aDistance >= 0xFFFF_FFFF_FFFF_FFFF - @bDistance;
+            return 0;
+        end;
+        total = @aDistance + @bDistance + 1;
+        if (@last - @first) / @step != @total;
+            return 0;
+        end;
+        return @step;
     }
 
     // One-run equal-counter fusion. Source can be another active slot.
@@ -255,34 +255,34 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
             t_uint64 aStep 0 t_uint64 aResidue 0 t_uint64 aFirst 0 t_uint64 aLast 0
             t_uint64 bFirst 0 t_uint64 bLast 0 t_uint64 step 0 t_uint64 value 0
         }
-        if @count != 1 || TemporalCellGet(@slot, 0) != 1
-            return 0
-        end
-        value = TemporalCellGet(@strips, 2)
-        if @value != TemporalCellGet(@slot, 5)
-            return 0
-        end
-        aStep = TemporalCellGet(@slot, 1)
-        aResidue = TemporalCellGet(@slot, 2)
-        aFirst = TemporalCellGet(@slot, 3) * @aStep + @aResidue
-        aLast = TemporalCellGet(@slot, 4) * @aStep + @aResidue
-        bFirst = TemporalCellGet(@strips, 0) * @stride + @residue
-        bLast = TemporalCellGet(@strips, 1) * @stride + @residue
-        step = TemporalTypedCausalCompositeFusionStep(@aFirst, @aLast, @aStep, @bFirst, @bLast, @stride)
-        if @step == 0
-            return 0
-        end
-        if @bFirst < @aFirst
-            aFirst = @bFirst
-        end
-        if @bLast > @aLast
-            aLast = @bLast
-        end
-        call TemporalCellSet(@slot, 1, @step)
-        call TemporalCellSet(@slot, 2, @aFirst % @step)
-        call TemporalCellSet(@slot, 3, @aFirst / @step)
-        call TemporalCellSet(@slot, 4, @aLast / @step)
-        return 1
+        if @count != 1 || TemporalCellGet(@slot, 0) != 1;
+            return 0;
+        end;
+        value = TemporalCellGet(@strips, 2);
+        if @value != TemporalCellGet(@slot, 5);
+            return 0;
+        end;
+        aStep = TemporalCellGet(@slot, 1);
+        aResidue = TemporalCellGet(@slot, 2);
+        aFirst = TemporalCellGet(@slot, 3) * @aStep + @aResidue;
+        aLast = TemporalCellGet(@slot, 4) * @aStep + @aResidue;
+        bFirst = TemporalCellGet(@strips, 0) * @stride + @residue;
+        bLast = TemporalCellGet(@strips, 1) * @stride + @residue;
+        step = TemporalTypedCausalCompositeFusionStep(@aFirst, @aLast, @aStep, @bFirst, @bLast, @stride);
+        if @step == 0;
+            return 0;
+        end;
+        if @bFirst < @aFirst;
+            aFirst = @bFirst;
+        end;
+        if @bLast > @aLast;
+            aLast = @bLast;
+        end;
+        call TemporalCellSet(@slot, 1, @step);
+        call TemporalCellSet(@slot, 2, @aFirst % @step);
+        call TemporalCellSet(@slot, 3, @aFirst / @step);
+        call TemporalCellSet(@slot, 4, @aLast / @step);
+        return 1;
     }
 
     // A successful fusion may enable another fusion (e.g. four residue
@@ -295,29 +295,29 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
             t_uint64 parts 0 t_uint64 i 0 t_uint64 j 0
             t_uint64 slot 0 t_uint64 otherSlot 0 t_uint64 changed 0
         }
-        parts = TemporalCellGet(@state, 1)
-        while @parts > 1
-            changed = 0
-            i = 0
-            while @i < @parts && @changed == 0
-                slot = TemporalTypedCausalCompositeSlot(@state, @i)
-                j = @i + 1
-                while @j < @parts
-                    otherSlot = TemporalTypedCausalCompositeSlot(@state, @j)
-                    if TemporalTypedCausalCompositeFuseSlot(@slot, TemporalCellAddress(@otherSlot, 3), TemporalCellGet(@otherSlot, 0), TemporalCellGet(@otherSlot, 1), TemporalCellGet(@otherSlot, 2))
-                        call TemporalTypedCausalCompositeRemove(@state, @j, @parts)
-                        --parts
-                        changed = 1
-                        break
-                    end
-                    ++j
-                end
-                ++i
-            end
-            if @changed == 0
-                break
-            end
-        end
+        parts = TemporalCellGet(@state, 1);
+        while @parts > 1;
+            changed = 0;
+            i = 0;
+            while @i < @parts && @changed == 0;
+                slot = TemporalTypedCausalCompositeSlot(@state, @i);
+                j = @i + 1;
+                while @j < @parts;
+                    otherSlot = TemporalTypedCausalCompositeSlot(@state, @j);
+                    if TemporalTypedCausalCompositeFuseSlot(@slot, TemporalCellAddress(@otherSlot, 3), TemporalCellGet(@otherSlot, 0), TemporalCellGet(@otherSlot, 1), TemporalCellGet(@otherSlot, 2));
+                        call TemporalTypedCausalCompositeRemove(@state, @j, @parts);
+                        --parts;
+                        changed = 1;
+                        break;
+                    end;
+                    ++j;
+                end;
+                ++i;
+            end;
+            if @changed == 0;
+                break;
+            end;
+        end;
     }
 
     // Constrain the common lattice by actual occupied coordinates.
@@ -328,32 +328,32 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
         {
             t_uint64 i 0 t_uint64 first 0
         }
-        while @i < @count && @step != 1
-            first = TemporalCellGet(@strips, @i * 3) * @stride + @residue
-            step = TemporalTypedCausalHierarchyGcd(@step, @first - @origin)
-            if TemporalCellGet(@strips, @i * 3) != TemporalCellGet(@strips, @i * 3 + 1)
-                step = TemporalTypedCausalHierarchyGcd(@step, @stride)
-            end
-            ++i
-        end
-        return @step
+        while @i < @count && @step != 1;
+            first = TemporalCellGet(@strips, @i * 3) * @stride + @residue;
+            step = TemporalTypedCausalHierarchyGcd(@step, @first - @origin);
+            if TemporalCellGet(@strips, @i * 3) != TemporalCellGet(@strips, @i * 3 + 1);
+                step = TemporalTypedCausalHierarchyGcd(@step, @stride);
+            end;
+            ++i;
+        end;
+        return @step;
     }
 
     // Append canonical ordered quotient interval to private 48-cell
     // scratch. Coalesce before testing capacity. Return count+1 or 0.
     func TemporalTypedCausalCompositeRebaseEmit(t_uint64 output,t_uint64 used,t_uint64 first,t_uint64 last,t_uint64 value) -> t_uint64
     {
-        if @used != 0 && @first - TemporalCellGet(@output, (@used - 1) * 3 + 1) == 1 && @value == TemporalCellGet(@output, (@used - 1) * 3 + 2)
-            call TemporalCellSet(@output, (@used - 1) * 3 + 1, @last)
-            return @used + 1
-        end
-        if @used == 16
-            return 0
-        end
-        call TemporalCellSet(@output, @used * 3, @first)
-        call TemporalCellSet(@output, @used * 3 + 1, @last)
-        call TemporalCellSet(@output, @used * 3 + 2, @value)
-        return @used + 2
+        if @used != 0 && @first - TemporalCellGet(@output, (@used - 1) * 3 + 1) == 1 && @value == TemporalCellGet(@output, (@used - 1) * 3 + 2);
+            call TemporalCellSet(@output, (@used - 1) * 3 + 1, @last);
+            return @used + 1;
+        end;
+        if @used == 16;
+            return 0;
+        end;
+        call TemporalCellSet(@output, @used * 3, @first);
+        call TemporalCellSet(@output, @used * 3 + 1, @last);
+        call TemporalCellSet(@output, @used * 3 + 2, @value);
+        return @used + 2;
     }
 
     // Admitted input and disjoint scratch. Exact rebase onto a common
@@ -368,43 +368,43 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
             t_uint64 distance 0 t_uint64 value 0 t_uint64 q 0
             t_uint64 increment 0 t_uint64 emitted 0
         }
-        while @i < @count
-            first = TemporalCellGet(@strips, @i * 3)
-            last = TemporalCellGet(@strips, @i * 3 + 1)
-            distance = @last - @first
-            value = TemporalCellGet(@strips, @i * 3 + 2)
-            first = @first * @stride + @residue
-            if @first % @step != @targetResidue || (@distance != 0 && @stride % @step != 0)
-                return 0
-            end
-            q = @first / @step
-            if @distance == 0 || @stride == @step
-                emitted = TemporalTypedCausalCompositeRebaseEmit(@output, @used, @q, @q + @distance, @value)
-                if @emitted == 0
-                    return 0
-                end
-                used = @emitted - 1
-            else
-                if @distance >= 16
-                    return 0
-                end
-                increment = @stride / @step
-                while 1
-                    emitted = TemporalTypedCausalCompositeRebaseEmit(@output, @used, @q, @q, @value)
-                    if @emitted == 0
-                        return 0
-                    end
-                    used = @emitted - 1
-                    if @distance == 0
-                        break
-                    end
-                    --distance
-                    q = @q + @increment
-                end
-            end
-            ++i
-        end
-        return @used + 1
+        while @i < @count;
+            first = TemporalCellGet(@strips, @i * 3);
+            last = TemporalCellGet(@strips, @i * 3 + 1);
+            distance = @last - @first;
+            value = TemporalCellGet(@strips, @i * 3 + 2);
+            first = @first * @stride + @residue;
+            if @first % @step != @targetResidue || (@distance != 0 && @stride % @step != 0);
+                return 0;
+            end;
+            q = @first / @step;
+            if @distance == 0 || @stride == @step;
+                emitted = TemporalTypedCausalCompositeRebaseEmit(@output, @used, @q, @q + @distance, @value);
+                if @emitted == 0;
+                    return 0;
+                end;
+                used = @emitted - 1;
+            else;
+                if @distance >= 16;
+                    return 0;
+                end;
+                increment = @stride / @step;
+                while 1;
+                    emitted = TemporalTypedCausalCompositeRebaseEmit(@output, @used, @q, @q, @value);
+                    if @emitted == 0;
+                        return 0;
+                    end;
+                    used = @emitted - 1;
+                    if @distance == 0;
+                        break;
+                    end;
+                    --distance;
+                    q = @q + @increment;
+                end;
+            end;
+            ++i;
+        end;
+        return @used + 1;
     }
 
     // Three 48-cell scratch regions, all disjoint from live operands.
@@ -418,38 +418,38 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
             t_uint64 rightWork 0 t_uint64 resultWork 0 t_uint64 leftSize 0
             t_uint64 rightSize 0 t_uint64 needed 0
         }
-        lhs = TemporalCellAddress(@slot, 3)
-        lhsCount = TemporalCellGet(@slot, 0)
-        lhsStride = TemporalCellGet(@slot, 1)
-        lhsResidue = TemporalCellGet(@slot, 2)
-        origin = TemporalCellGet(@lhs, 0) * @lhsStride + @lhsResidue
-        first = TemporalCellGet(@strips, 0) * @stride + @residue
-        if @first < @origin
-            origin = @first
-        end
-        step = TemporalTypedCausalCompositeConstrain(@lhs, @lhsCount, @lhsStride, @lhsResidue, @origin, 0)
-        step = TemporalTypedCausalCompositeConstrain(@strips, @count, @stride, @residue, @origin, @step)
-        if @step == 0
-            step = 1
-        end
-        targetResidue = @origin % @step
-        rightWork = TemporalCellAddress(@scratch, 48)
-        resultWork = TemporalCellAddress(@scratch, 96)
-        leftSize = TemporalTypedCausalCompositeRebaseCore(@lhs, @lhsCount, @lhsStride, @lhsResidue, @step, @targetResidue, @scratch)
-        if @leftSize == 0
-            return 0
-        end
-        rightSize = TemporalTypedCausalCompositeRebaseCore(@strips, @count, @stride, @residue, @step, @targetResidue, @rightWork)
-        if @rightSize == 0
-            return 0
-        end
-        needed = TemporalTypedCausalStripsSweep(@scratch, @leftSize - 1, @rightWork, @rightSize - 1, 0, 0)
-        if @needed > 17
-            return 0
-        end
-        call TemporalTypedCausalStripsSweep(@scratch, @leftSize - 1, @rightWork, @rightSize - 1, @resultWork, 0)
-        call TemporalTypedCausalCompositeReplace(@slot, @resultWork, @needed - 1, @step, @targetResidue)
-        return 1
+        lhs = TemporalCellAddress(@slot, 3);
+        lhsCount = TemporalCellGet(@slot, 0);
+        lhsStride = TemporalCellGet(@slot, 1);
+        lhsResidue = TemporalCellGet(@slot, 2);
+        origin = TemporalCellGet(@lhs, 0) * @lhsStride + @lhsResidue;
+        first = TemporalCellGet(@strips, 0) * @stride + @residue;
+        if @first < @origin;
+            origin = @first;
+        end;
+        step = TemporalTypedCausalCompositeConstrain(@lhs, @lhsCount, @lhsStride, @lhsResidue, @origin, 0);
+        step = TemporalTypedCausalCompositeConstrain(@strips, @count, @stride, @residue, @origin, @step);
+        if @step == 0;
+            step = 1;
+        end;
+        targetResidue = @origin % @step;
+        rightWork = TemporalCellAddress(@scratch, 48);
+        resultWork = TemporalCellAddress(@scratch, 96);
+        leftSize = TemporalTypedCausalCompositeRebaseCore(@lhs, @lhsCount, @lhsStride, @lhsResidue, @step, @targetResidue, @scratch);
+        if @leftSize == 0;
+            return 0;
+        end;
+        rightSize = TemporalTypedCausalCompositeRebaseCore(@strips, @count, @stride, @residue, @step, @targetResidue, @rightWork);
+        if @rightSize == 0;
+            return 0;
+        end;
+        needed = TemporalTypedCausalStripsSweep(@scratch, @leftSize - 1, @rightWork, @rightSize - 1, 0, 0);
+        if @needed > 17;
+            return 0;
+        end;
+        call TemporalTypedCausalStripsSweep(@scratch, @leftSize - 1, @rightWork, @rightSize - 1, @resultWork, 0);
+        call TemporalTypedCausalCompositeReplace(@slot, @resultWork, @needed - 1, @step, @targetResidue);
+        return 1;
     }
 
     // Sufficient exact collective proof over finite periodic segments.
@@ -473,142 +473,142 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
             t_uint64 phaseCount 0 t_uint64 phase 0 t_uint64 probe 0 t_uint64 covered 0
             t_uint64 budget 4096
         }
-        parts = TemporalCellGet(@state, 1)
-        while @targetIndex < @targetCount
-            cursor = TemporalCellGet(@target, @targetIndex * 3)
-            lastQ = TemporalCellGet(@target, @targetIndex * 3 + 1)
-            wanted = TemporalCellGet(@target, @targetIndex * 3 + 2)
-            while 1
-                point = @cursor * @targetStride + @targetResidue
-                segmentDistance = @lastQ - @cursor
-                period = 1
-                i = 0
-                while @i <= @parts
-                    if @i != @excluded || @i == @parts
-                        if @i == @parts
-                            strips = @extra
-                            count = @extraCount
-                            stride = @extraStride
-                            residue = @extraResidue
-                        else
-                            slot = TemporalTypedCausalCompositeSlot(@state, @i)
-                            strips = TemporalCellAddress(@slot, 3)
-                            count = TemporalCellGet(@slot, 0)
-                            stride = TemporalCellGet(@slot, 1)
-                            residue = TemporalCellGet(@slot, 2)
-                        end
-                        j = 0
-                        while @j < @count
-                            if @budget == 0
-                                return 0
-                            end
-                            --budget
-                            if TemporalCellGet(@strips, @j * 3 + 2) >= @wanted
-                                first = TemporalCellGet(@strips, @j * 3) * @stride + @residue
-                                last = TemporalCellGet(@strips, @j * 3 + 1) * @stride + @residue
-                                if @last >= @point
-                                    if @first > @point
-                                        distance = @first - @point
-                                        if @distance % @targetStride == 0
-                                            distance = @distance / @targetStride
-                                        else
-                                            distance = @distance / @targetStride + 1
-                                        end
-                                        if @distance <= @segmentDistance
-                                            segmentDistance = @distance - 1
-                                        end
-                                    else
-                                        distance = (@last - @point) / @targetStride
-                                        if @distance < @segmentDistance
-                                            segmentDistance = @distance
-                                        end
-                                        if @period <= 64
-                                            candidatePeriod = @stride / TemporalTypedCausalHierarchyGcd(@stride, @targetStride)
-                                            factor = @candidatePeriod / TemporalTypedCausalHierarchyGcd(@period, @candidatePeriod)
-                                            if @factor > 64 / @period
-                                                period = 65
-                                            else
-                                                period = @period * @factor
-                                            end
-                                        end
-                                    end
-                                end
-                            end
-                            ++j
-                        end
-                    end
-                    ++i
-                end
-                if @segmentDistance < 64
-                    phaseCount = @segmentDistance + 1
-                    if @period < @phaseCount
-                        phaseCount = @period
-                    end
-                else
-                    if @period > 64
-                        return 0
-                    end
-                    phaseCount = @period
-                end
-                phase = 0
-                while @phase < @phaseCount
-                    probe = @point + @phase * @targetStride
-                    covered = 0
-                    i = 0
-                    while @i <= @parts && @covered == 0
-                        if @budget == 0
-                            return 0
-                        end
-                        --budget
-                        if @i != @excluded || @i == @parts
-                            if @i == @parts
-                                strips = @extra
-                                count = @extraCount
-                                stride = @extraStride
-                                residue = @extraResidue
-                            else
-                                slot = TemporalTypedCausalCompositeSlot(@state, @i)
-                                strips = TemporalCellAddress(@slot, 3)
-                                count = TemporalCellGet(@slot, 0)
-                                stride = TemporalCellGet(@slot, 1)
-                                residue = TemporalCellGet(@slot, 2)
-                            end
-                            if @count != 0
-                                if @probe % @stride == @residue
-                                    if TemporalTypedCausalStripsCounterCore(@strips, @count, @probe / @stride) >= @wanted
-                                        covered = 1
-                                    end
-                                end
-                            end
-                        end
-                        ++i
-                    end
-                    if @covered == 0
-                        return 0
-                    end
-                    ++phase
-                end
-                if @segmentDistance == @lastQ - @cursor
-                    break
-                end
-                cursor = @cursor + @segmentDistance + 1
-            end
-            ++targetIndex
-        end
-        return 1
+        parts = TemporalCellGet(@state, 1);
+        while @targetIndex < @targetCount;
+            cursor = TemporalCellGet(@target, @targetIndex * 3);
+            lastQ = TemporalCellGet(@target, @targetIndex * 3 + 1);
+            wanted = TemporalCellGet(@target, @targetIndex * 3 + 2);
+            while 1;
+                point = @cursor * @targetStride + @targetResidue;
+                segmentDistance = @lastQ - @cursor;
+                period = 1;
+                i = 0;
+                while @i <= @parts;
+                    if @i != @excluded || @i == @parts;
+                        if @i == @parts;
+                            strips = @extra;
+                            count = @extraCount;
+                            stride = @extraStride;
+                            residue = @extraResidue;
+                        else;
+                            slot = TemporalTypedCausalCompositeSlot(@state, @i);
+                            strips = TemporalCellAddress(@slot, 3);
+                            count = TemporalCellGet(@slot, 0);
+                            stride = TemporalCellGet(@slot, 1);
+                            residue = TemporalCellGet(@slot, 2);
+                        end;
+                        j = 0;
+                        while @j < @count;
+                            if @budget == 0;
+                                return 0;
+                            end;
+                            --budget;
+                            if TemporalCellGet(@strips, @j * 3 + 2) >= @wanted;
+                                first = TemporalCellGet(@strips, @j * 3) * @stride + @residue;
+                                last = TemporalCellGet(@strips, @j * 3 + 1) * @stride + @residue;
+                                if @last >= @point;
+                                    if @first > @point;
+                                        distance = @first - @point;
+                                        if @distance % @targetStride == 0;
+                                            distance = @distance / @targetStride;
+                                        else;
+                                            distance = @distance / @targetStride + 1;
+                                        end;
+                                        if @distance <= @segmentDistance;
+                                            segmentDistance = @distance - 1;
+                                        end;
+                                    else;
+                                        distance = (@last - @point) / @targetStride;
+                                        if @distance < @segmentDistance;
+                                            segmentDistance = @distance;
+                                        end;
+                                        if @period <= 64;
+                                            candidatePeriod = @stride / TemporalTypedCausalHierarchyGcd(@stride, @targetStride);
+                                            factor = @candidatePeriod / TemporalTypedCausalHierarchyGcd(@period, @candidatePeriod);
+                                            if @factor > 64 / @period;
+                                                period = 65;
+                                            else;
+                                                period = @period * @factor;
+                                            end;
+                                        end;
+                                    end;
+                                end;
+                            end;
+                            ++j;
+                        end;
+                    end;
+                    ++i;
+                end;
+                if @segmentDistance < 64;
+                    phaseCount = @segmentDistance + 1;
+                    if @period < @phaseCount;
+                        phaseCount = @period;
+                    end;
+                else;
+                    if @period > 64;
+                        return 0;
+                    end;
+                    phaseCount = @period;
+                end;
+                phase = 0;
+                while @phase < @phaseCount;
+                    probe = @point + @phase * @targetStride;
+                    covered = 0;
+                    i = 0;
+                    while @i <= @parts && @covered == 0;
+                        if @budget == 0;
+                            return 0;
+                        end;
+                        --budget;
+                        if @i != @excluded || @i == @parts;
+                            if @i == @parts;
+                                strips = @extra;
+                                count = @extraCount;
+                                stride = @extraStride;
+                                residue = @extraResidue;
+                            else;
+                                slot = TemporalTypedCausalCompositeSlot(@state, @i);
+                                strips = TemporalCellAddress(@slot, 3);
+                                count = TemporalCellGet(@slot, 0);
+                                stride = TemporalCellGet(@slot, 1);
+                                residue = TemporalCellGet(@slot, 2);
+                            end;
+                            if @count != 0;
+                                if @probe % @stride == @residue;
+                                    if TemporalTypedCausalStripsCounterCore(@strips, @count, @probe / @stride) >= @wanted;
+                                        covered = 1;
+                                    end;
+                                end;
+                            end;
+                        end;
+                        ++i;
+                    end;
+                    if @covered == 0;
+                        return 0;
+                    end;
+                    ++phase;
+                end;
+                if @segmentDistance == @lastQ - @cursor;
+                    break;
+                end;
+                cursor = @cursor + @segmentDistance + 1;
+            end;
+            ++targetIndex;
+        end;
+        return 1;
     }
 
     // Fast periodic certificate first, then general CRT if scratch
     // is available. Both are positive-only proofs.
     func TemporalTypedCausalCompositeCollectiveTry(t_uint64 state,t_uint64 excluded,t_uint64 target,t_uint64 targetCount,t_uint64 targetStride,t_uint64 targetResidue,t_uint64 extra,t_uint64 extraCount,t_uint64 extraStride,t_uint64 extraResidue,t_uint64 proofScratch) -> t_uint64
     {
-        if TemporalTypedCausalCompositeCollective(@state, @excluded, @target, @targetCount, @targetStride, @targetResidue, @extra, @extraCount, @extraStride, @extraResidue)
-            return 1
-        end
-        if @proofScratch == 0
-            return 0
-        end
-        return TemporalTypedCausalCollectiveProve(@state, @excluded, @target, @targetCount, @targetStride, @targetResidue, @extra, @extraCount, @extraStride, @extraResidue, @proofScratch)
+        if TemporalTypedCausalCompositeCollective(@state, @excluded, @target, @targetCount, @targetStride, @targetResidue, @extra, @extraCount, @extraStride, @extraResidue);
+            return 1;
+        end;
+        if @proofScratch == 0;
+            return 0;
+        end;
+        return TemporalTypedCausalCollectiveProve(@state, @excluded, @target, @targetCount, @targetStride, @targetResidue, @extra, @extraCount, @extraStride, @extraResidue, @proofScratch);
     }
 
     // Same-lattice components fuse when their result fits sixteen runs.
@@ -622,117 +622,117 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
             t_uint64 parts 0 t_uint64 i 0 t_uint64 slot 0 t_uint64 runs 0
             t_uint64 activeStrips 0 t_uint64 needed 0 t_uint64 status 1 t_uint64 originalParts 0 t_uint64 proofScratch 0
         }
-        if !TemporalTypedCausalCompositeValid(@state, @stateExtent, @arena, @extent) || !TemporalTypedCausalActiveLattice(@strips, @stripExtent, @count, @stride, @residue) || !TemporalTypedJournalDisjoint(@state, @stateExtent, @strips, @stripExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @strips, @stripExtent)
-            return 0
-        end
-        if @count == 0
-            return 1
-        end
-        if @count > 16
-            return 3
-        end
-        parts = TemporalCellGet(@state, 1)
-        originalParts = @parts
+        if !TemporalTypedCausalCompositeValid(@state, @stateExtent, @arena, @extent) || !TemporalTypedCausalActiveLattice(@strips, @stripExtent, @count, @stride, @residue) || !TemporalTypedJournalDisjoint(@state, @stateExtent, @strips, @stripExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @strips, @stripExtent);
+            return 0;
+        end;
+        if @count == 0;
+            return 1;
+        end;
+        if @count > 16;
+            return 3;
+        end;
+        parts = TemporalCellGet(@state, 1);
+        originalParts = @parts;
         // If any existing component covers the entire incoming surface,
         // the union is unchanged, with no scratch or arena allocation.
-        while @i < @parts
-            slot = TemporalTypedCausalCompositeSlot(@state, @i)
-            if TemporalTypedCausalCompositeCoversCore(TemporalCellAddress(@slot, 3), TemporalCellGet(@slot, 0), TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2), @strips, @count, @stride, @residue)
-                return 1
-            end
-            ++i
-        end
+        while @i < @parts;
+            slot = TemporalTypedCausalCompositeSlot(@state, @i);
+            if TemporalTypedCausalCompositeCoversCore(TemporalCellAddress(@slot, 3), TemporalCellGet(@slot, 0), TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2), @strips, @count, @stride, @residue);
+                return 1;
+            end;
+            ++i;
+        end;
         // Otherwise detect incoming dominance. Once one component can
         // be removed, the incoming surface is guaranteed to fit a slot.
         // No fallible operation follows the first mutation in this path.
-        i = 0
-        while @i < @parts
-            slot = TemporalTypedCausalCompositeSlot(@state, @i)
-            if TemporalTypedCausalCompositeCoversCore(@strips, @count, @stride, @residue, TemporalCellAddress(@slot, 3), TemporalCellGet(@slot, 0), TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2))
-                call TemporalTypedCausalCompositeRemove(@state, @i, @parts)
-                --parts
-            else
-                ++i
-            end
-        end
-        if @parts != @originalParts
-            call TemporalTypedCausalCompositeReplace(TemporalTypedCausalCompositeSlot(@state, @parts), @strips, @count, @stride, @residue)
-            call TemporalCellSet(@state, 1, @parts + 1)
-            return 1
-        end
-        i = 0
-        while @i < @parts
-            slot = TemporalTypedCausalCompositeSlot(@state, @i)
-            if TemporalTypedCausalCompositeFuseSlot(@slot, @strips, @count, @stride, @residue)
-                call TemporalTypedCausalCompositeReduceRuns(@state)
-                return 1
-            end
-            ++i
-        end
-        i = 0
-        while @i < @parts
-            slot = TemporalTypedCausalCompositeSlot(@state, @i)
-            if @stride == TemporalCellGet(@slot, 1) && @residue == TemporalCellGet(@slot, 2)
-                runs = TemporalCellGet(@slot, 0)
-                activeStrips = TemporalCellAddress(@slot, 3)
-                needed = TemporalTypedCausalStripsJoinSize(@activeStrips, 48, @runs, @strips, @stripExtent, @count)
-                if @needed <= 17 && @needed != 0
-                    if @scratchExtent < 48 || !TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @strips, @stripExtent)
-                        return 0
-                    end
-                    call TemporalTypedCausalStripsSweep(@activeStrips, @runs, @strips, @count, @scratch, 0)
-                    call TemporalTypedCausalCompositeReplace(@slot, @scratch, @needed - 1, @stride, @residue)
-                    return 1
-                end
-            end
-            ++i
-        end
+        i = 0;
+        while @i < @parts;
+            slot = TemporalTypedCausalCompositeSlot(@state, @i);
+            if TemporalTypedCausalCompositeCoversCore(@strips, @count, @stride, @residue, TemporalCellAddress(@slot, 3), TemporalCellGet(@slot, 0), TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2));
+                call TemporalTypedCausalCompositeRemove(@state, @i, @parts);
+                --parts;
+            else;
+                ++i;
+            end;
+        end;
+        if @parts != @originalParts;
+            call TemporalTypedCausalCompositeReplace(TemporalTypedCausalCompositeSlot(@state, @parts), @strips, @count, @stride, @residue);
+            call TemporalCellSet(@state, 1, @parts + 1);
+            return 1;
+        end;
+        i = 0;
+        while @i < @parts;
+            slot = TemporalTypedCausalCompositeSlot(@state, @i);
+            if TemporalTypedCausalCompositeFuseSlot(@slot, @strips, @count, @stride, @residue);
+                call TemporalTypedCausalCompositeReduceRuns(@state);
+                return 1;
+            end;
+            ++i;
+        end;
+        i = 0;
+        while @i < @parts;
+            slot = TemporalTypedCausalCompositeSlot(@state, @i);
+            if @stride == TemporalCellGet(@slot, 1) && @residue == TemporalCellGet(@slot, 2);
+                runs = TemporalCellGet(@slot, 0);
+                activeStrips = TemporalCellAddress(@slot, 3);
+                needed = TemporalTypedCausalStripsJoinSize(@activeStrips, 48, @runs, @strips, @stripExtent, @count);
+                if @needed <= 17 && @needed != 0;
+                    if @scratchExtent < 48 || !TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @strips, @stripExtent);
+                        return 0;
+                    end;
+                    call TemporalTypedCausalStripsSweep(@activeStrips, @runs, @strips, @count, @scratch, 0);
+                    call TemporalTypedCausalCompositeReplace(@slot, @scratch, @needed - 1, @stride, @residue);
+                    return 1;
+                end;
+            end;
+            ++i;
+        end;
         // Optional bounded rebase: insufficient scratch simply keeps
         // the exact existing composite/rotation path.
-        if @scratchExtent >= 144 && TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent) && TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @strips, @stripExtent)
-            i = 0
-            while @i < @parts
-                slot = TemporalTypedCausalCompositeSlot(@state, @i)
-                if TemporalTypedCausalCompositeRebaseSlot(@slot, @strips, @count, @stride, @residue, @scratch)
-                    call TemporalTypedCausalCompositeReduceRuns(@state)
-                    return 1
-                end
-                ++i
-            end
-        end
+        if @scratchExtent >= 144 && TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent) && TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @strips, @stripExtent);
+            i = 0;
+            while @i < @parts;
+                slot = TemporalTypedCausalCompositeSlot(@state, @i);
+                if TemporalTypedCausalCompositeRebaseSlot(@slot, @strips, @count, @stride, @residue, @scratch);
+                    call TemporalTypedCausalCompositeReduceRuns(@state);
+                    return 1;
+                end;
+                ++i;
+            end;
+        end;
         // Only pay for the collective proof before an otherwise
         // necessary seal. First try to discard incoming; then remove
         // at most one existing component using the provisional union.
-        if @parts == 8
-            if @scratchExtent >= 71 && TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent) && TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @strips, @stripExtent)
-                proofScratch = @scratch
-            end
-            if TemporalTypedCausalCompositeCollectiveTry(@state, 8, @strips, @count, @stride, @residue, 0, 0, 1, 0, @proofScratch)
-                return 1
-            end
-            i = 0
-            while @i < @parts
-                slot = TemporalTypedCausalCompositeSlot(@state, @i)
-                if TemporalTypedCausalCompositeCollectiveTry(@state, @i, TemporalCellAddress(@slot, 3), TemporalCellGet(@slot, 0), TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2), @strips, @count, @stride, @residue, @proofScratch)
-                    call TemporalTypedCausalCompositeRemove(@state, @i, @parts)
-                    --parts
-                    call TemporalTypedCausalCompositeReplace(TemporalTypedCausalCompositeSlot(@state, @parts), @strips, @count, @stride, @residue)
-                    call TemporalCellSet(@state, 1, @parts + 1)
-                    return 1
-                end
-                ++i
-            end
-        end
-        if @parts == 8
-            if !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @strips, @stripExtent) || !TemporalTypedCausalCompositeSeal(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent)
-                return 0
-            end
-            parts = 0
-            status = 2
-        end
-        call TemporalTypedCausalCompositeReplace(TemporalTypedCausalCompositeSlot(@state, @parts), @strips, @count, @stride, @residue)
-        call TemporalCellSet(@state, 1, @parts + 1)
-        return @status
+        if @parts == 8;
+            if @scratchExtent >= 71 && TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent) && TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @strips, @stripExtent);
+                proofScratch = @scratch;
+            end;
+            if TemporalTypedCausalCompositeCollectiveTry(@state, 8, @strips, @count, @stride, @residue, 0, 0, 1, 0, @proofScratch);
+                return 1;
+            end;
+            i = 0;
+            while @i < @parts;
+                slot = TemporalTypedCausalCompositeSlot(@state, @i);
+                if TemporalTypedCausalCompositeCollectiveTry(@state, @i, TemporalCellAddress(@slot, 3), TemporalCellGet(@slot, 0), TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2), @strips, @count, @stride, @residue, @proofScratch);
+                    call TemporalTypedCausalCompositeRemove(@state, @i, @parts);
+                    --parts;
+                    call TemporalTypedCausalCompositeReplace(TemporalTypedCausalCompositeSlot(@state, @parts), @strips, @count, @stride, @residue);
+                    call TemporalCellSet(@state, 1, @parts + 1);
+                    return 1;
+                end;
+                ++i;
+            end;
+        end;
+        if @parts == 8;
+            if !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @strips, @stripExtent) || !TemporalTypedCausalCompositeSeal(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent);
+                return 0;
+            end;
+            parts = 0;
+            status = 2;
+        end;
+        call TemporalTypedCausalCompositeReplace(TemporalTypedCausalCompositeSlot(@state, @parts), @strips, @count, @stride, @residue);
+        call TemporalCellSet(@state, 1, @parts + 1);
+        return @status;
     }
 
     func TemporalTypedCausalCompositeCounter(t_uint64 state,t_uint64 stateExtent,t_uint64 arena,t_uint64 extent,t_uint64 dimension,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
@@ -741,21 +741,21 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
         {
             t_uint64 i 0 t_uint64 slot 0 t_uint64 known 0 t_uint64 stride 0 t_uint64 value 0
         }
-        if !TemporalTypedCausalCompositeValid(@state, @stateExtent, @arena, @extent) || @scratchExtent < 64 || !TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent)
-            return 0
-        end
-        known = TemporalTypedCausalHierarchyCounter(@arena, @extent, TemporalCellGet(@state, 0), @dimension, @scratch, @scratchExtent)
-        while @i < TemporalCellGet(@state, 1)
-            slot = TemporalTypedCausalCompositeSlot(@state, @i)
-            stride = TemporalCellGet(@slot, 1)
-            if @dimension % @stride == TemporalCellGet(@slot, 2)
-                value = TemporalTypedCausalStripsCounterCore(TemporalCellAddress(@slot, 3), TemporalCellGet(@slot, 0), @dimension / @stride)
-                if @value > @known
-                    known = @value
-                end
-            end
-            ++i
-        end
-        return @known
+        if !TemporalTypedCausalCompositeValid(@state, @stateExtent, @arena, @extent) || @scratchExtent < 64 || !TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        known = TemporalTypedCausalHierarchyCounter(@arena, @extent, TemporalCellGet(@state, 0), @dimension, @scratch, @scratchExtent);
+        while @i < TemporalCellGet(@state, 1);
+            slot = TemporalTypedCausalCompositeSlot(@state, @i);
+            stride = TemporalCellGet(@slot, 1);
+            if @dimension % @stride == TemporalCellGet(@slot, 2);
+                value = TemporalTypedCausalStripsCounterCore(TemporalCellAddress(@slot, 3), TemporalCellGet(@slot, 0), @dimension / @stride);
+                if @value > @known;
+                    known = @value;
+                end;
+            end;
+            ++i;
+        end;
+        return @known;
     }
 }

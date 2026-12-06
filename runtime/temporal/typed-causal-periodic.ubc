@@ -8,16 +8,16 @@ module (name:"temporal_typed_causal_periodic",version:"0.1",author:"Ubytec")
     // No persistent format, authority or scheduler receipt.
     func TemporalTypedCausalPeriodicShape(t_uint64 rows,t_uint64 period,t_uint64 strips) -> t_uint64
     {
-        if @rows == 0 || @period == 0 || @period > 16 || @strips == 0 || @strips > 16
-            return 0
-        end
-        if @period > 1 && @rows / @period < 3
-            return 0
-        end
-        return 3 + @period * @strips * 8
+        if @rows == 0 || @period == 0 || @period > 16 || @strips == 0 || @strips > 16;
+            return 0;
+        end;
+        if @period > 1 && @rows / @period < 3;
+            return 0;
+        end;
+        return 3 + @period * @strips * 8;
     }
 
-    func TemporalTypedCausalPeriodicModel(t_uint64 table,t_uint64 strips,t_uint64 phase,t_uint64 strip) -> t_uint64 => TemporalCellAddress(@table, 3 + (@phase * @strips + @strip) * 8)
+    func TemporalTypedCausalPeriodicModel(t_uint64 table,t_uint64 strips,t_uint64 phase,t_uint64 strip) -> t_uint64 => TemporalCellAddress(@table, 3 + (@phase * @strips + @strip) * 8);
 
     func TemporalTypedCausalPeriodicFitPass(t_uint64 rows,t_uint64 count,t_uint64 period,t_uint64 strips,t_uint64 output) -> t_uint64
     {
@@ -26,23 +26,23 @@ module (name:"temporal_typed_causal_periodic",version:"0.1",author:"Ubytec")
             t_uint64 phase 0 t_uint64 strip 0 t_uint64 cycles 0
             t_uint64 source 0 t_uint64 destination 0
         }
-        while @phase < @period
-            cycles = 1 + (@count - 1 - @phase) / @period
-            strip = 0
-            while @strip < @strips
-                source = TemporalCellAddress(@rows, (@phase * @strips + @strip) * 3)
-                destination = 0
-                if @output != 0
-                    destination = TemporalTypedCausalPeriodicModel(@output, @strips, @phase, @strip)
-                end
-                if !TemporalTypedCausalAffineFitCore(@source, @cycles, @period * @strips * 3, @destination)
-                    return 0
-                end
-                ++strip
-            end
-            ++phase
-        end
-        return 1
+        while @phase < @period;
+            cycles = 1 + (@count - 1 - @phase) / @period;
+            strip = 0;
+            while @strip < @strips;
+                source = TemporalCellAddress(@rows, (@phase * @strips + @strip) * 3);
+                destination = 0;
+                if @output != 0;
+                    destination = TemporalTypedCausalPeriodicModel(@output, @strips, @phase, @strip);
+                end;
+                if !TemporalTypedCausalAffineFitCore(@source, @cycles, @period * @strips * 3, @destination);
+                    return 0;
+                end;
+                ++strip;
+            end;
+            ++phase;
+        end;
+        return 1;
     }
 
     // All original rows and every strided fit are checked before any
@@ -50,28 +50,28 @@ module (name:"temporal_typed_causal_periodic",version:"0.1",author:"Ubytec")
     // On failure output remains unchanged, even for a late phase miss.
     func TemporalTypedCausalPeriodicFit(t_uint64 rows,t_uint64 extent,t_uint64 count,t_uint64 period,t_uint64 strips,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
-        t_uint64 needed = TemporalTypedCausalPeriodicShape(@count, @period, @strips)
-        if @needed == 0 || !TemporalTypedVectorExtent(@rows, @extent) || !TemporalTypedVectorExtent(@output, @outputExtent) || @outputExtent < @needed || @count > @extent / (@strips * 3) || !TemporalTypedJournalDisjoint(@rows, @extent, @output, @outputExtent)
-            return 0
-        end
-        t_uint64 i = 0
-        while @i < @count
-            if !TemporalTypedCausalStripsValidate(TemporalCellAddress(@rows, @i * @strips * 3), @strips * 3, @strips)
-                return 0
-            end
-            ++i
-        end
-        if !TemporalTypedCausalPeriodicFitPass(@rows, @count, @period, @strips, 0)
-            return 0
-        end
+        t_uint64 needed = TemporalTypedCausalPeriodicShape(@count, @period, @strips);
+        if @needed == 0 || !TemporalTypedVectorExtent(@rows, @extent) || !TemporalTypedVectorExtent(@output, @outputExtent) || @outputExtent < @needed || @count > @extent / (@strips * 3) || !TemporalTypedJournalDisjoint(@rows, @extent, @output, @outputExtent);
+            return 0;
+        end;
+        t_uint64 i = 0;
+        while @i < @count;
+            if !TemporalTypedCausalStripsValidate(TemporalCellAddress(@rows, @i * @strips * 3), @strips * 3, @strips);
+                return 0;
+            end;
+            ++i;
+        end;
+        if !TemporalTypedCausalPeriodicFitPass(@rows, @count, @period, @strips, 0);
+            return 0;
+        end;
         // Recompute the same proven coefficients from immutable input.
-        if !TemporalTypedCausalPeriodicFitPass(@rows, @count, @period, @strips, @output)
-            return 0
-        end
-        call TemporalCellSet(@output, 0, @count)
-        call TemporalCellSet(@output, 1, @period)
-        call TemporalCellSet(@output, 2, @strips)
-        return @needed
+        if !TemporalTypedCausalPeriodicFitPass(@rows, @count, @period, @strips, @output);
+            return 0;
+        end;
+        call TemporalCellSet(@output, 0, @count);
+        call TemporalCellSet(@output, 1, @period);
+        call TemporalCellSet(@output, 2, @strips);
+        return @needed;
     }
 
     // Structural admission of an externally supplied immutable model:
@@ -86,36 +86,36 @@ module (name:"temporal_typed_causal_periodic",version:"0.1",author:"Ubytec")
             t_uint64 phase 0 t_uint64 strip 0 t_uint64 cycles 0 t_uint64 model 0
             t_uint64 previousFirstEnd 0 t_uint64 previousLastEnd 0 t_uint64 lastStart 0 t_uint64 signs 0
         }
-        if !TemporalTypedVectorExtent(@table, @extent) || @extent < 3
-            return 0
-        end
-        count = TemporalCellGet(@table, 0)
-        period = TemporalCellGet(@table, 1)
-        strips = TemporalCellGet(@table, 2)
-        needed = TemporalTypedCausalPeriodicShape(@count, @period, @strips)
-        if @needed == 0 || @needed > @extent
-            return 0
-        end
-        while @phase < @period
-            cycles = 1 + (@count - 1 - @phase) / @period
-            strip = 0
-            while @strip < @strips
-                model = TemporalTypedCausalPeriodicModel(@table, @strips, @phase, @strip)
-                if TemporalCellGet(@model, 0) != @cycles || !TemporalTypedCausalAffineValidate(@model, 8)
-                    return 0
-                end
-                signs = TemporalCellGet(@model, 4)
-                lastStart = TemporalTypedCausalAffineCoordinate(TemporalCellGet(@model, 1), TemporalCellGet(@model, 5), @signs & 1, @cycles - 1)
-                if @strip != 0 && (TemporalCellGet(@model, 1) <= @previousFirstEnd || @lastStart <= @previousLastEnd)
-                    return 0
-                end
-                previousFirstEnd = TemporalCellGet(@model, 2)
-                previousLastEnd = TemporalTypedCausalAffineCoordinate(@previousFirstEnd, TemporalCellGet(@model, 6), @signs & 2, @cycles - 1)
-                ++strip
-            end
-            ++phase
-        end
-        return 1
+        if !TemporalTypedVectorExtent(@table, @extent) || @extent < 3;
+            return 0;
+        end;
+        count = TemporalCellGet(@table, 0);
+        period = TemporalCellGet(@table, 1);
+        strips = TemporalCellGet(@table, 2);
+        needed = TemporalTypedCausalPeriodicShape(@count, @period, @strips);
+        if @needed == 0 || @needed > @extent;
+            return 0;
+        end;
+        while @phase < @period;
+            cycles = 1 + (@count - 1 - @phase) / @period;
+            strip = 0;
+            while @strip < @strips;
+                model = TemporalTypedCausalPeriodicModel(@table, @strips, @phase, @strip);
+                if TemporalCellGet(@model, 0) != @cycles || !TemporalTypedCausalAffineValidate(@model, 8);
+                    return 0;
+                end;
+                signs = TemporalCellGet(@model, 4);
+                lastStart = TemporalTypedCausalAffineCoordinate(TemporalCellGet(@model, 1), TemporalCellGet(@model, 5), @signs & 1, @cycles - 1);
+                if @strip != 0 && (TemporalCellGet(@model, 1) <= @previousFirstEnd || @lastStart <= @previousLastEnd);
+                    return 0;
+                end;
+                previousFirstEnd = TemporalCellGet(@model, 2);
+                previousLastEnd = TemporalTypedCausalAffineCoordinate(@previousFirstEnd, TemporalCellGet(@model, 6), @signs & 2, @cycles - 1);
+                ++strip;
+            end;
+            ++phase;
+        end;
+        return 1;
     }
 
     // Point query on an admitted table. Binary search only the selected
@@ -127,27 +127,27 @@ module (name:"temporal_typed_causal_periodic",version:"0.1",author:"Ubytec")
             t_uint64 period 0 t_uint64 strips 0 t_uint64 phase 0 t_uint64 cycle 0
             t_uint64 lo 0 t_uint64 hi 0 t_uint64 mid 0 t_uint64 model 0 t_uint64 last 0
         }
-        if @index >= TemporalCellGet(@table, 0)
-            return 0
-        end
-        period = TemporalCellGet(@table, 1)
-        strips = TemporalCellGet(@table, 2)
-        phase = @index % @period
-        cycle = @index / @period
-        hi = @strips
-        while @lo < @hi
-            mid = @lo + (@hi - @lo) / 2
-            model = TemporalTypedCausalPeriodicModel(@table, @strips, @phase, @mid)
-            last = TemporalTypedCausalAffineCoordinate(TemporalCellGet(@model, 2), TemporalCellGet(@model, 6), TemporalCellGet(@model, 4) & 2, @cycle)
-            if @last < @dimension
-                lo = @mid + 1
-            else
-                hi = @mid
-            end
-        end
-        if @lo == @strips
-            return 0
-        end
-        return TemporalTypedCausalAffineCounterCore(TemporalTypedCausalPeriodicModel(@table, @strips, @phase, @lo), @cycle, @dimension)
+        if @index >= TemporalCellGet(@table, 0);
+            return 0;
+        end;
+        period = TemporalCellGet(@table, 1);
+        strips = TemporalCellGet(@table, 2);
+        phase = @index % @period;
+        cycle = @index / @period;
+        hi = @strips;
+        while @lo < @hi;
+            mid = @lo + (@hi - @lo) / 2;
+            model = TemporalTypedCausalPeriodicModel(@table, @strips, @phase, @mid);
+            last = TemporalTypedCausalAffineCoordinate(TemporalCellGet(@model, 2), TemporalCellGet(@model, 6), TemporalCellGet(@model, 4) & 2, @cycle);
+            if @last < @dimension;
+                lo = @mid + 1;
+            else;
+                hi = @mid;
+            end;
+        end;
+        if @lo == @strips;
+            return 0;
+        end;
+        return TemporalTypedCausalAffineCounterCore(TemporalTypedCausalPeriodicModel(@table, @strips, @phase, @lo), @cycle, @dimension);
     }
 }

@@ -11,9 +11,9 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
     // persistent residence identities. No code is rewritten. This is
     // structural symbol/signature resolution only, never execution proof.
 
-    func TemporalTypedModuleLinkRow(t_uint64 modules,t_uint64 index) -> t_uint64 => TemporalCellAddress(@modules, @index * 10)
+    func TemporalTypedModuleLinkRow(t_uint64 modules,t_uint64 index) -> t_uint64 => TemporalCellAddress(@modules, @index * 10);
 
-    func TemporalTypedModuleBindingRow(t_uint64 bindings,t_uint64 index) -> t_uint64 => TemporalCellAddress(@bindings, 2 + @index * 4)
+    func TemporalTypedModuleBindingRow(t_uint64 bindings,t_uint64 index) -> t_uint64 => TemporalCellAddress(@bindings, 2 + @index * 4);
 
     // Compare byte strings across independent allocations: 0 equal,
     // 1 left less, 2 left greater. ASCII names preserve ordinal order.
@@ -23,24 +23,24 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         {
             t_uint64 i 0 t_uint64 a 0 t_uint64 b 0
         }
-        while @i < @leftSize && @i < @rightSize
-            a = TemporalAuthorityReadByte(@left, @i)
-            b = TemporalAuthorityReadByte(@right, @i)
-            if @a < @b
-                return 1
-            end
-            if @a > @b
-                return 2
-            end
-            ++i
-        end
-        if @leftSize < @rightSize
-            return 1
-        end
-        if @leftSize > @rightSize
-            return 2
-        end
-        return 0
+        while @i < @leftSize && @i < @rightSize;
+            a = TemporalAuthorityReadByte(@left, @i);
+            b = TemporalAuthorityReadByte(@right, @i);
+            if @a < @b;
+                return 1;
+            end;
+            if @a > @b;
+                return 2;
+            end;
+            ++i;
+        end;
+        if @leftSize < @rightSize;
+            return 1;
+        end;
+        if @leftSize > @rightSize;
+            return 2;
+        end;
+        return 0;
     }
 
     // One-based lookup result, zero when absent.
@@ -50,21 +50,21 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         {
             t_uint64 lo 0 t_uint64 hi 0 t_uint64 mid 0 t_uint64 row 0 t_uint64 order 0
         }
-        hi = @count
-        while @lo < @hi
-            mid = @lo + (@hi - @lo) / 2
-            row = TemporalTypedModuleLinkRow(@modules, @mid)
-            order = TemporalTypedModuleCompare(TemporalCellGet(@row, 0), TemporalCellGet(@row, 1), @name, @size)
-            if @order == 0
-                return @mid + 1
-            end
-            if @order == 1
-                lo = @mid + 1
-            else
-                hi = @mid
-            end
-        end
-        return 0
+        hi = @count;
+        while @lo < @hi;
+            mid = @lo + (@hi - @lo) / 2;
+            row = TemporalTypedModuleLinkRow(@modules, @mid);
+            order = TemporalTypedModuleCompare(TemporalCellGet(@row, 0), TemporalCellGet(@row, 1), @name, @size);
+            if @order == 0;
+                return @mid + 1;
+            end;
+            if @order == 1;
+                lo = @mid + 1;
+            else;
+                hi = @mid;
+            end;
+        end;
+        return 0;
     }
 
     func TemporalTypedModuleFindExport(t_uint64 provider,t_uint64 name,t_uint64 size) -> t_uint64
@@ -74,33 +74,33 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
             t_uint64 contracts 0 t_uint64 bytes 0 t_uint64 imports 0
             t_uint64 lo 0 t_uint64 hi 0 t_uint64 mid 0 t_uint64 row 0 t_uint64 order 0
         }
-        contracts = TemporalCellGet(@provider, 8)
-        bytes = TemporalCellGet(@provider, 2)
-        imports = TemporalCellGet(@contracts, 1)
-        hi = TemporalCellGet(@contracts, 2)
-        while @lo < @hi
-            mid = @lo + (@hi - @lo) / 2
-            row = TemporalTypedModuleExportRow(@contracts, @imports, @mid)
-            order = TemporalTypedModuleCompare(@bytes + TemporalCellGet(@row, 0), TemporalCellGet(@row, 1), @name, @size)
-            if @order == 0
-                return TemporalCellGet(@row, 2) + 1
-            end
-            if @order == 1
-                lo = @mid + 1
-            else
-                hi = @mid
-            end
-        end
-        return 0
+        contracts = TemporalCellGet(@provider, 8);
+        bytes = TemporalCellGet(@provider, 2);
+        imports = TemporalCellGet(@contracts, 1);
+        hi = TemporalCellGet(@contracts, 2);
+        while @lo < @hi;
+            mid = @lo + (@hi - @lo) / 2;
+            row = TemporalTypedModuleExportRow(@contracts, @imports, @mid);
+            order = TemporalTypedModuleCompare(@bytes + TemporalCellGet(@row, 0), TemporalCellGet(@row, 1), @name, @size);
+            if @order == 0;
+                return TemporalCellGet(@row, 2) + 1;
+            end;
+            if @order == 1;
+                lo = @mid + 1;
+            else;
+                hi = @mid;
+            end;
+        end;
+        return 0;
     }
 
     // Compare canonical descriptor bytes, never module-local type IDs.
     func TemporalTypedModuleEqualType(t_uint64 caller,t_uint64 leftIndex,t_uint64 provider,t_uint64 rightIndex) -> t_uint64
     {
-        t_uint64 left = TemporalTypedTypeRow(TemporalCellGet(@caller, 4), @leftIndex)
-        t_uint64 right = TemporalTypedTypeRow(TemporalCellGet(@provider, 4), @rightIndex)
+        t_uint64 left = TemporalTypedTypeRow(TemporalCellGet(@caller, 4), @leftIndex);
+        t_uint64 right = TemporalTypedTypeRow(TemporalCellGet(@provider, 4), @rightIndex);
         return TemporalTypedModuleCompare(TemporalCellGet(@caller, 2) + TemporalCellGet(@left, 0), TemporalCellGet(@left, 1),
-            TemporalCellGet(@provider, 2) + TemporalCellGet(@right, 0), TemporalCellGet(@right, 1)) == 0
+            TemporalCellGet(@provider, 2) + TemporalCellGet(@right, 0), TemporalCellGet(@right, 1)) == 0;
     }
 
     func TemporalTypedModuleEqualSignature(t_uint64 caller,t_uint64 stub,t_uint64 provider,t_uint64 target) -> t_uint64
@@ -110,21 +110,21 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
             t_uint64 left 0 t_uint64 right 0 t_uint64 count 0 t_uint64 i 0
             t_uint64 leftIndex 0 t_uint64 rightIndex 0
         }
-        left = TemporalTypedFunctionRow(TemporalCellGet(@caller, 6), @stub)
-        right = TemporalTypedFunctionRow(TemporalCellGet(@provider, 6), @target)
-        count = TemporalCellGet(@left, 0)
-        if @count != TemporalCellGet(@right, 0) || !TemporalTypedModuleEqualType(@caller, TemporalCellGet(@left, 2), @provider, TemporalCellGet(@right, 2))
-            return 0
-        end
-        while @i < @count
-            leftIndex = TemporalReadU32(TemporalCellGet(@caller, 2), TemporalCellGet(@left, 3) + @i * 4)
-            rightIndex = TemporalReadU32(TemporalCellGet(@provider, 2), TemporalCellGet(@right, 3) + @i * 4)
-            if !TemporalTypedModuleEqualType(@caller, @leftIndex, @provider, @rightIndex)
-                return 0
-            end
-            ++i
-        end
-        return 1
+        left = TemporalTypedFunctionRow(TemporalCellGet(@caller, 6), @stub);
+        right = TemporalTypedFunctionRow(TemporalCellGet(@provider, 6), @target);
+        count = TemporalCellGet(@left, 0);
+        if @count != TemporalCellGet(@right, 0) || !TemporalTypedModuleEqualType(@caller, TemporalCellGet(@left, 2), @provider, TemporalCellGet(@right, 2));
+            return 0;
+        end;
+        while @i < @count;
+            leftIndex = TemporalReadU32(TemporalCellGet(@caller, 2), TemporalCellGet(@left, 3) + @i * 4);
+            rightIndex = TemporalReadU32(TemporalCellGet(@provider, 2), TemporalCellGet(@right, 3) + @i * 4);
+            if !TemporalTypedModuleEqualType(@caller, @leftIndex, @provider, @rightIndex);
+                return 0;
+            end;
+            ++i;
+        end;
+        return 1;
     }
 
     func TemporalTypedResolveModuleBindings(t_uint64 modules,t_uint64 moduleExtent,t_uint64 count,t_uint64 bindings,t_uint64 bindingExtent,t_uint64 registry,t_uint64 registrySize) -> t_uint64
@@ -137,79 +137,79 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
             t_uint64 targetModule 0 t_uint64 targetFunction 0 t_uint64 stub 0 t_uint64 outRow 0
             t_uint64 written 0
         }
-        if @bindings == 0 || @bindingExtent == 0
-            return 0
-        end
-        call TemporalCellSet(@bindings, 0, 0)
-        if @bindingExtent < 2 || @modules == 0 || @count == 0 || @count > 256 || @count > @moduleExtent / 10
-            return 0
-        end
-        call TemporalCellSet(@bindings, 1, 0)
+        if @bindings == 0 || @bindingExtent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@bindings, 0, 0);
+        if @bindingExtent < 2 || @modules == 0 || @count == 0 || @count > 256 || @count > @moduleExtent / 10;
+            return 0;
+        end;
+        call TemporalCellSet(@bindings, 1, 0);
         // Validate every selected module, including unused imports.
-        while @i < @count
-            caller = TemporalTypedModuleLinkRow(@modules, @i)
-            if TemporalCellGet(@caller, 0) == 0 || !TemporalTypedProcessName(TemporalCellGet(@caller, 0), 0, TemporalCellGet(@caller, 1))
-                return 0
-            end
-            if @i != 0 && TemporalTypedModuleCompare(TemporalCellGet(@prev, 0), TemporalCellGet(@prev, 1), TemporalCellGet(@caller, 0), TemporalCellGet(@caller, 1)) != 1
-                return 0
-            end
-            prev = @caller
-            amount = TemporalCellGet(@caller, 3)
-            if @amount > 16777216 - @totalBytes
-                return 0
-            end
-            totalBytes = @totalBytes + @amount
-            if !TemporalTypedReadModuleContracts(TemporalCellGet(@caller, 2), @amount, TemporalCellGet(@caller, 4), TemporalCellGet(@caller, 5), TemporalCellGet(@caller, 6), TemporalCellGet(@caller, 7), TemporalCellGet(@caller, 8), TemporalCellGet(@caller, 9), @registry, @registrySize)
-                return 0
-            end
-            amount = TemporalCellGet(TemporalCellGet(@caller, 6), 1)
-            if @amount > 100000 - @totalCode
-                return 0
-            end
-            totalCode = @totalCode + @amount
-            amount = TemporalCellGet(TemporalCellGet(@caller, 8), 1)
-            if @amount > (@bindingExtent - 2) / 4 - @needed
-                return 0
-            end
-            needed = @needed + @amount
-            ++i
-        end
-        i = 0
-        while @i < @count
-            caller = TemporalTypedModuleLinkRow(@modules, @i)
-            contracts = TemporalCellGet(@caller, 8)
-            bytes = TemporalCellGet(@caller, 2)
-            j = 0
-            while @j < TemporalCellGet(@contracts, 1)
-                row = TemporalTypedModuleImportRow(@contracts, @j)
-                stub = TemporalCellGet(@row, 0)
-                targetModule = TemporalTypedModuleFind(@modules, @count, @bytes + TemporalCellGet(@row, 1), TemporalCellGet(@row, 2))
-                if @targetModule == 0
-                    return 0
-                end
-                --targetModule
-                provider = TemporalTypedModuleLinkRow(@modules, @targetModule)
-                targetFunction = TemporalTypedModuleFindExport(@provider, @bytes + TemporalCellGet(@row, 3), TemporalCellGet(@row, 4))
-                if @targetFunction == 0
-                    return 0
-                end
-                --targetFunction
-                if !TemporalTypedModuleEqualSignature(@caller, @stub, @provider, @targetFunction)
-                    return 0
-                end
-                outRow = TemporalTypedModuleBindingRow(@bindings, @written)
-                call TemporalCellSet(@outRow, 0, @i)
-                call TemporalCellSet(@outRow, 1, @stub)
-                call TemporalCellSet(@outRow, 2, @targetModule)
-                call TemporalCellSet(@outRow, 3, @targetFunction)
-                ++written
-                ++j
-            end
-            ++i
-        end
-        call TemporalCellSet(@bindings, 1, @written)
-        call TemporalCellSet(@bindings, 0, 1)
-        return 1
+        while @i < @count;
+            caller = TemporalTypedModuleLinkRow(@modules, @i);
+            if TemporalCellGet(@caller, 0) == 0 || !TemporalTypedProcessName(TemporalCellGet(@caller, 0), 0, TemporalCellGet(@caller, 1));
+                return 0;
+            end;
+            if @i != 0 && TemporalTypedModuleCompare(TemporalCellGet(@prev, 0), TemporalCellGet(@prev, 1), TemporalCellGet(@caller, 0), TemporalCellGet(@caller, 1)) != 1;
+                return 0;
+            end;
+            prev = @caller;
+            amount = TemporalCellGet(@caller, 3);
+            if @amount > 16777216 - @totalBytes;
+                return 0;
+            end;
+            totalBytes = @totalBytes + @amount;
+            if !TemporalTypedReadModuleContracts(TemporalCellGet(@caller, 2), @amount, TemporalCellGet(@caller, 4), TemporalCellGet(@caller, 5), TemporalCellGet(@caller, 6), TemporalCellGet(@caller, 7), TemporalCellGet(@caller, 8), TemporalCellGet(@caller, 9), @registry, @registrySize);
+                return 0;
+            end;
+            amount = TemporalCellGet(TemporalCellGet(@caller, 6), 1);
+            if @amount > 100000 - @totalCode;
+                return 0;
+            end;
+            totalCode = @totalCode + @amount;
+            amount = TemporalCellGet(TemporalCellGet(@caller, 8), 1);
+            if @amount > (@bindingExtent - 2) / 4 - @needed;
+                return 0;
+            end;
+            needed = @needed + @amount;
+            ++i;
+        end;
+        i = 0;
+        while @i < @count;
+            caller = TemporalTypedModuleLinkRow(@modules, @i);
+            contracts = TemporalCellGet(@caller, 8);
+            bytes = TemporalCellGet(@caller, 2);
+            j = 0;
+            while @j < TemporalCellGet(@contracts, 1);
+                row = TemporalTypedModuleImportRow(@contracts, @j);
+                stub = TemporalCellGet(@row, 0);
+                targetModule = TemporalTypedModuleFind(@modules, @count, @bytes + TemporalCellGet(@row, 1), TemporalCellGet(@row, 2));
+                if @targetModule == 0;
+                    return 0;
+                end;
+                --targetModule;
+                provider = TemporalTypedModuleLinkRow(@modules, @targetModule);
+                targetFunction = TemporalTypedModuleFindExport(@provider, @bytes + TemporalCellGet(@row, 3), TemporalCellGet(@row, 4));
+                if @targetFunction == 0;
+                    return 0;
+                end;
+                --targetFunction;
+                if !TemporalTypedModuleEqualSignature(@caller, @stub, @provider, @targetFunction);
+                    return 0;
+                end;
+                outRow = TemporalTypedModuleBindingRow(@bindings, @written);
+                call TemporalCellSet(@outRow, 0, @i);
+                call TemporalCellSet(@outRow, 1, @stub);
+                call TemporalCellSet(@outRow, 2, @targetModule);
+                call TemporalCellSet(@outRow, 3, @targetFunction);
+                ++written;
+                ++j;
+            end;
+            ++i;
+        end;
+        call TemporalCellSet(@bindings, 1, @written);
+        call TemporalCellSet(@bindings, 0, 1);
+        return 1;
     }
 }

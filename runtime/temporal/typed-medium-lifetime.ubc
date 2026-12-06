@@ -12,17 +12,17 @@ module (name:"temporal_typed_medium_lifetime",version:"0.1",author:"Ubytec")
     // No guest-supplied raw row or identity is itself proof of authority.
     func TemporalTypedDynamicCells(t_uint64 capacity,t_uint64 authorities,t_uint64 resolutions) -> t_uint64
     {
-        if @capacity == 0 || @capacity > 16384 || @authorities > 4096 || @resolutions == 0 || @resolutions > 65536
-            return 0
-        end
-        return 8 + @capacity * 7 + @authorities * 8 + @resolutions * 5
+        if @capacity == 0 || @capacity > 16384 || @authorities > 4096 || @resolutions == 0 || @resolutions > 65536;
+            return 0;
+        end;
+        return 8 + @capacity * 7 + @authorities * 8 + @resolutions * 5;
     }
 
-    func TemporalTypedDynamicLocation(t_uint64 dynamic,t_uint64 index) -> t_uint64 => TemporalCellAddress(@dynamic, 8 + @index * 7)
+    func TemporalTypedDynamicLocation(t_uint64 dynamic,t_uint64 index) -> t_uint64 => TemporalCellAddress(@dynamic, 8 + @index * 7);
 
-    func TemporalTypedDynamicAuthority(t_uint64 dynamic,t_uint64 index) -> t_uint64 => TemporalCellAddress(@dynamic, 8 + TemporalCellGet(@dynamic, 2) * 7 + @index * 8)
+    func TemporalTypedDynamicAuthority(t_uint64 dynamic,t_uint64 index) -> t_uint64 => TemporalCellAddress(@dynamic, 8 + TemporalCellGet(@dynamic, 2) * 7 + @index * 8);
 
-    func TemporalTypedDynamicResolution(t_uint64 dynamic,t_uint64 index) -> t_uint64 => TemporalCellAddress(@dynamic, 8 + TemporalCellGet(@dynamic, 2) * 7 + TemporalCellGet(@dynamic, 4) * 8 + @index * 5)
+    func TemporalTypedDynamicResolution(t_uint64 dynamic,t_uint64 index) -> t_uint64 => TemporalCellAddress(@dynamic, 8 + TemporalCellGet(@dynamic, 2) * 7 + TemporalCellGet(@dynamic, 4) * 8 + @index * 5);
 
     // Input authority rows have seven cells. Limits 1..1024 are creation
     // grants; limit zero is a dynamic receiving grant. Same binder in a
@@ -35,119 +35,119 @@ module (name:"temporal_typed_medium_lifetime",version:"0.1",author:"Ubytec")
             t_uint64 context 0 t_uint64 medium 0 t_uint64 primitive 0 t_uint64 rights 0
             t_uint64 lo 0 t_uint64 hi 0 t_uint64 limit 0 t_uint64 witness 0
         }
-        needed = TemporalTypedDynamicCells(@capacity, @count, @resolutions)
-        if @dynamic == 0 || @table == 0 || TemporalCellGet(@table, 0) != 1 || @needed == 0 || @needed > @extent || @count > @authorityExtent / 7 || (@count != 0 && @authorities == 0)
-            return 0
-        end
-        while @i < @count
-            row = TemporalCellAddress(@authorities, @i * 7)
-            context = TemporalCellGet(@row, 0)
-            medium = TemporalCellGet(@row, 1)
-            primitive = TemporalCellGet(@row, 2)
-            rights = TemporalCellGet(@row, 3)
-            lo = TemporalCellGet(@row, 4)
-            hi = TemporalCellGet(@row, 5)
-            limit = TemporalCellGet(@row, 6)
-            if @context == 0 || @context > TemporalCellGet(@table, 1) || @medium == 0 || @medium > TemporalCellGet(@table, 2) || !TemporalTypedFlowPredicate(@primitive) || @rights > 15 || (@lo == 0 && @hi == 0) || @limit > 1024
-                return 0
-            end
-            witness = TemporalTypedMediumWitness(@table, @context, @lo, @hi)
-            if @witness != 0 && @witness != @medium
-                return 0
-            end
-            j = 0
-            while @j < @i
-                other = TemporalCellAddress(@authorities, @j * 7)
-                if TemporalCellGet(@other, 0) == @context && TemporalCellGet(@other, 4) == @lo && TemporalCellGet(@other, 5) == @hi
-                    if TemporalCellGet(@other, 1) != @medium
-                        return 0
-                    end
-                    if TemporalCellGet(@other, 2) == @primitive && (TemporalCellGet(@other, 6) == 0) == (@limit == 0)
-                        return 0
-                    end
-                end
-                ++j
-            end
-            ++i
-        end
-        i = 0
-        while @i < @needed
-            call TemporalCellSet(@dynamic, @i, 0)
-            ++i
-        end
-        call TemporalCellSet(@dynamic, 1, @table)
-        call TemporalCellSet(@dynamic, 2, @capacity)
-        call TemporalCellSet(@dynamic, 4, @count)
-        call TemporalCellSet(@dynamic, 5, @resolutions)
-        i = 0
-        while @i < @count
-            row = TemporalTypedDynamicAuthority(@dynamic, @i)
-            call TemporalTypedFlowCopy(TemporalCellAddress(@authorities, @i * 7), @row, 7)
-            call TemporalCellSet(@row, 7, TemporalCellGet(@row, 6) != 0)
-            ++i
-        end
-        call TemporalCellSet(@dynamic, 0, 1)
-        return 1
+        needed = TemporalTypedDynamicCells(@capacity, @count, @resolutions);
+        if @dynamic == 0 || @table == 0 || TemporalCellGet(@table, 0) != 1 || @needed == 0 || @needed > @extent || @count > @authorityExtent / 7 || (@count != 0 && @authorities == 0);
+            return 0;
+        end;
+        while @i < @count;
+            row = TemporalCellAddress(@authorities, @i * 7);
+            context = TemporalCellGet(@row, 0);
+            medium = TemporalCellGet(@row, 1);
+            primitive = TemporalCellGet(@row, 2);
+            rights = TemporalCellGet(@row, 3);
+            lo = TemporalCellGet(@row, 4);
+            hi = TemporalCellGet(@row, 5);
+            limit = TemporalCellGet(@row, 6);
+            if @context == 0 || @context > TemporalCellGet(@table, 1) || @medium == 0 || @medium > TemporalCellGet(@table, 2) || !TemporalTypedFlowPredicate(@primitive) || @rights > 15 || (@lo == 0 && @hi == 0) || @limit > 1024;
+                return 0;
+            end;
+            witness = TemporalTypedMediumWitness(@table, @context, @lo, @hi);
+            if @witness != 0 && @witness != @medium;
+                return 0;
+            end;
+            j = 0;
+            while @j < @i;
+                other = TemporalCellAddress(@authorities, @j * 7);
+                if TemporalCellGet(@other, 0) == @context && TemporalCellGet(@other, 4) == @lo && TemporalCellGet(@other, 5) == @hi;
+                    if TemporalCellGet(@other, 1) != @medium;
+                        return 0;
+                    end;
+                    if TemporalCellGet(@other, 2) == @primitive && (TemporalCellGet(@other, 6) == 0) == (@limit == 0);
+                        return 0;
+                    end;
+                end;
+                ++j;
+            end;
+            ++i;
+        end;
+        i = 0;
+        while @i < @needed;
+            call TemporalCellSet(@dynamic, @i, 0);
+            ++i;
+        end;
+        call TemporalCellSet(@dynamic, 1, @table);
+        call TemporalCellSet(@dynamic, 2, @capacity);
+        call TemporalCellSet(@dynamic, 4, @count);
+        call TemporalCellSet(@dynamic, 5, @resolutions);
+        i = 0;
+        while @i < @count;
+            row = TemporalTypedDynamicAuthority(@dynamic, @i);
+            call TemporalTypedFlowCopy(TemporalCellAddress(@authorities, @i * 7), @row, 7);
+            call TemporalCellSet(@row, 7, TemporalCellGet(@row, 6) != 0);
+            ++i;
+        end;
+        call TemporalCellSet(@dynamic, 0, 1);
+        return 1;
     }
 
     func TemporalTypedDynamicFindAuthority(t_uint64 dynamic,t_uint64 context,t_uint64 lo,t_uint64 hi,t_uint64 primitive,t_uint64 mode) -> t_uint64
     {
-        t_uint64 i = 0
-        t_uint64 row = 0
-        if @dynamic == 0 || TemporalCellGet(@dynamic, 0) != 1
-            return 0
-        end
-        while @i < TemporalCellGet(@dynamic, 4)
-            row = TemporalTypedDynamicAuthority(@dynamic, @i)
-            if TemporalCellGet(@row, 0) == @context && TemporalCellGet(@row, 2) == @primitive && TemporalCellGet(@row, 4) == @lo && TemporalCellGet(@row, 5) == @hi && TemporalCellGet(@row, 7) == @mode
-                return @row
-            end
-            ++i
-        end
-        return 0
+        t_uint64 i = 0;
+        t_uint64 row = 0;
+        if @dynamic == 0 || TemporalCellGet(@dynamic, 0) != 1;
+            return 0;
+        end;
+        while @i < TemporalCellGet(@dynamic, 4);
+            row = TemporalTypedDynamicAuthority(@dynamic, @i);
+            if TemporalCellGet(@row, 0) == @context && TemporalCellGet(@row, 2) == @primitive && TemporalCellGet(@row, 4) == @lo && TemporalCellGet(@row, 5) == @hi && TemporalCellGet(@row, 7) == @mode;
+                return @row;
+            end;
+            ++i;
+        end;
+        return 0;
     }
 
     // Tombstones retain identity, medium and primitive forever in this run.
     func TemporalTypedDynamicFind(t_uint64 dynamic,t_uint64 identity) -> t_uint64
     {
-        if @dynamic == 0 || TemporalCellGet(@dynamic, 0) != 1
-            return 0
-        end
-        t_uint64 initial = TemporalCellGet(TemporalCellGet(@dynamic, 1), 3)
-        if @identity <= @initial || @identity - @initial > TemporalCellGet(@dynamic, 3)
-            return 0
-        end
-        return TemporalTypedDynamicLocation(@dynamic, @identity - @initial - 1)
+        if @dynamic == 0 || TemporalCellGet(@dynamic, 0) != 1;
+            return 0;
+        end;
+        t_uint64 initial = TemporalCellGet(TemporalCellGet(@dynamic, 1), 3);
+        if @identity <= @initial || @identity - @initial > TemporalCellGet(@dynamic, 3);
+            return 0;
+        end;
+        return TemporalTypedDynamicLocation(@dynamic, @identity - @initial - 1);
     }
 
     func TemporalTypedDynamicFindResolution(t_uint64 dynamic,t_uint64 context,t_uint64 lo,t_uint64 hi,t_uint64 identity) -> t_uint64
     {
-        t_uint64 i = 0
-        t_uint64 row = 0
-        if @dynamic == 0 || TemporalCellGet(@dynamic, 0) != 1
-            return 0
-        end
-        while @i < TemporalCellGet(@dynamic, 6)
-            row = TemporalTypedDynamicResolution(@dynamic, @i)
-            if TemporalCellGet(@row, 0) == @context && TemporalCellGet(@row, 1) == @identity && TemporalCellGet(@row, 2) == @lo && TemporalCellGet(@row, 3) == @hi
-                return @row
-            end
-            ++i
-        end
-        return 0
+        t_uint64 i = 0;
+        t_uint64 row = 0;
+        if @dynamic == 0 || TemporalCellGet(@dynamic, 0) != 1;
+            return 0;
+        end;
+        while @i < TemporalCellGet(@dynamic, 6);
+            row = TemporalTypedDynamicResolution(@dynamic, @i);
+            if TemporalCellGet(@row, 0) == @context && TemporalCellGet(@row, 1) == @identity && TemporalCellGet(@row, 2) == @lo && TemporalCellGet(@row, 3) == @hi;
+                return @row;
+            end;
+            ++i;
+        end;
+        return 0;
     }
 
     func TemporalTypedDynamicAppendResolution(t_uint64 dynamic,t_uint64 context,t_uint64 identity,t_uint64 lo,t_uint64 hi,t_uint64 rights) -> t_void
     {
-        t_uint64 index = TemporalCellGet(@dynamic, 6)
-        t_uint64 row = TemporalTypedDynamicResolution(@dynamic, @index)
-        call TemporalCellSet(@row, 0, @context)
-        call TemporalCellSet(@row, 1, @identity)
-        call TemporalCellSet(@row, 2, @lo)
-        call TemporalCellSet(@row, 3, @hi)
-        call TemporalCellSet(@row, 4, @rights)
-        call TemporalCellSet(@dynamic, 6, @index + 1)
-        return
+        t_uint64 index = TemporalCellGet(@dynamic, 6);
+        t_uint64 row = TemporalTypedDynamicResolution(@dynamic, @index);
+        call TemporalCellSet(@row, 0, @context);
+        call TemporalCellSet(@row, 1, @identity);
+        call TemporalCellSet(@row, 2, @lo);
+        call TemporalCellSet(@row, 3, @hi);
+        call TemporalCellSet(@row, 4, @rights);
+        call TemporalCellSet(@dynamic, 6, @index + 1);
+        return;
     }
 
     // Creation consumes one lifetime quota, even if later retired.
@@ -155,34 +155,34 @@ module (name:"temporal_typed_medium_lifetime",version:"0.1",author:"Ubytec")
     // primitive, initial content, creation commit. No slot is fabricated.
     func TemporalTypedDynamicCreate(t_uint64 dynamic,t_uint64 context,t_uint64 lo,t_uint64 hi,t_uint64 primitive,t_uint64 bits,t_uint64 commit,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
-        t_uint64 authority = TemporalTypedDynamicFindAuthority(@dynamic, @context, @lo, @hi, @primitive, 1)
-        if @authority == 0 || @output == 0 || @outputExtent < 5 || @commit == 0 || @commit <= TemporalCellGet(@dynamic, 7) || TemporalCellGet(@authority, 6) == 0 || TemporalTypedCanonical(@primitive, @bits) != @bits
-            return 0
-        end
-        t_uint64 index = TemporalCellGet(@dynamic, 3)
-        if @index >= TemporalCellGet(@dynamic, 2) || TemporalCellGet(@dynamic, 6) >= TemporalCellGet(@dynamic, 5)
-            return 0
-        end
-        t_uint64 identity = TemporalCellGet(TemporalCellGet(@dynamic, 1), 3) + @index + 1
-        t_uint64 row = TemporalTypedDynamicLocation(@dynamic, @index)
-        t_uint64 medium = TemporalCellGet(@authority, 1)
-        call TemporalCellSet(@row, 0, @identity)
-        call TemporalCellSet(@row, 1, @medium)
-        call TemporalCellSet(@row, 2, @primitive)
-        call TemporalCellSet(@row, 3, @bits)
-        call TemporalCellSet(@row, 4, 0)
-        call TemporalCellSet(@row, 5, @commit)
-        call TemporalCellSet(@row, 6, 0)
-        call TemporalTypedDynamicAppendResolution(@dynamic, @context, @identity, @lo, @hi, TemporalCellGet(@authority, 3))
-        call TemporalCellSet(@authority, 6, TemporalCellGet(@authority, 6) - 1)
-        call TemporalCellSet(@dynamic, 3, @index + 1)
-        call TemporalCellSet(@dynamic, 7, @commit)
-        call TemporalCellSet(@output, 0, @identity)
-        call TemporalCellSet(@output, 1, @medium)
-        call TemporalCellSet(@output, 2, @primitive)
-        call TemporalCellSet(@output, 3, @bits)
-        call TemporalCellSet(@output, 4, @commit)
-        return @identity
+        t_uint64 authority = TemporalTypedDynamicFindAuthority(@dynamic, @context, @lo, @hi, @primitive, 1);
+        if @authority == 0 || @output == 0 || @outputExtent < 5 || @commit == 0 || @commit <= TemporalCellGet(@dynamic, 7) || TemporalCellGet(@authority, 6) == 0 || TemporalTypedCanonical(@primitive, @bits) != @bits;
+            return 0;
+        end;
+        t_uint64 index = TemporalCellGet(@dynamic, 3);
+        if @index >= TemporalCellGet(@dynamic, 2) || TemporalCellGet(@dynamic, 6) >= TemporalCellGet(@dynamic, 5);
+            return 0;
+        end;
+        t_uint64 identity = TemporalCellGet(TemporalCellGet(@dynamic, 1), 3) + @index + 1;
+        t_uint64 row = TemporalTypedDynamicLocation(@dynamic, @index);
+        t_uint64 medium = TemporalCellGet(@authority, 1);
+        call TemporalCellSet(@row, 0, @identity);
+        call TemporalCellSet(@row, 1, @medium);
+        call TemporalCellSet(@row, 2, @primitive);
+        call TemporalCellSet(@row, 3, @bits);
+        call TemporalCellSet(@row, 4, 0);
+        call TemporalCellSet(@row, 5, @commit);
+        call TemporalCellSet(@row, 6, 0);
+        call TemporalTypedDynamicAppendResolution(@dynamic, @context, @identity, @lo, @hi, TemporalCellGet(@authority, 3));
+        call TemporalCellSet(@authority, 6, TemporalCellGet(@authority, 6) - 1);
+        call TemporalCellSet(@dynamic, 3, @index + 1);
+        call TemporalCellSet(@dynamic, 7, @commit);
+        call TemporalCellSet(@output, 0, @identity);
+        call TemporalCellSet(@output, 1, @medium);
+        call TemporalCellSet(@output, 2, @primitive);
+        call TemporalCellSet(@output, 3, @bits);
+        call TemporalCellSet(@output, 4, @commit);
+        return @identity;
     }
 
     // Called ONLY at an admitted directional designation delivery.
@@ -193,46 +193,46 @@ module (name:"temporal_typed_medium_lifetime",version:"0.1",author:"Ubytec")
     // existing binding. Zero is denied; no grant on a retired individual.
     func TemporalTypedDynamicReceive(t_uint64 dynamic,t_uint64 source,t_uint64 destination,t_uint64 fromLo,t_uint64 fromHi,t_uint64 toLo,t_uint64 toHi,t_uint64 identity,t_uint64 primitive) -> t_uint64
     {
-        t_uint64 row = TemporalTypedDynamicFind(@dynamic, @identity)
-        if @source == @destination || @row == 0 || TemporalCellGet(@row, 0) != @identity || TemporalCellGet(@row, 2) != @primitive || TemporalTypedDynamicFindResolution(@dynamic, @source, @fromLo, @fromHi, @identity) == 0
-            return 0
-        end
-        t_uint64 authority = TemporalTypedDynamicFindAuthority(@dynamic, @destination, @toLo, @toHi, @primitive, 0)
-        if @authority == 0 || TemporalCellGet(@authority, 1) != TemporalCellGet(@row, 1)
-            return 0
-        end
-        if TemporalTypedDynamicFindResolution(@dynamic, @destination, @toLo, @toHi, @identity) != 0
-            return @identity
-        end
-        if TemporalCellGet(@dynamic, 6) >= TemporalCellGet(@dynamic, 5)
-            return 0
-        end
-        call TemporalTypedDynamicAppendResolution(@dynamic, @destination, @identity, @toLo, @toHi, TemporalCellGet(@authority, 3))
-        return @identity
+        t_uint64 row = TemporalTypedDynamicFind(@dynamic, @identity);
+        if @source == @destination || @row == 0 || TemporalCellGet(@row, 0) != @identity || TemporalCellGet(@row, 2) != @primitive || TemporalTypedDynamicFindResolution(@dynamic, @source, @fromLo, @fromHi, @identity) == 0;
+            return 0;
+        end;
+        t_uint64 authority = TemporalTypedDynamicFindAuthority(@dynamic, @destination, @toLo, @toHi, @primitive, 0);
+        if @authority == 0 || TemporalCellGet(@authority, 1) != TemporalCellGet(@row, 1);
+            return 0;
+        end;
+        if TemporalTypedDynamicFindResolution(@dynamic, @destination, @toLo, @toHi, @identity) != 0;
+            return @identity;
+        end;
+        if TemporalCellGet(@dynamic, 6) >= TemporalCellGet(@dynamic, 5);
+            return 0;
+        end;
+        call TemporalTypedDynamicAppendResolution(@dynamic, @destination, @identity, @toLo, @toHi, TemporalCellGet(@authority, 3));
+        return @identity;
     }
 
     // Identity lookup remains possible after retirement. Content access
     // and delivery use the live-row check, not mere identity equality.
     func TemporalTypedDynamicResolve(t_uint64 dynamic,t_uint64 context,t_uint64 lo,t_uint64 hi,t_uint64 identity,t_uint64 primitive,t_uint64 required) -> t_uint64
     {
-        t_uint64 resolution = TemporalTypedDynamicFindResolution(@dynamic, @context, @lo, @hi, @identity)
-        t_uint64 row = TemporalTypedDynamicFind(@dynamic, @identity)
-        if @resolution == 0 || @row == 0 || TemporalCellGet(@row, 2) != @primitive || @required > 15 || (TemporalCellGet(@resolution, 4) & @required) != @required
-            return 0
-        end
-        if @required != 0 && TemporalCellGet(@row, 0) != @identity
-            return 0
-        end
-        return @identity
+        t_uint64 resolution = TemporalTypedDynamicFindResolution(@dynamic, @context, @lo, @hi, @identity);
+        t_uint64 row = TemporalTypedDynamicFind(@dynamic, @identity);
+        if @resolution == 0 || @row == 0 || TemporalCellGet(@row, 2) != @primitive || @required > 15 || (TemporalCellGet(@resolution, 4) & @required) != @required;
+            return 0;
+        end;
+        if @required != 0 && TemporalCellGet(@row, 0) != @identity;
+            return 0;
+        end;
+        return @identity;
     }
 
     func TemporalTypedDynamicCommit(t_uint64 dynamic,t_uint64 context,t_uint64 lo,t_uint64 hi,t_uint64 identity,t_uint64 primitive,t_uint64 operation,t_uint64 operand,t_uint64 expected,t_uint64 commit,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
-        t_uint64 required = TemporalTypedMediumRequired(@operation)
-        if @required == 0 || TemporalTypedDynamicResolve(@dynamic, @context, @lo, @hi, @identity, @primitive, @required) == 0
-            return 0
-        end
-        return TemporalTypedMediumCommitRow(TemporalTypedDynamicFind(@dynamic, @identity), @identity, @primitive, @operation, @operand, @expected, @commit, @output, @outputExtent)
+        t_uint64 required = TemporalTypedMediumRequired(@operation);
+        if @required == 0 || TemporalTypedDynamicResolve(@dynamic, @context, @lo, @hi, @identity, @primitive, @required) == 0;
+            return 0;
+        end;
+        return TemporalTypedMediumCommitRow(TemporalTypedDynamicFind(@dynamic, @identity), @identity, @primitive, @operation, @operand, @expected, @commit, @output, @outputExtent);
     }
 
     // Retirement publishes a tombstone without reusing the ordinal.
@@ -240,35 +240,35 @@ module (name:"temporal_typed_medium_lifetime",version:"0.1",author:"Ubytec")
     // retirement commit. Content is erased. No quota is replenished.
     func TemporalTypedDynamicRetire(t_uint64 dynamic,t_uint64 context,t_uint64 lo,t_uint64 hi,t_uint64 identity,t_uint64 primitive,t_uint64 commit,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
-        if @output == 0 || @outputExtent < 6 || @commit == 0 || TemporalTypedDynamicResolve(@dynamic, @context, @lo, @hi, @identity, @primitive, 8) == 0 || @commit <= TemporalCellGet(@dynamic, 7)
-            return 0
-        end
-        t_uint64 row = TemporalTypedDynamicFind(@dynamic, @identity)
-        t_uint64 writer = TemporalCellGet(@row, 5)
-        if @commit <= @writer
-            return 0
-        end
-        call TemporalCellSet(@output, 0, @identity)
-        call TemporalCellSet(@output, 1, TemporalCellGet(@row, 1))
-        call TemporalCellSet(@output, 2, @primitive)
-        call TemporalCellSet(@output, 3, TemporalCellGet(@row, 4))
-        call TemporalCellSet(@output, 4, @writer)
-        call TemporalCellSet(@output, 5, @commit)
-        call TemporalCellSet(@row, 0, 0)
-        call TemporalCellSet(@row, 3, 0)
-        call TemporalCellSet(@row, 6, @commit)
-        call TemporalCellSet(@dynamic, 7, @commit)
-        return 1
+        if @output == 0 || @outputExtent < 6 || @commit == 0 || TemporalTypedDynamicResolve(@dynamic, @context, @lo, @hi, @identity, @primitive, 8) == 0 || @commit <= TemporalCellGet(@dynamic, 7);
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedDynamicFind(@dynamic, @identity);
+        t_uint64 writer = TemporalCellGet(@row, 5);
+        if @commit <= @writer;
+            return 0;
+        end;
+        call TemporalCellSet(@output, 0, @identity);
+        call TemporalCellSet(@output, 1, TemporalCellGet(@row, 1));
+        call TemporalCellSet(@output, 2, @primitive);
+        call TemporalCellSet(@output, 3, TemporalCellGet(@row, 4));
+        call TemporalCellSet(@output, 4, @writer);
+        call TemporalCellSet(@output, 5, @commit);
+        call TemporalCellSet(@row, 0, 0);
+        call TemporalCellSet(@row, 3, 0);
+        call TemporalCellSet(@row, 6, @commit);
+        call TemporalCellSet(@dynamic, 7, @commit);
+        return 1;
     }
 
     // Private causal evidence for invalidated queued designations.
     // Zero for unknown/live; otherwise exact retirement commit.
     func TemporalTypedDynamicRetirement(t_uint64 dynamic,t_uint64 identity) -> t_uint64
     {
-        t_uint64 row = TemporalTypedDynamicFind(@dynamic, @identity)
-        if @row == 0
-            return 0
-        end
-        return TemporalCellGet(@row, 6)
+        t_uint64 row = TemporalTypedDynamicFind(@dynamic, @identity);
+        if @row == 0;
+            return 0;
+        end;
+        return TemporalCellGet(@row, 6);
     }
 }

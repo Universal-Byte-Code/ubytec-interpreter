@@ -6,14 +6,14 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
     // rejects this owner; do not exchange their private handles.
     func TemporalTypedMediumCausalCompactInit(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 capacity,t_uint64 threshold) -> t_uint64
     {
-        if @ownerExtent < 866 || @capacity == 0 || @capacity > (@ownerExtent - 866) / 3
-            return 0
-        end
-        if !TemporalTypedMediumCausalOwnerInit(@owner, @ownerExtent, @arena, @extent, @capacity, @threshold)
-            return 0
-        end
-        call TemporalCellSet(@owner, 3, @capacity | 0x8000_0000_0000_0000)
-        return 1
+        if @ownerExtent < 866 || @capacity == 0 || @capacity > (@ownerExtent - 866) / 3;
+            return 0;
+        end;
+        if !TemporalTypedMediumCausalOwnerInit(@owner, @ownerExtent, @arena, @extent, @capacity, @threshold);
+            return 0;
+        end;
+        call TemporalCellSet(@owner, 3, @capacity | 0x8000_0000_0000_0000);
+        return 1;
     }
 
     // Interval profile: same owner prefix, two high marker bits.
@@ -24,15 +24,15 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
     // only a new global ordinal. Capacity is descriptor count, not events.
     func TemporalTypedMediumCausalCompactIntervalInit(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 capacity,t_uint64 threshold) -> t_uint64
     {
-        if @ownerExtent < 867 || @capacity == 0 || @capacity > (@ownerExtent - 867) / 4
-            return 0
-        end
-        if !TemporalTypedMediumCausalOwnerInit(@owner, @ownerExtent, @arena, @extent, @capacity, @threshold)
-            return 0
-        end
-        call TemporalCellSet(@owner, 866, 0)
-        call TemporalCellSet(@owner, 3, @capacity | 0xC000_0000_0000_0000)
-        return 1
+        if @ownerExtent < 867 || @capacity == 0 || @capacity > (@ownerExtent - 867) / 4;
+            return 0;
+        end;
+        if !TemporalTypedMediumCausalOwnerInit(@owner, @ownerExtent, @arena, @extent, @capacity, @threshold);
+            return 0;
+        end;
+        call TemporalCellSet(@owner, 866, 0);
+        call TemporalCellSet(@owner, 3, @capacity | 0xC000_0000_0000_0000);
+        return 1;
     }
 
     // Explicit scheduler-selected period, 2..16 phases. Each segment
@@ -41,16 +41,16 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
     // Marker A distinguishes this layout from the unit interval C.
     func TemporalTypedMediumCausalCompactPeriodicInit(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 capacity,t_uint64 threshold,t_uint64 period) -> t_uint64
     {
-        if @period < 2 || @period > 16 || @ownerExtent < 868 || @capacity == 0 || @capacity > (@ownerExtent - 868) / (@period * 4)
-            return 0
-        end
-        if !TemporalTypedMediumCausalOwnerInit(@owner, @ownerExtent, @arena, @extent, @capacity, @threshold)
-            return 0
-        end
-        call TemporalCellSet(@owner, 866, 0)
-        call TemporalCellSet(@owner, 867, @period)
-        call TemporalCellSet(@owner, 3, @capacity | 0xA000_0000_0000_0000)
-        return 1
+        if @period < 2 || @period > 16 || @ownerExtent < 868 || @capacity == 0 || @capacity > (@ownerExtent - 868) / (@period * 4);
+            return 0;
+        end;
+        if !TemporalTypedMediumCausalOwnerInit(@owner, @ownerExtent, @arena, @extent, @capacity, @threshold);
+            return 0;
+        end;
+        call TemporalCellSet(@owner, 866, 0);
+        call TemporalCellSet(@owner, 867, @period);
+        call TemporalCellSet(@owner, 3, @capacity | 0xA000_0000_0000_0000);
+        return 1;
     }
 
     // Adaptive variable-period directory. Each live five-cell row
@@ -60,41 +60,41 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
     // Two observed exact cycles permit lossless suffix compaction.
     func TemporalTypedMediumCausalCompactAdaptiveInit(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 capacity,t_uint64 threshold) -> t_uint64
     {
-        if @ownerExtent < 867 || @capacity == 0 || @capacity > (@ownerExtent - 867) / 5
-            return 0
-        end
-        if !TemporalTypedMediumCausalOwnerInit(@owner, @ownerExtent, @arena, @extent, @capacity, @threshold)
-            return 0
-        end
-        call TemporalCellSet(@owner, 866, 0)
-        call TemporalCellSet(@owner, 3, @capacity | 0xE000_0000_0000_0000)
-        return 1
+        if @ownerExtent < 867 || @capacity == 0 || @capacity > (@ownerExtent - 867) / 5;
+            return 0;
+        end;
+        if !TemporalTypedMediumCausalOwnerInit(@owner, @ownerExtent, @arena, @extent, @capacity, @threshold);
+            return 0;
+        end;
+        call TemporalCellSet(@owner, 866, 0);
+        call TemporalCellSet(@owner, 3, @capacity | 0xE000_0000_0000_0000);
+        return 1;
     }
 
     func TemporalTypedMediumCausalCompactIsAdaptive(t_uint64 owner) -> t_uint64
     {
-        return (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) == 0xE000_0000_0000_0000
+        return (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) == 0xE000_0000_0000_0000;
     }
 
     func TemporalTypedMediumCausalCompactIsPeriodic(t_uint64 owner) -> t_uint64
     {
-        return (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) == 0xA000_0000_0000_0000
+        return (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) == 0xA000_0000_0000_0000;
     }
 
     func TemporalTypedMediumCausalCompactIsInterval(t_uint64 owner) -> t_uint64
     {
-        return (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) == 0xC000_0000_0000_0000 || TemporalTypedMediumCausalCompactIsPeriodic(@owner) || TemporalTypedMediumCausalCompactIsAdaptive(@owner)
+        return (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) == 0xC000_0000_0000_0000 || TemporalTypedMediumCausalCompactIsPeriodic(@owner) || TemporalTypedMediumCausalCompactIsAdaptive(@owner);
     }
 
     func TemporalTypedMediumCausalCompactIntervalSlot(t_uint64 owner,t_uint64 index) -> t_uint64
     {
-        if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
-            return TemporalCellAddress(@owner, 868 + @index * TemporalCellGet(@owner, 867) * 4)
-        end
-        if TemporalTypedMediumCausalCompactIsAdaptive(@owner)
-            return TemporalCellAddress(@owner, 867 + @index * 5)
-        end
-        return TemporalCellAddress(@owner, 867 + @index * 4)
+        if TemporalTypedMediumCausalCompactIsPeriodic(@owner);
+            return TemporalCellAddress(@owner, 868 + @index * TemporalCellGet(@owner, 867) * 4);
+        end;
+        if TemporalTypedMediumCausalCompactIsAdaptive(@owner);
+            return TemporalCellAddress(@owner, 867 + @index * 5);
+        end;
+        return TemporalCellAddress(@owner, 867 + @index * 4);
     }
 
     func TemporalTypedMediumCausalCompactCapacity(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent) -> t_uint64
@@ -103,55 +103,55 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         {
             t_uint64 marked 0 t_uint64 capacity 0 t_uint64 period 0
         }
-        if @ownerExtent < 866 || !TemporalTypedVectorExtent(@owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @arena, @extent) || TemporalTypedCausalHierarchyUsed(@arena, @extent) == 0
-            return 0
-        end
-        marked = TemporalCellGet(@owner, 3)
-        capacity = @marked & 0x1FFF_FFFF_FFFF_FFFF
-        if (@marked & 0x8000_0000_0000_0000) == 0 || @capacity == 0 || TemporalCellGet(@owner, 0) != @arena || TemporalCellGet(@owner, 1) != @extent
-            return 0
-        end
-        if TemporalTypedMediumCausalCompactIsAdaptive(@owner)
-            if @ownerExtent < 867 || @capacity > (@ownerExtent - 867) / 5 || TemporalCellGet(@owner, 866) > @capacity || TemporalCellGet(@owner, 866) > TemporalCellGet(@owner, 2) || (TemporalCellGet(@owner, 866) == 0 && TemporalCellGet(@owner, 2) != 0)
-                return 0
-            end
-            return @capacity
-        end
-        if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
-            if @ownerExtent < 868
-                return 0
-            end
-            period = TemporalCellGet(@owner, 867)
-            if @period < 2 || @period > 16 || @capacity > (@ownerExtent - 868) / (@period * 4) || TemporalCellGet(@owner, 866) > @capacity || TemporalCellGet(@owner, 866) > TemporalCellGet(@owner, 2) || (TemporalCellGet(@owner, 866) == 0 && TemporalCellGet(@owner, 2) != 0)
-                return 0
-            end
-        else
-            if TemporalTypedMediumCausalCompactIsInterval(@owner)
-                if @ownerExtent < 867 || @capacity > (@ownerExtent - 867) / 4 || TemporalCellGet(@owner, 866) > @capacity || TemporalCellGet(@owner, 866) > TemporalCellGet(@owner, 2) || (TemporalCellGet(@owner, 866) == 0 && TemporalCellGet(@owner, 2) != 0)
-                    return 0
-                end
-            else
-                if @capacity > (@ownerExtent - 866) / 3 || TemporalCellGet(@owner, 2) > @capacity
-                    return 0
-                end
-            end
-        end
-        return @capacity
+        if @ownerExtent < 866 || !TemporalTypedVectorExtent(@owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @arena, @extent) || TemporalTypedCausalHierarchyUsed(@arena, @extent) == 0;
+            return 0;
+        end;
+        marked = TemporalCellGet(@owner, 3);
+        capacity = @marked & 0x1FFF_FFFF_FFFF_FFFF;
+        if (@marked & 0x8000_0000_0000_0000) == 0 || @capacity == 0 || TemporalCellGet(@owner, 0) != @arena || TemporalCellGet(@owner, 1) != @extent;
+            return 0;
+        end;
+        if TemporalTypedMediumCausalCompactIsAdaptive(@owner);
+            if @ownerExtent < 867 || @capacity > (@ownerExtent - 867) / 5 || TemporalCellGet(@owner, 866) > @capacity || TemporalCellGet(@owner, 866) > TemporalCellGet(@owner, 2) || (TemporalCellGet(@owner, 866) == 0 && TemporalCellGet(@owner, 2) != 0);
+                return 0;
+            end;
+            return @capacity;
+        end;
+        if TemporalTypedMediumCausalCompactIsPeriodic(@owner);
+            if @ownerExtent < 868;
+                return 0;
+            end;
+            period = TemporalCellGet(@owner, 867);
+            if @period < 2 || @period > 16 || @capacity > (@ownerExtent - 868) / (@period * 4) || TemporalCellGet(@owner, 866) > @capacity || TemporalCellGet(@owner, 866) > TemporalCellGet(@owner, 2) || (TemporalCellGet(@owner, 866) == 0 && TemporalCellGet(@owner, 2) != 0);
+                return 0;
+            end;
+        else;
+            if TemporalTypedMediumCausalCompactIsInterval(@owner);
+                if @ownerExtent < 867 || @capacity > (@ownerExtent - 867) / 4 || TemporalCellGet(@owner, 866) > @capacity || TemporalCellGet(@owner, 866) > TemporalCellGet(@owner, 2) || (TemporalCellGet(@owner, 866) == 0 && TemporalCellGet(@owner, 2) != 0);
+                    return 0;
+                end;
+            else;
+                if @capacity > (@ownerExtent - 866) / 3 || TemporalCellGet(@owner, 2) > @capacity;
+                    return 0;
+                end;
+            end;
+        end;
+        return @capacity;
     }
 
     func TemporalTypedMediumCausalCompactPhase(t_uint64 owner,t_uint64 item,t_uint64 ordinal) -> t_uint64
     {
-        if TemporalTypedMediumCausalCompactIsAdaptive(@owner)
-            t_uint64 meta = TemporalCellGet(@item, 4)
-            t_uint64 phaseIndex = (@meta / 32) & 15
-            t_uint64 start = TemporalCellGet(@item, 3) - @phaseIndex
-            t_uint64 first = @item - @phaseIndex * 40
-            return TemporalCellAddress(@first, ((@ordinal - @start) % (@meta & 31)) * 5)
-        end
-        if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
-            return TemporalCellAddress(@item, ((@ordinal - TemporalCellGet(@item, 3)) % TemporalCellGet(@owner, 867)) * 4)
-        end
-        return @item
+        if TemporalTypedMediumCausalCompactIsAdaptive(@owner);
+            t_uint64 meta = TemporalCellGet(@item, 4);
+            t_uint64 phaseIndex = (@meta / 32) & 15;
+            t_uint64 start = TemporalCellGet(@item, 3) - @phaseIndex;
+            t_uint64 first = @item - @phaseIndex * 40;
+            return TemporalCellAddress(@first, ((@ordinal - @start) % (@meta & 31)) * 5);
+        end;
+        if TemporalTypedMediumCausalCompactIsPeriodic(@owner);
+            return TemporalCellAddress(@item, ((@ordinal - TemporalCellGet(@item, 3)) % TemporalCellGet(@owner, 867)) * 4);
+        end;
+        return @item;
     }
 
     func TemporalTypedMediumCausalCompactBinding(t_uint64 owner,t_uint64 ordinal) -> t_uint64
@@ -160,39 +160,39 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         {
             t_uint64 lo 0 t_uint64 hi 0 t_uint64 mid 0 t_uint64 item 0
         }
-        if !TemporalTypedMediumCausalCompactIsInterval(@owner)
-            return TemporalCellAddress(@owner, 866 + (@ordinal - 1) * 3)
-        end
-        hi = TemporalCellGet(@owner, 866) - 1
-        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @hi)
-        if @ordinal >= TemporalCellGet(@item, 3)
-            return TemporalTypedMediumCausalCompactPhase(@owner, @item, @ordinal)
-        end
-        while @lo < @hi
-            mid = @lo + (@hi - @lo + 1) / 2
-            item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @mid)
-            if TemporalCellGet(@item, 3) <= @ordinal
-                lo = @mid
-            else
-                hi = @mid - 1
-            end
-        end
-        return TemporalTypedMediumCausalCompactPhase(@owner, TemporalTypedMediumCausalCompactIntervalSlot(@owner, @lo), @ordinal)
+        if !TemporalTypedMediumCausalCompactIsInterval(@owner);
+            return TemporalCellAddress(@owner, 866 + (@ordinal - 1) * 3);
+        end;
+        hi = TemporalCellGet(@owner, 866) - 1;
+        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @hi);
+        if @ordinal >= TemporalCellGet(@item, 3);
+            return TemporalTypedMediumCausalCompactPhase(@owner, @item, @ordinal);
+        end;
+        while @lo < @hi;
+            mid = @lo + (@hi - @lo + 1) / 2;
+            item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @mid);
+            if TemporalCellGet(@item, 3) <= @ordinal;
+                lo = @mid;
+            else;
+                hi = @mid - 1;
+            end;
+        end;
+        return TemporalTypedMediumCausalCompactPhase(@owner, TemporalTypedMediumCausalCompactIntervalSlot(@owner, @lo), @ordinal);
     }
 
     func TemporalTypedMediumCausalCompactTick(t_uint64 owner,t_uint64 binding,t_uint64 ordinal) -> t_uint64
     {
-        if TemporalTypedMediumCausalCompactIsAdaptive(@owner)
-            t_uint64 meta = TemporalCellGet(@binding, 4)
-            return TemporalCellGet(@binding, 2) + ((@ordinal - TemporalCellGet(@binding, 3)) / (@meta & 31)) * (@meta / 512 + 1)
-        end
-        if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
-            return TemporalCellGet(@binding, 2) + (@ordinal - TemporalCellGet(@binding, 3)) / TemporalCellGet(@owner, 867)
-        end
-        if TemporalTypedMediumCausalCompactIsInterval(@owner)
-            return TemporalCellGet(@binding, 2) + (@ordinal - TemporalCellGet(@binding, 3))
-        end
-        return TemporalCellGet(@binding, 2)
+        if TemporalTypedMediumCausalCompactIsAdaptive(@owner);
+            t_uint64 meta = TemporalCellGet(@binding, 4);
+            return TemporalCellGet(@binding, 2) + ((@ordinal - TemporalCellGet(@binding, 3)) / (@meta & 31)) * (@meta / 512 + 1);
+        end;
+        if TemporalTypedMediumCausalCompactIsPeriodic(@owner);
+            return TemporalCellGet(@binding, 2) + (@ordinal - TemporalCellGet(@binding, 3)) / TemporalCellGet(@owner, 867);
+        end;
+        if TemporalTypedMediumCausalCompactIsInterval(@owner);
+            return TemporalCellGet(@binding, 2) + (@ordinal - TemporalCellGet(@binding, 3));
+        end;
+        return TemporalCellGet(@binding, 2);
     }
 
     // A tail can extend only if all three binding properties match
@@ -203,16 +203,16 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         {
             t_uint64 count 0 t_uint64 binding 0 t_uint64 tickValue 0
         }
-        count = TemporalCellGet(@owner, 866)
-        if @count == 0
-            return 0
-        end
-        binding = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @count - 1)
-        if TemporalCellGet(@binding, 0) != @root || TemporalCellGet(@binding, 1) != @context
-            return 0
-        end
-        tickValue = TemporalTypedMediumCausalCompactTick(@owner, @binding, TemporalCellGet(@owner, 2))
-        return @tickValue != 0xFFFF_FFFF_FFFF_FFFF && @sequence == @tickValue + 1
+        count = TemporalCellGet(@owner, 866);
+        if @count == 0;
+            return 0;
+        end;
+        binding = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @count - 1);
+        if TemporalCellGet(@binding, 0) != @root || TemporalCellGet(@binding, 1) != @context;
+            return 0;
+        end;
+        tickValue = TemporalTypedMediumCausalCompactTick(@owner, @binding, TemporalCellGet(@owner, 2));
+        return @tickValue != 0xFFFF_FFFF_FFFF_FFFF && @sequence == @tickValue + 1;
     }
 
     // Action 0: new segment; 1: verified repeat; 2: initialize an
@@ -225,26 +225,26 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
             t_uint64 count 0 t_uint64 item 0 t_uint64 period 0 t_uint64 distance 0
             t_uint64 binding 0 t_uint64 cycles 0 t_uint64 firstTick 0
         }
-        count = TemporalCellGet(@owner, 866)
-        if @count == 0
-            return 0
-        end
-        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @count - 1)
-        period = TemporalCellGet(@owner, 867)
-        distance = @ordinal - TemporalCellGet(@item, 3)
-        if @distance < @period
-            return 2
-        end
-        if @residuals != 0
-            return 0
-        end
-        binding = TemporalTypedMediumCausalCompactPhase(@owner, @item, @ordinal)
-        if TemporalCellGet(@binding, 0) != @root || TemporalCellGet(@binding, 1) != @context
-            return 0
-        end
-        cycles = @distance / @period
-        firstTick = TemporalCellGet(@binding, 2)
-        return @cycles <= 0xFFFF_FFFF_FFFF_FFFF - @firstTick && @sequence == @firstTick + @cycles
+        count = TemporalCellGet(@owner, 866);
+        if @count == 0;
+            return 0;
+        end;
+        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @count - 1);
+        period = TemporalCellGet(@owner, 867);
+        distance = @ordinal - TemporalCellGet(@item, 3);
+        if @distance < @period;
+            return 2;
+        end;
+        if @residuals != 0;
+            return 0;
+        end;
+        binding = TemporalTypedMediumCausalCompactPhase(@owner, @item, @ordinal);
+        if TemporalCellGet(@binding, 0) != @root || TemporalCellGet(@binding, 1) != @context;
+            return 0;
+        end;
+        cycles = @distance / @period;
+        firstTick = TemporalCellGet(@binding, 2);
+        return @cycles <= 0xFFFF_FFFF_FFFF_FFFF - @firstTick && @sequence == @firstTick + @cycles;
     }
 
     // Return 0 for a new cold row, 1 for exact tail extension, or
@@ -264,87 +264,87 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
             t_uint64 firstOrdinal 0 t_uint64 otherOrdinal 0 t_uint64 baseRoot 0
             t_uint64 phaseDimension 0 t_uint64 firstSlot 0
         }
-        count = TemporalCellGet(@owner, 866)
-        if @count == 0 || @residuals != 0
-            return 0
-        end
-        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @count - 1)
-        binding = TemporalTypedMediumCausalCompactPhase(@owner, @item, @ordinal)
-        if TemporalCellGet(@binding, 0) == @root && TemporalCellGet(@binding, 1) == @context
-            tickValue = TemporalCellGet(@binding, 2)
-            meta = TemporalCellGet(@binding, 4)
-            cycles = (@ordinal - TemporalCellGet(@binding, 3)) / (@meta & 31)
-            increment = @meta / 512 + 1
-            if @cycles <= (0xFFFF_FFFF_FFFF_FFFF - @tickValue) / @increment && @sequence == @tickValue + @cycles * @increment
-                return 1
-            end
-        end
+        count = TemporalCellGet(@owner, 866);
+        if @count == 0 || @residuals != 0;
+            return 0;
+        end;
+        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @count - 1);
+        binding = TemporalTypedMediumCausalCompactPhase(@owner, @item, @ordinal);
+        if TemporalCellGet(@binding, 0) == @root && TemporalCellGet(@binding, 1) == @context;
+            tickValue = TemporalCellGet(@binding, 2);
+            meta = TemporalCellGet(@binding, 4);
+            cycles = (@ordinal - TemporalCellGet(@binding, 3)) / (@meta & 31);
+            increment = @meta / 512 + 1;
+            if @cycles <= (0xFFFF_FFFF_FFFF_FFFF - @tickValue) / @increment && @sequence == @tickValue + @cycles * @increment;
+                return 1;
+            end;
+        end;
         // Never rewrite an already promoted periodic segment. Cheap
         // last-phase check precedes the remaining historical lookups.
-        if TemporalCellGet(@item, 4) != 1
-            return 0
-        end
-        firstSlot = TemporalTypedMediumCausalCompactIntervalSlot(@owner, 0)
-        while @period <= 16 && @ordinal >= @period * 2
-            startOrdinal = @ordinal - (@period * 2 - 1)
-            binding = TemporalTypedMediumCausalCompactBinding(@owner, @ordinal - @period)
-            tickValue = TemporalTypedMediumCausalCompactTick(@owner, @binding, @ordinal - @period)
-            if TemporalCellGet(@binding, 0) == @root && TemporalCellGet(@binding, 1) == @context && @sequence > @tickValue && @sequence - @tickValue <= @period
-                binding = TemporalTypedMediumCausalCompactBinding(@owner, @startOrdinal)
-                if TemporalCellGet(@binding, 4) == 1 && TemporalCellGet(@binding, 3) == @startOrdinal
-                    startIndex = (@binding - @firstSlot) / 40
-                    if @count - @startIndex >= @period
-                        valid = 1
-                        i = @startIndex
-                        while @i < @count
-                            a = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @i)
-                            if TemporalCellGet(@a, 4) != 1
-                                valid = 0
-                                break
-                            end
-                            ++i
-                        end
-                        i = 0
-                        while @valid != 0 && @i < @period
-                            firstOrdinal = @startOrdinal + @i
-                            otherOrdinal = @firstOrdinal + @period
-                            a = TemporalTypedMediumCausalCompactBinding(@owner, @firstOrdinal)
-                            baseRoot = TemporalCellGet(@a, 0)
-                            phaseDimension = TemporalCellGet(@a, 1)
-                            tickValue = TemporalTypedMediumCausalCompactTick(@owner, @a, @firstOrdinal)
-                            if @otherOrdinal == @ordinal
-                                otherTick = @sequence
-                                if @baseRoot != @root || @phaseDimension != @context
-                                    valid = 0
-                                end
-                            else
-                                b = TemporalTypedMediumCausalCompactBinding(@owner, @otherOrdinal)
-                                otherTick = TemporalTypedMediumCausalCompactTick(@owner, @b, @otherOrdinal)
-                                if @baseRoot != TemporalCellGet(@b, 0) || @phaseDimension != TemporalCellGet(@b, 1)
-                                    valid = 0
-                                end
-                            end
-                            if @valid == 0 || @otherTick <= @tickValue || @otherTick - @tickValue > @period
-                                valid = 0
-                                break
-                            end
-                            increment = @otherTick - @tickValue
-                            call TemporalCellSet(@scratch, @i * 5, @baseRoot)
-                            call TemporalCellSet(@scratch, @i * 5 + 1, @phaseDimension)
-                            call TemporalCellSet(@scratch, @i * 5 + 2, @tickValue)
-                            call TemporalCellSet(@scratch, @i * 5 + 3, @firstOrdinal)
-                            call TemporalCellSet(@scratch, @i * 5 + 4, @period + @i * 32 + (@increment - 1) * 512)
-                            ++i
-                        end
-                        if @valid != 0
-                            return @period + 1
-                        end
-                    end
-                end
-            end
-            ++period
-        end
-        return 0
+        if TemporalCellGet(@item, 4) != 1;
+            return 0;
+        end;
+        firstSlot = TemporalTypedMediumCausalCompactIntervalSlot(@owner, 0);
+        while @period <= 16 && @ordinal >= @period * 2;
+            startOrdinal = @ordinal - (@period * 2 - 1);
+            binding = TemporalTypedMediumCausalCompactBinding(@owner, @ordinal - @period);
+            tickValue = TemporalTypedMediumCausalCompactTick(@owner, @binding, @ordinal - @period);
+            if TemporalCellGet(@binding, 0) == @root && TemporalCellGet(@binding, 1) == @context && @sequence > @tickValue && @sequence - @tickValue <= @period;
+                binding = TemporalTypedMediumCausalCompactBinding(@owner, @startOrdinal);
+                if TemporalCellGet(@binding, 4) == 1 && TemporalCellGet(@binding, 3) == @startOrdinal;
+                    startIndex = (@binding - @firstSlot) / 40;
+                    if @count - @startIndex >= @period;
+                        valid = 1;
+                        i = @startIndex;
+                        while @i < @count;
+                            a = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @i);
+                            if TemporalCellGet(@a, 4) != 1;
+                                valid = 0;
+                                break;
+                            end;
+                            ++i;
+                        end;
+                        i = 0;
+                        while @valid != 0 && @i < @period;
+                            firstOrdinal = @startOrdinal + @i;
+                            otherOrdinal = @firstOrdinal + @period;
+                            a = TemporalTypedMediumCausalCompactBinding(@owner, @firstOrdinal);
+                            baseRoot = TemporalCellGet(@a, 0);
+                            phaseDimension = TemporalCellGet(@a, 1);
+                            tickValue = TemporalTypedMediumCausalCompactTick(@owner, @a, @firstOrdinal);
+                            if @otherOrdinal == @ordinal;
+                                otherTick = @sequence;
+                                if @baseRoot != @root || @phaseDimension != @context;
+                                    valid = 0;
+                                end;
+                            else;
+                                b = TemporalTypedMediumCausalCompactBinding(@owner, @otherOrdinal);
+                                otherTick = TemporalTypedMediumCausalCompactTick(@owner, @b, @otherOrdinal);
+                                if @baseRoot != TemporalCellGet(@b, 0) || @phaseDimension != TemporalCellGet(@b, 1);
+                                    valid = 0;
+                                end;
+                            end;
+                            if @valid == 0 || @otherTick <= @tickValue || @otherTick - @tickValue > @period;
+                                valid = 0;
+                                break;
+                            end;
+                            increment = @otherTick - @tickValue;
+                            call TemporalCellSet(@scratch, @i * 5, @baseRoot);
+                            call TemporalCellSet(@scratch, @i * 5 + 1, @phaseDimension);
+                            call TemporalCellSet(@scratch, @i * 5 + 2, @tickValue);
+                            call TemporalCellSet(@scratch, @i * 5 + 3, @firstOrdinal);
+                            call TemporalCellSet(@scratch, @i * 5 + 4, @period + @i * 32 + (@increment - 1) * 512);
+                            ++i;
+                        end;
+                        if @valid != 0;
+                            return @period + 1;
+                        end;
+                    end;
+                end;
+            end;
+            ++period;
+        end;
+        return 0;
     }
 
     // Exclusive owner; no raw binding pointer escapes the projection.
@@ -357,19 +357,19 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
             t_uint64 startIndex 0 t_uint64 i 0 t_uint64 binding 0
             t_uint64 firstSlot 0 t_uint64 col 0
         }
-        firstSlot = TemporalTypedMediumCausalCompactIntervalSlot(@owner, 0)
-        binding = TemporalTypedMediumCausalCompactBinding(@owner, TemporalCellGet(@scratch, 3))
-        startIndex = (@binding - @firstSlot) / 40
-        while @i < @period
-            binding = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @startIndex + @i)
-            col = 0
-            while @col < 5
-                call TemporalCellSet(@binding, @col, TemporalCellGet(@scratch, @i * 5 + @col))
-                ++col
-            end
-            ++i
-        end
-        call TemporalCellSet(@owner, 866, @startIndex + @period)
+        firstSlot = TemporalTypedMediumCausalCompactIntervalSlot(@owner, 0);
+        binding = TemporalTypedMediumCausalCompactBinding(@owner, TemporalCellGet(@scratch, 3));
+        startIndex = (@binding - @firstSlot) / 40;
+        while @i < @period;
+            binding = TemporalTypedMediumCausalCompactIntervalSlot(@owner, @startIndex + @i);
+            col = 0;
+            while @col < 5;
+                call TemporalCellSet(@binding, @col, TemporalCellGet(@scratch, @i * 5 + @col));
+                ++col;
+            end;
+            ++i;
+        end;
+        call TemporalCellSet(@owner, 866, @startIndex + @period);
     }
 
     // Private admitted historical binding. Counter is the exact max
@@ -380,18 +380,18 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         {
             t_uint64 binding 0 t_uint64 known 0 t_uint64 tickValue 0
         }
-        if @ordinal == 0
-            return 0
-        end
-        binding = TemporalTypedMediumCausalCompactBinding(@owner, @ordinal)
-        known = TemporalTypedCausalHierarchyCounter(@arena, @extent, TemporalCellGet(@binding, 0), @dimension, @scratch, @scratchExtent)
-        if TemporalCellGet(@binding, 1) == @dimension
-            tickValue = TemporalTypedMediumCausalCompactTick(@owner, @binding, @ordinal)
-            if @tickValue > @known
-                return @tickValue
-            end
-        end
-        return @known
+        if @ordinal == 0;
+            return 0;
+        end;
+        binding = TemporalTypedMediumCausalCompactBinding(@owner, @ordinal);
+        known = TemporalTypedCausalHierarchyCounter(@arena, @extent, TemporalCellGet(@binding, 0), @dimension, @scratch, @scratchExtent);
+        if TemporalCellGet(@binding, 1) == @dimension;
+            tickValue = TemporalTypedMediumCausalCompactTick(@owner, @binding, @ordinal);
+            if @tickValue > @known;
+                return @tickValue;
+            end;
+        end;
+        return @known;
     }
 
     // Project the next authenticated resolved row. The previous local
@@ -409,156 +409,156 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
             t_uint64 rows 0 t_uint64 workExtent 0 t_uint64 count 0
             t_uint64 dimension 0 t_uint64 tickValue 0 t_uint64 known 0 t_uint64 intervalProfile 0 t_uint64 extendTail 0
         }
-        capacity = TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent)
-        if @capacity == 0 || @rowExtent != 39 || !TemporalTypedVectorExtent(@row, @rowExtent) || @scratchExtent < 81 || !TemporalTypedVectorExtent(@scratch, @scratchExtent)
-            return 0
-        end
-        if !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @row, @rowExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @row, @rowExtent) || !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@row, @rowExtent, @scratch, @scratchExtent)
-            return 0
-        end
-        ordinal = TemporalCellGet(@row, 4)
-        context = TemporalCellGet(@row, 1)
-        sequence = TemporalCellGet(@row, 2)
-        prior = TemporalCellGet(@row, 13)
-        intervalProfile = TemporalTypedMediumCausalCompactIsInterval(@owner)
-        if TemporalCellGet(@owner, 2) == 0xFFFF_FFFF_FFFF_FFFF || (@intervalProfile == 0 && TemporalCellGet(@owner, 2) >= @capacity) || @ordinal != TemporalCellGet(@owner, 2) + 1 || @context == 0 || @sequence == 0 || TemporalCellGet(@row, 3) == 0 || (@sequence == 1 && @prior != 0) || (@sequence != 1 && @prior == 0)
-            return 0
-        end
-        while @i < 5
-            edge = TemporalTypedMediumVectorEdge(@row, @i)
-            if @edge >= @ordinal
-                return 0
-            end
-            ++i
-        end
-        if @prior != 0
-            binding = TemporalTypedMediumCausalCompactBinding(@owner, @prior)
-            if TemporalCellGet(@binding, 1) != @context || TemporalTypedMediumCausalCompactTick(@owner, @binding, @prior) != @sequence - 1
-                return 0
-            end
-            root = TemporalCellGet(@binding, 0)
-        end
-        used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
-        workExtent = @scratchExtent - 16
-        rows = TemporalCellAddress(@scratch, @workExtent)
-        i = 1
-        while @i < 5
-            edge = TemporalTypedMediumVectorEdge(@row, @i)
-            if @edge != 0 && @edge != @prior
-                binding = TemporalTypedMediumCausalCompactBinding(@owner, @edge)
-                merged = TemporalTypedCausalHierarchyJoin(@arena, @extent, @root, TemporalCellGet(@binding, 0), @scratch, @workExtent)
-                if @merged == 0
-                    call TemporalCellSet(@arena, 1, @used)
-                    return 0
-                end
-                root = @merged - 1
-            end
-            ++i
-        end
-        if TemporalTypedCausalHierarchyCounter(@arena, @extent, @root, @context, @scratch, @workExtent) > @sequence - 1
-            call TemporalCellSet(@arena, 1, @used)
-            return 0
-        end
-        i = 1
-        while @i < 5
-            edge = TemporalTypedMediumVectorEdge(@row, @i)
-            if @edge != 0 && @edge != @prior
-                binding = TemporalTypedMediumCausalCompactBinding(@owner, @edge)
-                dimension = TemporalCellGet(@binding, 1)
-                tickValue = TemporalTypedMediumCausalCompactTick(@owner, @binding, @edge)
-                if @dimension == @context
-                    if @tickValue > @sequence - 1
-                        call TemporalCellSet(@arena, 1, @used)
-                        return 0
-                    end
-                else
-                    known = TemporalTypedCausalHierarchyCounter(@arena, @extent, @root, @dimension, @scratch, @workExtent)
-                    if @tickValue > @known
-                        j = 0
-                        while @j < @count && TemporalCellGet(@rows, @j * 4) != @dimension
-                            ++j
-                        end
-                        if @j == @count
-                            call TemporalCellSet(@rows, @j * 4, @dimension)
-                            call TemporalCellSet(@rows, @j * 4 + 1, @dimension)
-                            call TemporalCellSet(@rows, @j * 4 + 2, 1)
-                            call TemporalCellSet(@rows, @j * 4 + 3, @tickValue)
-                            ++count
-                        else
-                            if @tickValue > TemporalCellGet(@rows, @j * 4 + 3)
-                                call TemporalCellSet(@rows, @j * 4 + 3, @tickValue)
-                            end
-                        end
-                    end
-                end
-            end
-            ++i
-        end
+        capacity = TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent);
+        if @capacity == 0 || @rowExtent != 39 || !TemporalTypedVectorExtent(@row, @rowExtent) || @scratchExtent < 81 || !TemporalTypedVectorExtent(@scratch, @scratchExtent);
+            return 0;
+        end;
+        if !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @row, @rowExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @row, @rowExtent) || !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@row, @rowExtent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        ordinal = TemporalCellGet(@row, 4);
+        context = TemporalCellGet(@row, 1);
+        sequence = TemporalCellGet(@row, 2);
+        prior = TemporalCellGet(@row, 13);
+        intervalProfile = TemporalTypedMediumCausalCompactIsInterval(@owner);
+        if TemporalCellGet(@owner, 2) == 0xFFFF_FFFF_FFFF_FFFF || (@intervalProfile == 0 && TemporalCellGet(@owner, 2) >= @capacity) || @ordinal != TemporalCellGet(@owner, 2) + 1 || @context == 0 || @sequence == 0 || TemporalCellGet(@row, 3) == 0 || (@sequence == 1 && @prior != 0) || (@sequence != 1 && @prior == 0);
+            return 0;
+        end;
+        while @i < 5;
+            edge = TemporalTypedMediumVectorEdge(@row, @i);
+            if @edge >= @ordinal;
+                return 0;
+            end;
+            ++i;
+        end;
+        if @prior != 0;
+            binding = TemporalTypedMediumCausalCompactBinding(@owner, @prior);
+            if TemporalCellGet(@binding, 1) != @context || TemporalTypedMediumCausalCompactTick(@owner, @binding, @prior) != @sequence - 1;
+                return 0;
+            end;
+            root = TemporalCellGet(@binding, 0);
+        end;
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent);
+        workExtent = @scratchExtent - 16;
+        rows = TemporalCellAddress(@scratch, @workExtent);
+        i = 1;
+        while @i < 5;
+            edge = TemporalTypedMediumVectorEdge(@row, @i);
+            if @edge != 0 && @edge != @prior;
+                binding = TemporalTypedMediumCausalCompactBinding(@owner, @edge);
+                merged = TemporalTypedCausalHierarchyJoin(@arena, @extent, @root, TemporalCellGet(@binding, 0), @scratch, @workExtent);
+                if @merged == 0;
+                    call TemporalCellSet(@arena, 1, @used);
+                    return 0;
+                end;
+                root = @merged - 1;
+            end;
+            ++i;
+        end;
+        if TemporalTypedCausalHierarchyCounter(@arena, @extent, @root, @context, @scratch, @workExtent) > @sequence - 1;
+            call TemporalCellSet(@arena, 1, @used);
+            return 0;
+        end;
+        i = 1;
+        while @i < 5;
+            edge = TemporalTypedMediumVectorEdge(@row, @i);
+            if @edge != 0 && @edge != @prior;
+                binding = TemporalTypedMediumCausalCompactBinding(@owner, @edge);
+                dimension = TemporalCellGet(@binding, 1);
+                tickValue = TemporalTypedMediumCausalCompactTick(@owner, @binding, @edge);
+                if @dimension == @context;
+                    if @tickValue > @sequence - 1;
+                        call TemporalCellSet(@arena, 1, @used);
+                        return 0;
+                    end;
+                else;
+                    known = TemporalTypedCausalHierarchyCounter(@arena, @extent, @root, @dimension, @scratch, @workExtent);
+                    if @tickValue > @known;
+                        j = 0;
+                        while @j < @count && TemporalCellGet(@rows, @j * 4) != @dimension;
+                            ++j;
+                        end;
+                        if @j == @count;
+                            call TemporalCellSet(@rows, @j * 4, @dimension);
+                            call TemporalCellSet(@rows, @j * 4 + 1, @dimension);
+                            call TemporalCellSet(@rows, @j * 4 + 2, 1);
+                            call TemporalCellSet(@rows, @j * 4 + 3, @tickValue);
+                            ++count;
+                        else;
+                            if @tickValue > TemporalCellGet(@rows, @j * 4 + 3);
+                                call TemporalCellSet(@rows, @j * 4 + 3, @tickValue);
+                            end;
+                        end;
+                    end;
+                end;
+            end;
+            ++i;
+        end;
         // Preflight descriptor capacity before the only append that
         // may publish memo entries. An append changes root identity.
-        if @intervalProfile != 0
-            if TemporalTypedMediumCausalCompactIsAdaptive(@owner)
-                extendTail = TemporalTypedMediumCausalCompactAdaptiveAction(@owner, @root, @context, @sequence, @count, @ordinal, @scratch)
-            else
-                if TemporalTypedMediumCausalCompactIsPeriodic(@owner)
-                    extendTail = TemporalTypedMediumCausalCompactPeriodicAction(@owner, @root, @context, @sequence, @count, @ordinal)
-                else
-                    if @count == 0
-                        extendTail = TemporalTypedMediumCausalCompactCanExtend(@owner, @root, @context, @sequence)
-                    end
-                end
-            end
-            if @extendTail == 0 && TemporalCellGet(@owner, 866) >= @capacity
-                call TemporalCellSet(@arena, 1, @used)
-                return 0
-            end
-        end
-        if @count != 0
-            root = TemporalTypedCausalTopologyMemoAppend(@arena, @extent, @root, @rows, 16, @count, TemporalCellAddress(@owner, 4), 34, @scratch, @workExtent)
-            if @root == 0
-                call TemporalCellSet(@arena, 1, @used)
-                return 0
-            end
-        end
-        if @intervalProfile != 0
-            if @extendTail == 0
-                binding = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866))
-                call TemporalCellSet(@binding, 0, @root)
-                call TemporalCellSet(@binding, 1, @context)
-                call TemporalCellSet(@binding, 2, @sequence)
-                call TemporalCellSet(@binding, 3, @ordinal)
-                if TemporalTypedMediumCausalCompactIsAdaptive(@owner)
-                    call TemporalCellSet(@binding, 4, 1)
-                end
-                call TemporalCellSet(@owner, 866, TemporalCellGet(@owner, 866) + 1)
-            else
-                if @extendTail >= 3
-                    call TemporalTypedMediumCausalCompactAdaptivePromote(@owner, @extendTail - 1, @scratch)
-                end
-                if @extendTail == 2
-                    binding = TemporalTypedMediumCausalCompactPhase(@owner, TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1), @ordinal)
-                    call TemporalCellSet(@binding, 0, @root)
-                    call TemporalCellSet(@binding, 1, @context)
-                    call TemporalCellSet(@binding, 2, @sequence)
-                    call TemporalCellSet(@binding, 3, @ordinal)
-                end
-            end
-        else
-            binding = TemporalTypedMediumCausalCompactBinding(@owner, @ordinal)
-            call TemporalCellSet(@binding, 0, @root)
-            call TemporalCellSet(@binding, 1, @context)
-            call TemporalCellSet(@binding, 2, @sequence)
-        end
-        call TemporalCellSet(@owner, 2, @ordinal)
-        return @ordinal
+        if @intervalProfile != 0;
+            if TemporalTypedMediumCausalCompactIsAdaptive(@owner);
+                extendTail = TemporalTypedMediumCausalCompactAdaptiveAction(@owner, @root, @context, @sequence, @count, @ordinal, @scratch);
+            else;
+                if TemporalTypedMediumCausalCompactIsPeriodic(@owner);
+                    extendTail = TemporalTypedMediumCausalCompactPeriodicAction(@owner, @root, @context, @sequence, @count, @ordinal);
+                else;
+                    if @count == 0;
+                        extendTail = TemporalTypedMediumCausalCompactCanExtend(@owner, @root, @context, @sequence);
+                    end;
+                end;
+            end;
+            if @extendTail == 0 && TemporalCellGet(@owner, 866) >= @capacity;
+                call TemporalCellSet(@arena, 1, @used);
+                return 0;
+            end;
+        end;
+        if @count != 0;
+            root = TemporalTypedCausalTopologyMemoAppend(@arena, @extent, @root, @rows, 16, @count, TemporalCellAddress(@owner, 4), 34, @scratch, @workExtent);
+            if @root == 0;
+                call TemporalCellSet(@arena, 1, @used);
+                return 0;
+            end;
+        end;
+        if @intervalProfile != 0;
+            if @extendTail == 0;
+                binding = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866));
+                call TemporalCellSet(@binding, 0, @root);
+                call TemporalCellSet(@binding, 1, @context);
+                call TemporalCellSet(@binding, 2, @sequence);
+                call TemporalCellSet(@binding, 3, @ordinal);
+                if TemporalTypedMediumCausalCompactIsAdaptive(@owner);
+                    call TemporalCellSet(@binding, 4, 1);
+                end;
+                call TemporalCellSet(@owner, 866, TemporalCellGet(@owner, 866) + 1);
+            else;
+                if @extendTail >= 3;
+                    call TemporalTypedMediumCausalCompactAdaptivePromote(@owner, @extendTail - 1, @scratch);
+                end;
+                if @extendTail == 2;
+                    binding = TemporalTypedMediumCausalCompactPhase(@owner, TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1), @ordinal);
+                    call TemporalCellSet(@binding, 0, @root);
+                    call TemporalCellSet(@binding, 1, @context);
+                    call TemporalCellSet(@binding, 2, @sequence);
+                    call TemporalCellSet(@binding, 3, @ordinal);
+                end;
+            end;
+        else;
+            binding = TemporalTypedMediumCausalCompactBinding(@owner, @ordinal);
+            call TemporalCellSet(@binding, 0, @root);
+            call TemporalCellSet(@binding, 1, @context);
+            call TemporalCellSet(@binding, 2, @sequence);
+        end;
+        call TemporalCellSet(@owner, 2, @ordinal);
+        return @ordinal;
     }
 
     func TemporalTypedMediumCausalCompactCounter(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 ordinal,t_uint64 dimension,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
     {
-        if !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent) || @ordinal > TemporalCellGet(@owner, 2) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent)
-            return 0
-        end
-        return TemporalTypedMediumCausalCompactCounterCore(@owner, @arena, @extent, @ordinal, @dimension, @scratch, @scratchExtent)
+        if !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent) || @ordinal > TemporalCellGet(@owner, 2) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        return TemporalTypedMediumCausalCompactCounterCore(@owner, @arena, @extent, @ordinal, @dimension, @scratch, @scratchExtent);
     }
 
     func TemporalTypedMediumCausalCompactMeet(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 lhs,t_uint64 rhs,t_uint64 dimension,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
@@ -567,23 +567,23 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         {
             t_uint64 leftBinding 0 t_uint64 rightBinding 0 t_uint64 value 0 t_uint64 other 0
         }
-        if !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent) || @lhs > TemporalCellGet(@owner, 2) || @rhs > TemporalCellGet(@owner, 2) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent)
-            return 0
-        end
-        if @lhs == 0 || @rhs == 0
-            return 0
-        end
-        leftBinding = TemporalTypedMediumCausalCompactBinding(@owner, @lhs)
-        rightBinding = TemporalTypedMediumCausalCompactBinding(@owner, @rhs)
-        if TemporalCellGet(@leftBinding, 1) != @dimension && TemporalCellGet(@rightBinding, 1) != @dimension
-            return TemporalTypedCausalTopologyMeetAdaptiveSharedCounter(@arena, @extent, TemporalCellGet(@leftBinding, 0), TemporalCellGet(@rightBinding, 0), @dimension, TemporalCellAddress(@owner, 771), 95, @scratch, @scratchExtent, TemporalCellAddress(@owner, 38), 733)
-        end
-        value = TemporalTypedMediumCausalCompactCounterCore(@owner, @arena, @extent, @lhs, @dimension, @scratch, @scratchExtent)
-        other = TemporalTypedMediumCausalCompactCounterCore(@owner, @arena, @extent, @rhs, @dimension, @scratch, @scratchExtent)
-        if @value < @other
-            return @value
-        end
-        return @other
+        if !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent) || @lhs > TemporalCellGet(@owner, 2) || @rhs > TemporalCellGet(@owner, 2) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        if @lhs == 0 || @rhs == 0;
+            return 0;
+        end;
+        leftBinding = TemporalTypedMediumCausalCompactBinding(@owner, @lhs);
+        rightBinding = TemporalTypedMediumCausalCompactBinding(@owner, @rhs);
+        if TemporalCellGet(@leftBinding, 1) != @dimension && TemporalCellGet(@rightBinding, 1) != @dimension;
+            return TemporalTypedCausalTopologyMeetAdaptiveSharedCounter(@arena, @extent, TemporalCellGet(@leftBinding, 0), TemporalCellGet(@rightBinding, 0), @dimension, TemporalCellAddress(@owner, 771), 95, @scratch, @scratchExtent, TemporalCellAddress(@owner, 38), 733);
+        end;
+        value = TemporalTypedMediumCausalCompactCounterCore(@owner, @arena, @extent, @lhs, @dimension, @scratch, @scratchExtent);
+        other = TemporalTypedMediumCausalCompactCounterCore(@owner, @arena, @extent, @rhs, @dimension, @scratch, @scratchExtent);
+        if @value < @other;
+            return @value;
+        end;
+        return @other;
     }
 
     func TemporalTypedMediumPagedCausalCompact(t_uint64 control,t_uint64 controlExtent,t_uint64 index,t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
@@ -592,23 +592,23 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         {
             t_uint64 count 0 t_uint64 last 0 t_uint64 window 0 t_uint64 row 0
         }
-        if @controlExtent != 20 || !TemporalTypedVectorExtent(@control, 20) || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 5
-            return 0
-        end
-        count = TemporalCellGet(@control, 18)
-        last = TemporalCellGet(@control, 1)
-        window = TemporalCellGet(@control, 17)
-        if @count == 0 || @count > 128 || @index >= @count || @count > @last || !TemporalTypedVectorExtent(@window, @count * 39)
-            return 0
-        end
-        if !TemporalTypedJournalDisjoint(@control, 20, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@control, 20, @arena, @extent) || !TemporalTypedJournalDisjoint(@control, 20, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @arena, @extent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @scratch, @scratchExtent)
-            return 0
-        end
-        row = TemporalTypedMediumEvent(@window, @index)
-        if TemporalCellGet(@row, 4) != @last - @count + 1 + @index
-            return 0
-        end
-        return TemporalTypedMediumCausalCompactProject(@owner, @ownerExtent, @arena, @extent, @row, 39, @scratch, @scratchExtent)
+        if @controlExtent != 20 || !TemporalTypedVectorExtent(@control, 20) || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 5;
+            return 0;
+        end;
+        count = TemporalCellGet(@control, 18);
+        last = TemporalCellGet(@control, 1);
+        window = TemporalCellGet(@control, 17);
+        if @count == 0 || @count > 128 || @index >= @count || @count > @last || !TemporalTypedVectorExtent(@window, @count * 39);
+            return 0;
+        end;
+        if !TemporalTypedJournalDisjoint(@control, 20, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@control, 20, @arena, @extent) || !TemporalTypedJournalDisjoint(@control, 20, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @arena, @extent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @scratch, @scratchExtent);
+            return 0;
+        end;
+        row = TemporalTypedMediumEvent(@window, @index);
+        if TemporalCellGet(@row, 4) != @last - @count + 1 + @index;
+            return 0;
+        end;
+        return TemporalTypedMediumCausalCompactProject(@owner, @ownerExtent, @arena, @extent, @row, 39, @scratch, @scratchExtent);
     }
 
     // Private resolved-row batch projection. The owner authenticates the
@@ -621,25 +621,25 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         {
             t_uint64 i 0 t_uint64 row 0 t_uint64 result 0
         }
-        if @eager > 1 || @count == 0 || @count > @rowExtent / 39 || @rowExtent != @count * 39 || !TemporalTypedVectorExtent(@rows, @rowExtent) || !TemporalTypedVectorExtent(@owner, @ownerExtent) || !TemporalTypedVectorExtent(@arena, @extent) || !TemporalTypedVectorExtent(@scratch, @scratchExtent)
-            return 0
-        end
-        if !TemporalTypedJournalDisjoint(@rows, @rowExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @arena, @extent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @scratch, @scratchExtent)
-            return 0
-        end
-        while @i < @count
-            row = TemporalTypedMediumEvent(@rows, @i)
-            if @eager != 0
-                result = TemporalTypedMediumCausalProject(@owner, @ownerExtent, @arena, @extent, @row, 39, @scratch, @scratchExtent)
-            else
-                result = TemporalTypedMediumCausalCompactProject(@owner, @ownerExtent, @arena, @extent, @row, 39, @scratch, @scratchExtent)
-            end
-            if @result == 0
-                return @i
-            end
-            ++i
-        end
-        return @i
+        if @eager > 1 || @count == 0 || @count > @rowExtent / 39 || @rowExtent != @count * 39 || !TemporalTypedVectorExtent(@rows, @rowExtent) || !TemporalTypedVectorExtent(@owner, @ownerExtent) || !TemporalTypedVectorExtent(@arena, @extent) || !TemporalTypedVectorExtent(@scratch, @scratchExtent);
+            return 0;
+        end;
+        if !TemporalTypedJournalDisjoint(@rows, @rowExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @arena, @extent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        while @i < @count;
+            row = TemporalTypedMediumEvent(@rows, @i);
+            if @eager != 0;
+                result = TemporalTypedMediumCausalProject(@owner, @ownerExtent, @arena, @extent, @row, 39, @scratch, @scratchExtent);
+            else;
+                result = TemporalTypedMediumCausalCompactProject(@owner, @ownerExtent, @arena, @extent, @row, 39, @scratch, @scratchExtent);
+            end;
+            if @result == 0;
+                return @i;
+            end;
+            ++i;
+        end;
+        return @i;
     }
 
     // Private publication primitive for an already certified local extent.
@@ -655,31 +655,31 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
             t_uint64 item 0 t_uint64 tickValue 0 t_uint64 delta 0
             t_uint64 profile 0
         }
-        if @count == 0 || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent)
-            return 0
-        end
-        profile = TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000
-        if (@profile != 0xC000_0000_0000_0000 && @profile != 0xE000_0000_0000_0000) || TemporalCellGet(@owner, 866) == 0 || @expectedOrdinal == 0 || TemporalCellGet(@owner, 2) != @expectedOrdinal || @count > 0xFFFF_FFFF_FFFF_FFFF - @expectedOrdinal
-            return 0
-        end
-        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1)
-        if @profile == 0xE000_0000_0000_0000 && TemporalCellGet(@item, 4) != 1
-            return 0
-        end
-        if @expectedContext == 0 || TemporalCellGet(@item, 0) != @expectedRoot || TemporalCellGet(@item, 1) != @expectedContext || TemporalCellGet(@item, 3) == 0 || TemporalCellGet(@item, 3) > @expectedOrdinal
-            return 0
-        end
-        tickValue = TemporalCellGet(@item, 2)
-        delta = @expectedOrdinal - TemporalCellGet(@item, 3)
-        if @tickValue == 0 || @delta > 0xFFFF_FFFF_FFFF_FFFF - @tickValue
-            return 0
-        end
-        tickValue = @tickValue + @delta
-        if @tickValue != @expectedTick || @count > 0xFFFF_FFFF_FFFF_FFFF - @tickValue
-            return 0
-        end
-        call TemporalCellSet(@owner, 2, @expectedOrdinal + @count)
-        return @count
+        if @count == 0 || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent);
+            return 0;
+        end;
+        profile = TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000;
+        if (@profile != 0xC000_0000_0000_0000 && @profile != 0xE000_0000_0000_0000) || TemporalCellGet(@owner, 866) == 0 || @expectedOrdinal == 0 || TemporalCellGet(@owner, 2) != @expectedOrdinal || @count > 0xFFFF_FFFF_FFFF_FFFF - @expectedOrdinal;
+            return 0;
+        end;
+        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1);
+        if @profile == 0xE000_0000_0000_0000 && TemporalCellGet(@item, 4) != 1;
+            return 0;
+        end;
+        if @expectedContext == 0 || TemporalCellGet(@item, 0) != @expectedRoot || TemporalCellGet(@item, 1) != @expectedContext || TemporalCellGet(@item, 3) == 0 || TemporalCellGet(@item, 3) > @expectedOrdinal;
+            return 0;
+        end;
+        tickValue = TemporalCellGet(@item, 2);
+        delta = @expectedOrdinal - TemporalCellGet(@item, 3);
+        if @tickValue == 0 || @delta > 0xFFFF_FFFF_FFFF_FFFF - @tickValue;
+            return 0;
+        end;
+        tickValue = @tickValue + @delta;
+        if @tickValue != @expectedTick || @count > 0xFFFF_FFFF_FFFF_FFFF - @tickValue;
+            return 0;
+        end;
+        call TemporalCellSet(@owner, 2, @expectedOrdinal + @count);
+        return @count;
     }
 
     // Private symbolic continuation of an already admitted periodic tail.
@@ -696,77 +696,77 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
             t_uint64 previous 0 t_uint64 increment 0 t_uint64 priorIncrement 0
             t_uint64 tickValue 0 t_uint64 oldTick 0 t_uint64 cycles 0 t_uint64 finalOrdinal 0
         }
-        if @count == 0 || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent)
-            return 0
-        end
-        adaptive = TemporalTypedMediumCausalCompactIsAdaptive(@owner)
-        if (!@adaptive && !TemporalTypedMediumCausalCompactIsPeriodic(@owner)) || TemporalCellGet(@owner, 866) == 0 || @expectedOrdinal == 0 || TemporalCellGet(@owner, 2) != @expectedOrdinal || @count > 0xFFFF_FFFF_FFFF_FFFF - @expectedOrdinal
-            return 0
-        end
-        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1)
-        first = TemporalCellGet(@item, 3)
-        if @adaptive
-            meta = TemporalCellGet(@item, 4)
-            period = @meta & 31
-            if @period < 2 || @period > 16 || @first <= ((@meta / 32) & 15)
-                return 0
-            end
-            first = @first - ((@meta / 32) & 15)
-        else
-            period = TemporalCellGet(@owner, 867)
-        end
-        if @first == 0 || @first != @expectedFirst || @period != @expectedPeriod || @first > @expectedOrdinal || @expectedOrdinal - @first < @period - 1
-            return 0
-        end
-        finalOrdinal = @expectedOrdinal + @count
+        if @count == 0 || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent);
+            return 0;
+        end;
+        adaptive = TemporalTypedMediumCausalCompactIsAdaptive(@owner);
+        if (!@adaptive && !TemporalTypedMediumCausalCompactIsPeriodic(@owner)) || TemporalCellGet(@owner, 866) == 0 || @expectedOrdinal == 0 || TemporalCellGet(@owner, 2) != @expectedOrdinal || @count > 0xFFFF_FFFF_FFFF_FFFF - @expectedOrdinal;
+            return 0;
+        end;
+        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1);
+        first = TemporalCellGet(@item, 3);
+        if @adaptive;
+            meta = TemporalCellGet(@item, 4);
+            period = @meta & 31;
+            if @period < 2 || @period > 16 || @first <= ((@meta / 32) & 15);
+                return 0;
+            end;
+            first = @first - ((@meta / 32) & 15);
+        else;
+            period = TemporalCellGet(@owner, 867);
+        end;
+        if @first == 0 || @first != @expectedFirst || @period != @expectedPeriod || @first > @expectedOrdinal || @expectedOrdinal - @first < @period - 1;
+            return 0;
+        end;
+        finalOrdinal = @expectedOrdinal + @count;
         // At most one cycle of phases. For each phase, find the preceding
         // occurrence of its context, then verify its base and tick law.
         // Equal increments and the first exact transition prove every
         // later transition. Check the last occurrence for overflow.
-        while @i < @period && @i < @count
-            ordinal = @expectedOrdinal + @i + 1
-            phase = TemporalTypedMediumCausalCompactPhase(@owner, @item, @ordinal)
-            distance = 1
-            while @distance <= @period
-                prior = @ordinal - @distance
-                previous = TemporalTypedMediumCausalCompactPhase(@owner, @item, @prior)
-                if TemporalCellGet(@previous, 1) == TemporalCellGet(@phase, 1)
-                    break
-                end
-                ++distance
-            end
-            if @distance > @period || TemporalCellGet(@phase, 1) == 0 || TemporalCellGet(@previous, 0) != TemporalCellGet(@phase, 0)
-                return 0
-            end
-            increment = 1
-            priorIncrement = 1
-            if @adaptive
-                increment = TemporalCellGet(@phase, 4) / 512 + 1
-                priorIncrement = TemporalCellGet(@previous, 4) / 512 + 1
-            end
-            if @increment != @priorIncrement || @increment > @period
-                return 0
-            end
-            tickValue = TemporalCellGet(@phase, 2)
-            cycles = (@finalOrdinal - (@finalOrdinal - @ordinal) % @period - TemporalCellGet(@phase, 3)) / @period
-            if @tickValue == 0 || @cycles > (0xFFFF_FFFF_FFFF_FFFF - @tickValue) / @increment
-                return 0
-            end
-            cycles = (@ordinal - TemporalCellGet(@phase, 3)) / @period
-            tickValue = @tickValue + @cycles * @increment
-            oldTick = TemporalCellGet(@previous, 2)
-            cycles = (@prior - TemporalCellGet(@previous, 3)) / @period
-            if @oldTick == 0 || @cycles > (0xFFFF_FFFF_FFFF_FFFF - @oldTick) / @priorIncrement
-                return 0
-            end
-            oldTick = @oldTick + @cycles * @priorIncrement
-            if @oldTick == 0xFFFF_FFFF_FFFF_FFFF || @tickValue != @oldTick + 1
-                return 0
-            end
-            ++i
-        end
-        call TemporalCellSet(@owner, 2, @finalOrdinal)
-        return @count
+        while @i < @period && @i < @count;
+            ordinal = @expectedOrdinal + @i + 1;
+            phase = TemporalTypedMediumCausalCompactPhase(@owner, @item, @ordinal);
+            distance = 1;
+            while @distance <= @period;
+                prior = @ordinal - @distance;
+                previous = TemporalTypedMediumCausalCompactPhase(@owner, @item, @prior);
+                if TemporalCellGet(@previous, 1) == TemporalCellGet(@phase, 1);
+                    break;
+                end;
+                ++distance;
+            end;
+            if @distance > @period || TemporalCellGet(@phase, 1) == 0 || TemporalCellGet(@previous, 0) != TemporalCellGet(@phase, 0);
+                return 0;
+            end;
+            increment = 1;
+            priorIncrement = 1;
+            if @adaptive;
+                increment = TemporalCellGet(@phase, 4) / 512 + 1;
+                priorIncrement = TemporalCellGet(@previous, 4) / 512 + 1;
+            end;
+            if @increment != @priorIncrement || @increment > @period;
+                return 0;
+            end;
+            tickValue = TemporalCellGet(@phase, 2);
+            cycles = (@finalOrdinal - (@finalOrdinal - @ordinal) % @period - TemporalCellGet(@phase, 3)) / @period;
+            if @tickValue == 0 || @cycles > (0xFFFF_FFFF_FFFF_FFFF - @tickValue) / @increment;
+                return 0;
+            end;
+            cycles = (@ordinal - TemporalCellGet(@phase, 3)) / @period;
+            tickValue = @tickValue + @cycles * @increment;
+            oldTick = TemporalCellGet(@previous, 2);
+            cycles = (@prior - TemporalCellGet(@previous, 3)) / @period;
+            if @oldTick == 0 || @cycles > (0xFFFF_FFFF_FFFF_FFFF - @oldTick) / @priorIncrement;
+                return 0;
+            end;
+            oldTick = @oldTick + @cycles * @priorIncrement;
+            if @oldTick == 0xFFFF_FFFF_FFFF_FFFF || @tickValue != @oldTick + 1;
+                return 0;
+            end;
+            ++i;
+        end;
+        call TemporalCellSet(@owner, 2, @finalOrdinal);
+        return @count;
     }
 
     // Admit the longest exact unit-affine continuation of the current
@@ -782,43 +782,43 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
             t_uint64 published 0 t_uint64 item 0 t_uint64 context 0
             t_uint64 sequence 0 t_uint64 row 0 t_uint64 i 0
         }
-        if @count == 0 || @count > @rowExtent / 39 || @rowExtent != @count * 39 || @scratchExtent < 81 || !TemporalTypedVectorExtent(@rows, @rowExtent) || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent)
-            return 0
-        end
-        if TemporalCellGet(@owner, 866) == 0
-            return 0
-        end
-        if (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) != 0xC000_0000_0000_0000
-            if !TemporalTypedMediumCausalCompactIsAdaptive(@owner)
-                return 0
-            end
-            if TemporalCellGet(TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1), 4) != 1
-                return 0
-            end
-        end
-        if !TemporalTypedJournalDisjoint(@rows, @rowExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @arena, @extent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @arena, @extent)
-            return 0
-        end
-        published = TemporalCellGet(@owner, 2)
-        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1)
-        context = TemporalCellGet(@item, 1)
-        sequence = TemporalTypedMediumCausalCompactTick(@owner, @item, @published)
-        while @i < @count
-            if @published == 0xFFFF_FFFF_FFFF_FFFF || @sequence == 0xFFFF_FFFF_FFFF_FFFF
-                break
-            end
-            row = TemporalTypedMediumEvent(@rows, @i)
-            if TemporalCellGet(@row, 1) != @context || TemporalCellGet(@row, 2) != @sequence + 1 || TemporalCellGet(@row, 3) == 0 || TemporalCellGet(@row, 4) != @published + 1 || TemporalCellGet(@row, 13) != @published || TemporalCellGet(@row, 12) != 0 || TemporalCellGet(@row, 14) != 0 || TemporalCellGet(@row, 21) != 0 || TemporalCellGet(@row, 22) != 0
-                break
-            end
-            ++published
-            ++sequence
-            ++i
-        end
-        if @i != 0
-            return TemporalTypedMediumCausalAffinePublishExtent(@owner, @ownerExtent, @arena, @extent, @published - @i, TemporalCellGet(@item, 0), @context, @sequence - @i, @i)
-        end
-        return 0
+        if @count == 0 || @count > @rowExtent / 39 || @rowExtent != @count * 39 || @scratchExtent < 81 || !TemporalTypedVectorExtent(@rows, @rowExtent) || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent);
+            return 0;
+        end;
+        if TemporalCellGet(@owner, 866) == 0;
+            return 0;
+        end;
+        if (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) != 0xC000_0000_0000_0000;
+            if !TemporalTypedMediumCausalCompactIsAdaptive(@owner);
+                return 0;
+            end;
+            if TemporalCellGet(TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1), 4) != 1;
+                return 0;
+            end;
+        end;
+        if !TemporalTypedJournalDisjoint(@rows, @rowExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @arena, @extent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @arena, @extent);
+            return 0;
+        end;
+        published = TemporalCellGet(@owner, 2);
+        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1);
+        context = TemporalCellGet(@item, 1);
+        sequence = TemporalTypedMediumCausalCompactTick(@owner, @item, @published);
+        while @i < @count;
+            if @published == 0xFFFF_FFFF_FFFF_FFFF || @sequence == 0xFFFF_FFFF_FFFF_FFFF;
+                break;
+            end;
+            row = TemporalTypedMediumEvent(@rows, @i);
+            if TemporalCellGet(@row, 1) != @context || TemporalCellGet(@row, 2) != @sequence + 1 || TemporalCellGet(@row, 3) == 0 || TemporalCellGet(@row, 4) != @published + 1 || TemporalCellGet(@row, 13) != @published || TemporalCellGet(@row, 12) != 0 || TemporalCellGet(@row, 14) != 0 || TemporalCellGet(@row, 21) != 0 || TemporalCellGet(@row, 22) != 0;
+                break;
+            end;
+            ++published;
+            ++sequence;
+            ++i;
+        end;
+        if @i != 0;
+            return TemporalTypedMediumCausalAffinePublishExtent(@owner, @ownerExtent, @arena, @extent, @published - @i, TemporalCellGet(@item, 0), @context, @sequence - @i, @i);
+        end;
+        return 0;
     }
 
     // Continue an already admitted periodic segment without retraining.
@@ -835,69 +835,69 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
             t_uint64 ordinal 0 t_uint64 prior 0 t_uint64 phase 0 t_uint64 previous 0
             t_uint64 tickValue 0 t_uint64 oldTick 0 t_uint64 cycles 0 t_uint64 increment 0
         }
-        if @count == 0 || @count > @rowExtent / 39 || @rowExtent != @count * 39 || @scratchExtent < 81 || !TemporalTypedVectorExtent(@rows, @rowExtent) || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent)
-            return 0
-        end
-        adaptive = TemporalTypedMediumCausalCompactIsAdaptive(@owner)
-        if (!@adaptive && !TemporalTypedMediumCausalCompactIsPeriodic(@owner)) || TemporalCellGet(@owner, 866) == 0
-            return 0
-        end
-        if !TemporalTypedJournalDisjoint(@rows, @rowExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @arena, @extent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @arena, @extent)
-            return 0
-        end
-        published = TemporalCellGet(@owner, 2)
-        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1)
-        first = TemporalCellGet(@item, 3)
-        if @adaptive
-            meta = TemporalCellGet(@item, 4)
-            period = @meta & 31
-            if @period < 2 || @period > 16
-                return 0
-            end
-            first = @first - ((@meta / 32) & 15)
-        else
-            period = TemporalCellGet(@owner, 867)
-        end
-        if @first == 0 || @first > @published || @published - @first < @period - 1
-            return 0
-        end
-        while @i < @count
-            if @published == 0xFFFF_FFFF_FFFF_FFFF
-                break
-            end
-            ordinal = @published + 1
-            row = TemporalTypedMediumEvent(@rows, @i)
-            prior = TemporalCellGet(@row, 13)
-            if TemporalCellGet(@row, 3) == 0 || TemporalCellGet(@row, 4) != @ordinal || @prior < @first || @prior >= @ordinal || TemporalCellGet(@row, 12) != 0 || TemporalCellGet(@row, 14) != 0 || TemporalCellGet(@row, 21) != 0 || TemporalCellGet(@row, 22) != 0
-                break
-            end
-            phase = TemporalTypedMediumCausalCompactPhase(@owner, @item, @ordinal)
-            previous = TemporalTypedMediumCausalCompactPhase(@owner, @item, @prior)
-            if TemporalCellGet(@phase, 1) != TemporalCellGet(@row, 1) || TemporalCellGet(@previous, 1) != TemporalCellGet(@phase, 1) || TemporalCellGet(@previous, 0) != TemporalCellGet(@phase, 0)
-                break
-            end
-            increment = 1
-            if @adaptive
-                increment = TemporalCellGet(@phase, 4) / 512 + 1
-            end
-            tickValue = TemporalCellGet(@phase, 2)
-            cycles = (@ordinal - TemporalCellGet(@phase, 3)) / @period
-            if @cycles > (0xFFFF_FFFF_FFFF_FFFF - @tickValue) / @increment
-                break
-            end
-            tickValue = @tickValue + @cycles * @increment
+        if @count == 0 || @count > @rowExtent / 39 || @rowExtent != @count * 39 || @scratchExtent < 81 || !TemporalTypedVectorExtent(@rows, @rowExtent) || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent);
+            return 0;
+        end;
+        adaptive = TemporalTypedMediumCausalCompactIsAdaptive(@owner);
+        if (!@adaptive && !TemporalTypedMediumCausalCompactIsPeriodic(@owner)) || TemporalCellGet(@owner, 866) == 0;
+            return 0;
+        end;
+        if !TemporalTypedJournalDisjoint(@rows, @rowExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @arena, @extent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @arena, @extent);
+            return 0;
+        end;
+        published = TemporalCellGet(@owner, 2);
+        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1);
+        first = TemporalCellGet(@item, 3);
+        if @adaptive;
+            meta = TemporalCellGet(@item, 4);
+            period = @meta & 31;
+            if @period < 2 || @period > 16;
+                return 0;
+            end;
+            first = @first - ((@meta / 32) & 15);
+        else;
+            period = TemporalCellGet(@owner, 867);
+        end;
+        if @first == 0 || @first > @published || @published - @first < @period - 1;
+            return 0;
+        end;
+        while @i < @count;
+            if @published == 0xFFFF_FFFF_FFFF_FFFF;
+                break;
+            end;
+            ordinal = @published + 1;
+            row = TemporalTypedMediumEvent(@rows, @i);
+            prior = TemporalCellGet(@row, 13);
+            if TemporalCellGet(@row, 3) == 0 || TemporalCellGet(@row, 4) != @ordinal || @prior < @first || @prior >= @ordinal || TemporalCellGet(@row, 12) != 0 || TemporalCellGet(@row, 14) != 0 || TemporalCellGet(@row, 21) != 0 || TemporalCellGet(@row, 22) != 0;
+                break;
+            end;
+            phase = TemporalTypedMediumCausalCompactPhase(@owner, @item, @ordinal);
+            previous = TemporalTypedMediumCausalCompactPhase(@owner, @item, @prior);
+            if TemporalCellGet(@phase, 1) != TemporalCellGet(@row, 1) || TemporalCellGet(@previous, 1) != TemporalCellGet(@phase, 1) || TemporalCellGet(@previous, 0) != TemporalCellGet(@phase, 0);
+                break;
+            end;
+            increment = 1;
+            if @adaptive;
+                increment = TemporalCellGet(@phase, 4) / 512 + 1;
+            end;
+            tickValue = TemporalCellGet(@phase, 2);
+            cycles = (@ordinal - TemporalCellGet(@phase, 3)) / @period;
+            if @cycles > (0xFFFF_FFFF_FFFF_FFFF - @tickValue) / @increment;
+                break;
+            end;
+            tickValue = @tickValue + @cycles * @increment;
             // Prior is inside the verified prefix; its tick cannot wrap.
-            oldTick = TemporalTypedMediumCausalCompactTick(@owner, @previous, @prior)
-            if @oldTick == 0xFFFF_FFFF_FFFF_FFFF || @tickValue != @oldTick + 1 || @tickValue != TemporalCellGet(@row, 2)
-                break
-            end
-            published = @ordinal
-            ++i
-        end
-        if @i != 0
-            call TemporalCellSet(@owner, 2, @published)
-        end
-        return @i
+            oldTick = TemporalTypedMediumCausalCompactTick(@owner, @previous, @prior);
+            if @oldTick == 0xFFFF_FFFF_FFFF_FFFF || @tickValue != @oldTick + 1 || @tickValue != TemporalCellGet(@row, 2);
+                break;
+            end;
+            published = @ordinal;
+            ++i;
+        end;
+        if @i != 0;
+            call TemporalCellSet(@owner, 2, @published);
+        end;
+        return @i;
     }
 
     // Regional projection of already resolved rows. Keep the scalar batch
@@ -909,43 +909,43 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         {
             t_uint64 i 0 t_uint64 row 0 t_uint64 admitted 0 t_uint64 profile 0 t_uint64 tail 0 t_uint64 unit 0
         }
-        if @eager > 1 || @count == 0 || @count > @rowExtent / 39 || @rowExtent != @count * 39 || !TemporalTypedVectorExtent(@rows, @rowExtent) || !TemporalTypedVectorExtent(@owner, @ownerExtent)
-            return 0
-        end
-        if @eager != 0 || @ownerExtent < 867 || !TemporalTypedMediumCausalCompactIsInterval(@owner)
-            return TemporalTypedMediumCausalProjectBatch(@owner, @ownerExtent, @arena, @extent, @rows, @rowExtent, @count, @scratch, @scratchExtent, @eager)
-        end
-        if !TemporalTypedJournalDisjoint(@rows, @rowExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @arena, @extent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @scratch, @scratchExtent)
-            return 0
-        end
-        while @i < @count
-            row = TemporalTypedMediumEvent(@rows, @i)
-            if !TemporalTypedMediumCausalCompactProject(@owner, @ownerExtent, @arena, @extent, @row, 39, @scratch, @scratchExtent)
-                return @i
-            end
-            ++i
-            if @i < @count
-                profile = TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000
-                tail = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1)
-                unit = @profile == 0xC000_0000_0000_0000
-                if @profile == 0xE000_0000_0000_0000
-                    unit = TemporalCellGet(@tail, 4) == 1
-                end
-                if @unit
-                    if TemporalCellGet(TemporalTypedMediumEvent(@rows, @i), 1) == TemporalCellGet(@row, 1)
-                        admitted = TemporalTypedMediumCausalAffineExtendRows(@owner, @ownerExtent, @arena, @extent, TemporalTypedMediumEvent(@rows, @i), (@count - @i) * 39, @count - @i, @scratch, @scratchExtent)
-                        i = @i + @admitted
-                    end
-                else
+        if @eager > 1 || @count == 0 || @count > @rowExtent / 39 || @rowExtent != @count * 39 || !TemporalTypedVectorExtent(@rows, @rowExtent) || !TemporalTypedVectorExtent(@owner, @ownerExtent);
+            return 0;
+        end;
+        if @eager != 0 || @ownerExtent < 867 || !TemporalTypedMediumCausalCompactIsInterval(@owner);
+            return TemporalTypedMediumCausalProjectBatch(@owner, @ownerExtent, @arena, @extent, @rows, @rowExtent, @count, @scratch, @scratchExtent, @eager);
+        end;
+        if !TemporalTypedJournalDisjoint(@rows, @rowExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @arena, @extent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        while @i < @count;
+            row = TemporalTypedMediumEvent(@rows, @i);
+            if !TemporalTypedMediumCausalCompactProject(@owner, @ownerExtent, @arena, @extent, @row, 39, @scratch, @scratchExtent);
+                return @i;
+            end;
+            ++i;
+            if @i < @count;
+                profile = TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000;
+                tail = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1);
+                unit = @profile == 0xC000_0000_0000_0000;
+                if @profile == 0xE000_0000_0000_0000;
+                    unit = TemporalCellGet(@tail, 4) == 1;
+                end;
+                if @unit;
+                    if TemporalCellGet(TemporalTypedMediumEvent(@rows, @i), 1) == TemporalCellGet(@row, 1);
+                        admitted = TemporalTypedMediumCausalAffineExtendRows(@owner, @ownerExtent, @arena, @extent, TemporalTypedMediumEvent(@rows, @i), (@count - @i) * 39, @count - @i, @scratch, @scratchExtent);
+                        i = @i + @admitted;
+                    end;
+                else;
                     // Avoid probing an incomplete fixed-period segment.
-                    if @profile != 0xA000_0000_0000_0000 || TemporalCellGet(@owner, 2) - TemporalCellGet(@tail, 3) >= TemporalCellGet(@owner, 867) - 1
-                        admitted = TemporalTypedMediumCausalPeriodicExtendRows(@owner, @ownerExtent, @arena, @extent, TemporalTypedMediumEvent(@rows, @i), (@count - @i) * 39, @count - @i, @scratch, @scratchExtent)
-                        i = @i + @admitted
-                    end
-                end
-            end
-        end
-        return @i
+                    if @profile != 0xA000_0000_0000_0000 || TemporalCellGet(@owner, 2) - TemporalCellGet(@tail, 3) >= TemporalCellGet(@owner, 867) - 1;
+                        admitted = TemporalTypedMediumCausalPeriodicExtendRows(@owner, @ownerExtent, @arena, @extent, TemporalTypedMediumEvent(@rows, @i), (@count - @i) * 39, @count - @i, @scratch, @scratchExtent);
+                        i = @i + @admitted;
+                    end;
+                end;
+            end;
+        end;
+        return @i;
     }
 
     // Trusted scheduler adapter: catch the private index up to the exact
@@ -961,63 +961,63 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
             t_uint64 count 0 t_uint64 last 0 t_uint64 first 0 t_uint64 window 0
             t_uint64 published 0 t_uint64 i 0 t_uint64 result 0
         }
-        if @eager > 1 || @controlExtent != 20 || !TemporalTypedVectorExtent(@control, 20) || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 5
-            return 0
-        end
-        count = TemporalCellGet(@control, 18)
-        last = TemporalCellGet(@control, 1)
-        window = TemporalCellGet(@control, 17)
-        if @count == 0 || @count > 128 || @count > @last || !TemporalTypedVectorExtent(@window, @count * 39) || !TemporalTypedVectorExtent(@scratch, @scratchExtent)
-            return 0
-        end
-        if @eager != 0
-            if !TemporalTypedMediumCausalOwnerValid(@owner, @ownerExtent, @arena, @extent)
-                return 0
-            end
-        else
-            if !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent)
-                return 0
-            end
-        end
-        if !TemporalTypedJournalDisjoint(@control, 20, @window, @count * 39) || !TemporalTypedJournalDisjoint(@control, 20, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@control, 20, @arena, @extent) || !TemporalTypedJournalDisjoint(@control, 20, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @arena, @extent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @arena, @extent)
-            return 0
-        end
-        first = @last - @count
-        published = TemporalCellGet(@owner, 2)
-        if @published < @first || @published > @last
-            return 0
-        end
+        if @eager > 1 || @controlExtent != 20 || !TemporalTypedVectorExtent(@control, 20) || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 5;
+            return 0;
+        end;
+        count = TemporalCellGet(@control, 18);
+        last = TemporalCellGet(@control, 1);
+        window = TemporalCellGet(@control, 17);
+        if @count == 0 || @count > 128 || @count > @last || !TemporalTypedVectorExtent(@window, @count * 39) || !TemporalTypedVectorExtent(@scratch, @scratchExtent);
+            return 0;
+        end;
+        if @eager != 0;
+            if !TemporalTypedMediumCausalOwnerValid(@owner, @ownerExtent, @arena, @extent);
+                return 0;
+            end;
+        else;
+            if !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent);
+                return 0;
+            end;
+        end;
+        if !TemporalTypedJournalDisjoint(@control, 20, @window, @count * 39) || !TemporalTypedJournalDisjoint(@control, 20, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@control, 20, @arena, @extent) || !TemporalTypedJournalDisjoint(@control, 20, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @arena, @extent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @arena, @extent);
+            return 0;
+        end;
+        first = @last - @count;
+        published = TemporalCellGet(@owner, 2);
+        if @published < @first || @published > @last;
+            return 0;
+        end;
         // Check the entire ordinal range before any new publication.
-        while @i < @count
-            if TemporalCellGet(TemporalTypedMediumEvent(@window, @i), 4) != @first + @i + 1
-                return 0
-            end
-            ++i
-        end
-        if @published == @last
-            return 1
-        end
-        i = @published - @first
-        result = TemporalTypedMediumCausalProjectRegional(@owner, @ownerExtent, @arena, @extent, TemporalTypedMediumEvent(@window, @i), (@count - @i) * 39, @count - @i, @scratch, @scratchExtent, @eager)
-        return @result == @count - @i
+        while @i < @count;
+            if TemporalCellGet(TemporalTypedMediumEvent(@window, @i), 4) != @first + @i + 1;
+                return 0;
+            end;
+            ++i;
+        end;
+        if @published == @last;
+            return 1;
+        end;
+        i = @published - @first;
+        result = TemporalTypedMediumCausalProjectRegional(@owner, @ownerExtent, @arena, @extent, TemporalTypedMediumEvent(@window, @i), (@count - @i) * 39, @count - @i, @scratch, @scratchExtent, @eager);
+        return @result == @count - @i;
     }
 
     // Read-only preflight for the opt-in scheduler. No new descriptor
     // capacity is needed for a unit-affine continuation of this tail.
     func TemporalTypedMediumVirtualCausalReady(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 ordinal) -> t_uint64
     {
-        if @ordinal == 0 || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent) || TemporalCellGet(@owner, 2) != @ordinal
-            return 0
-        end
-        t_uint64 profile = TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000
-        if (@profile != 0xC000_0000_0000_0000 && @profile != 0xE000_0000_0000_0000) || TemporalCellGet(@owner, 866) == 0
-            return 0
-        end
-        t_uint64 tail = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1)
-        if @profile == 0xE000_0000_0000_0000 && TemporalCellGet(@tail, 4) != 1
-            return 0
-        end
-        return TemporalCellGet(@tail, 1) == 1 && TemporalCellGet(@tail, 3) != 0 && TemporalCellGet(@tail, 3) <= @ordinal && TemporalCellGet(@tail, 2) == TemporalCellGet(@tail, 3)
+        if @ordinal == 0 || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent) || TemporalCellGet(@owner, 2) != @ordinal;
+            return 0;
+        end;
+        t_uint64 profile = TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000;
+        if (@profile != 0xC000_0000_0000_0000 && @profile != 0xE000_0000_0000_0000) || TemporalCellGet(@owner, 866) == 0;
+            return 0;
+        end;
+        t_uint64 tail = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1);
+        if @profile == 0xE000_0000_0000_0000 && TemporalCellGet(@tail, 4) != 1;
+            return 0;
+        end;
+        return TemporalCellGet(@tail, 1) == 1 && TemporalCellGet(@tail, 3) != 0 && TemporalCellGet(@tail, 3) <= @ordinal && TemporalCellGet(@tail, 2) == TemporalCellGet(@tail, 3);
     }
 
     // Trusted opt-in adapter for the scheduler's pending R6c descriptor.
@@ -1028,7 +1028,7 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
     // Retry is idempotent; all rejected requests leave the owner unchanged.
     func TemporalTypedMediumVirtualCausalCatchUp(t_uint64 control,t_uint64 controlExtent,t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent) -> t_uint64
     {
-        return TemporalTypedMediumVirtualCausalCatchUpCore(@control, @controlExtent, @owner, @ownerExtent, @arena, @extent, 0)
+        return TemporalTypedMediumVirtualCausalCatchUpCore(@control, @controlExtent, @owner, @ownerExtent, @arena, @extent, 0);
     }
 
     // Same validation and retry contract. The admitted unit-affine tail
@@ -1036,7 +1036,7 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
     // ordinal and tick additions safe; no second capacity scan is needed.
     func TemporalTypedMediumVirtualCausalCatchUpFused(t_uint64 control,t_uint64 controlExtent,t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent) -> t_uint64
     {
-        return TemporalTypedMediumVirtualCausalCatchUpCore(@control, @controlExtent, @owner, @ownerExtent, @arena, @extent, 1)
+        return TemporalTypedMediumVirtualCausalCatchUpCore(@control, @controlExtent, @owner, @ownerExtent, @arena, @extent, 1);
     }
 
     func TemporalTypedMediumVirtualCausalCatchUpCore(t_uint64 control,t_uint64 controlExtent,t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 fused) -> t_uint64
@@ -1046,45 +1046,45 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
             t_uint64 descriptor 0 t_uint64 first 0 t_uint64 count 0
             t_uint64 last 0 t_uint64 published 0 t_uint64 tail 0 t_uint64 profile 0
         }
-        if @controlExtent != 20 || !TemporalTypedVectorExtent(@control, 20) || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 6 || TemporalCellGet(@control, 19) != 0
-            return 0
-        end
-        descriptor = TemporalCellGet(@control, 17)
-        if !TemporalTypedMediumVirtualValid(@descriptor, 8) || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent)
-            return 0
-        end
-        if !TemporalTypedJournalDisjoint(@control, 20, @descriptor, 8) || !TemporalTypedJournalDisjoint(@control, 20, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@control, 20, @arena, @extent) || !TemporalTypedJournalDisjoint(@descriptor, 8, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@descriptor, 8, @arena, @extent)
-            return 0
-        end
-        first = TemporalCellGet(@descriptor, 1)
-        count = TemporalCellGet(@descriptor, 2)
-        last = @first + @count
-        if @count != TemporalCellGet(@control, 18) || @last != TemporalCellGet(@control, 1)
-            return 0
-        end
-        profile = TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000
-        if (@profile != 0xC000_0000_0000_0000 && @profile != 0xE000_0000_0000_0000) || TemporalCellGet(@owner, 866) == 0
-            return 0
-        end
-        published = TemporalCellGet(@owner, 2)
-        if @published != @first && @published != @last
-            return 0
-        end
-        tail = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1)
-        if (@profile == 0xE000_0000_0000_0000 && TemporalCellGet(@tail, 4) != 1) || TemporalCellGet(@tail, 1) != 1 || TemporalCellGet(@tail, 3) == 0 || TemporalCellGet(@tail, 3) > @first || TemporalCellGet(@tail, 2) != TemporalCellGet(@tail, 3)
-            return 0
-        end
-        if @published == @last
-            return 1
-        end
-        if @fused
+        if @controlExtent != 20 || !TemporalTypedVectorExtent(@control, 20) || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 6 || TemporalCellGet(@control, 19) != 0;
+            return 0;
+        end;
+        descriptor = TemporalCellGet(@control, 17);
+        if !TemporalTypedMediumVirtualValid(@descriptor, 8) || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent);
+            return 0;
+        end;
+        if !TemporalTypedJournalDisjoint(@control, 20, @descriptor, 8) || !TemporalTypedJournalDisjoint(@control, 20, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@control, 20, @arena, @extent) || !TemporalTypedJournalDisjoint(@descriptor, 8, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@descriptor, 8, @arena, @extent);
+            return 0;
+        end;
+        first = TemporalCellGet(@descriptor, 1);
+        count = TemporalCellGet(@descriptor, 2);
+        last = @first + @count;
+        if @count != TemporalCellGet(@control, 18) || @last != TemporalCellGet(@control, 1);
+            return 0;
+        end;
+        profile = TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000;
+        if (@profile != 0xC000_0000_0000_0000 && @profile != 0xE000_0000_0000_0000) || TemporalCellGet(@owner, 866) == 0;
+            return 0;
+        end;
+        published = TemporalCellGet(@owner, 2);
+        if @published != @first && @published != @last;
+            return 0;
+        end;
+        tail = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1);
+        if (@profile == 0xE000_0000_0000_0000 && TemporalCellGet(@tail, 4) != 1) || TemporalCellGet(@tail, 1) != 1 || TemporalCellGet(@tail, 3) == 0 || TemporalCellGet(@tail, 3) > @first || TemporalCellGet(@tail, 2) != TemporalCellGet(@tail, 3);
+            return 0;
+        end;
+        if @published == @last;
+            return 1;
+        end;
+        if @fused;
             // VirtualValid proved first + count cannot wrap. Capacity,
             // profile, current frontier, context and unit tick were
             // checked above, with no writes since those checks.
-            call TemporalCellSet(@owner, 2, @last)
-            return 1
-        end
-        return TemporalTypedMediumCausalAffinePublishExtent(@owner, @ownerExtent, @arena, @extent, @first, TemporalCellGet(@tail, 0), 1, @first, @count) == @count
+            call TemporalCellSet(@owner, 2, @last);
+            return 1;
+        end;
+        return TemporalTypedMediumCausalAffinePublishExtent(@owner, @ownerExtent, @arena, @extent, @first, TemporalCellGet(@tail, 0), 1, @first, @count) == @count;
     }
 
 }

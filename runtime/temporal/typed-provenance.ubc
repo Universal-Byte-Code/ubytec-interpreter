@@ -6,9 +6,9 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
     // origin (issued, resolved or received by an admitted instruction).
     // Common origins attest provenance only, never liveness or rights.
     // None of these numbers is a dynamic designation or a capability.
-    func TemporalTypedOriginLocal(t_uint64 codeValue) -> t_uint64 => @codeValue >= 2 && @codeValue < 4098
+    func TemporalTypedOriginLocal(t_uint64 codeValue) -> t_uint64 => @codeValue >= 2 && @codeValue < 4098;
 
-    func TemporalTypedOriginLoan(t_uint64 codeValue) -> t_uint64 => @codeValue >= 4098 && @codeValue < 8194
+    func TemporalTypedOriginLoan(t_uint64 codeValue) -> t_uint64 => @codeValue >= 4098 && @codeValue < 8194;
 
     // Up to four exact sorted 14-bit origin IDs in one u64 cell.
     // Zero is the empty set; 1 is the ordinary value singleton.
@@ -20,112 +20,112 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
             t_uint64 result 0 t_uint64 factor 1 t_uint64 count 0
             t_uint64 first 0 t_uint64 second 0 t_uint64 chosen 0
         }
-        while @left != 0 || @right != 0
-            if @count == 4
-                return 0
-            end
-            first = @left & 16383
-            second = @right & 16383
-            if @left != 0 && (@right == 0 || @first < @second)
-                chosen = @first
-                left = @left >>> 14
-            else
-                chosen = @second
-                right = @right >>> 14
-                if @left != 0 && @first == @second
-                    left = @left >>> 14
-                end
-            end
-            if @chosen == 0 || @chosen > 8194
-                return 0
-            end
-            result = @result + @chosen * @factor
-            factor = @factor * 16384
-            ++count
-        end
-        return @result
+        while @left != 0 || @right != 0;
+            if @count == 4;
+                return 0;
+            end;
+            first = @left & 16383;
+            second = @right & 16383;
+            if @left != 0 && (@right == 0 || @first < @second);
+                chosen = @first;
+                left = @left >>> 14;
+            else;
+                chosen = @second;
+                right = @right >>> 14;
+                if @left != 0 && @first == @second;
+                    left = @left >>> 14;
+                end;
+            end;
+            if @chosen == 0 || @chosen > 8194;
+                return 0;
+            end;
+            result = @result + @chosen * @factor;
+            factor = @factor * 16384;
+            ++count;
+        end;
+        return @result;
     }
 
     func TemporalTypedOriginJoin(t_uint64 left,t_uint64 right) -> t_uint64
     {
-        if @left == @right
-            return @left
-        end
-        if @left <= 1 || @right <= 1
-            return 0
-        end
-        return TemporalTypedOriginUnion(@left, @right)
+        if @left == @right;
+            return @left;
+        end;
+        if @left <= 1 || @right <= 1;
+            return 0;
+        end;
+        return TemporalTypedOriginUnion(@left, @right);
     }
 
     func TemporalTypedOriginDirect(t_uint64 current,t_uint64 codeValue,t_uint64 bindings) -> t_uint64
     {
-        if @codeValue == 0
-            return 0
-        end
-        while @codeValue != 0
-            t_uint64 origin = @codeValue & 16383
-            if TemporalTypedOriginLocal(@origin)
-                t_uint64 bindingIndex = @origin - 2
-                if @bindingIndex >= @bindings || TemporalCellGet(@current, 65 + @bindingIndex) == 0
-                    return 0
-                end
-            else
-                if !TemporalTypedOriginLoan(@origin)
-                    return 0
-                end
-            end
-            codeValue = @codeValue >>> 14
-        end
-        return 1
+        if @codeValue == 0;
+            return 0;
+        end;
+        while @codeValue != 0;
+            t_uint64 origin = @codeValue & 16383;
+            if TemporalTypedOriginLocal(@origin);
+                t_uint64 bindingIndex = @origin - 2;
+                if @bindingIndex >= @bindings || TemporalCellGet(@current, 65 + @bindingIndex) == 0;
+                    return 0;
+                end;
+            else;
+                if !TemporalTypedOriginLoan(@origin);
+                    return 0;
+                end;
+            end;
+            codeValue = @codeValue >>> 14;
+        end;
+        return 1;
     }
 
     // One state row per PC, two working rows, and a bounded worklist.
     // Reuse across functions. A limit is a rejection, never a proof.
     func TemporalTypedProvenanceCells(t_uint64 count,t_uint64 bindings) -> t_uint64
     {
-        if @count == 0 || @count > 4096 || @bindings > 4096
-            return 0
-        end
-        t_uint64 needed = (@count + 2) * (65 + @bindings) + @count * 2 + 1
-        if @needed > 1_000_000
-            return 0
-        end
-        return @needed
+        if @count == 0 || @count > 4096 || @bindings > 4096;
+            return 0;
+        end;
+        t_uint64 needed = (@count + 2) * (65 + @bindings) + @count * 2 + 1;
+        if @needed > 1_000_000;
+            return 0;
+        end;
+        return @needed;
     }
 
-    func TemporalTypedOriginRow(t_uint64 work,t_uint64 stride,t_uint64 pc) -> t_uint64 => TemporalCellAddress(@work, @stride * @pc)
+    func TemporalTypedOriginRow(t_uint64 work,t_uint64 stride,t_uint64 pc) -> t_uint64 => TemporalCellAddress(@work, @stride * @pc);
 
     // A region survives only if it is in the destination ancestry and
     // is not retired by an iteration reentry at the destination.
     func TemporalTypedOriginRetired(t_uint64 bytes,t_uint64 lexical,t_uint64 fromPc,t_uint64 toPc,t_uint64 owner) -> t_uint64
     {
-        if @owner == 4294967295
-            return 0
-        end
-        t_uint64 beforePath = TemporalCellGet(TemporalTypedLexicalRow(@lexical, @fromPc), 0)
-        t_uint64 afterPath = TemporalCellGet(TemporalTypedLexicalRow(@lexical, @toPc), 0)
-        if !TemporalTypedPathContains(@bytes, @beforePath, @owner)
-            return 0
-        end
-        if !TemporalTypedPathContains(@bytes, @afterPath, @owner)
-            return 1
-        end
-        return @owner == @toPc && @toPc <= @fromPc && TemporalCellGet(TemporalTypedLexicalRow(@lexical, @owner), 2) != 0
+        if @owner == 4294967295;
+            return 0;
+        end;
+        t_uint64 beforePath = TemporalCellGet(TemporalTypedLexicalRow(@lexical, @fromPc), 0);
+        t_uint64 afterPath = TemporalCellGet(TemporalTypedLexicalRow(@lexical, @toPc), 0);
+        if !TemporalTypedPathContains(@bytes, @beforePath, @owner);
+            return 0;
+        end;
+        if !TemporalTypedPathContains(@bytes, @afterPath, @owner);
+            return 1;
+        end;
+        return @owner == @toPc && @toPc <= @fromPc && TemporalCellGet(TemporalTypedLexicalRow(@lexical, @owner), 2) != 0;
     }
 
     func TemporalTypedOriginSurvives(t_uint64 bytes,t_uint64 lexical,t_uint64 owners,t_uint64 fromPc,t_uint64 toPc,t_uint64 codeValue,t_uint64 bindings) -> t_uint64
     {
-        while @codeValue != 0
-            t_uint64 origin = @codeValue & 16383
-            if TemporalTypedOriginLocal(@origin)
-                t_uint64 bindingIndex = @origin - 2
-                if @bindingIndex >= @bindings || TemporalTypedOriginRetired(@bytes, @lexical, @fromPc, @toPc, TemporalReadU32(@bytes, @owners + @bindingIndex * 4))
-                    return 0
-                end
-            end
-            codeValue = @codeValue >>> 14
-        end
-        return 1
+        while @codeValue != 0;
+            t_uint64 origin = @codeValue & 16383;
+            if TemporalTypedOriginLocal(@origin);
+                t_uint64 bindingIndex = @origin - 2;
+                if @bindingIndex >= @bindings || TemporalTypedOriginRetired(@bytes, @lexical, @fromPc, @toPc, TemporalReadU32(@bytes, @owners + @bindingIndex * 4));
+                    return 0;
+                end;
+            end;
+            codeValue = @codeValue >>> 14;
+        end;
+        return 1;
     }
 
     // Remove retiring bindings first, then inspect every surviving
@@ -133,117 +133,117 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
     // An iteration's old template must not denote its new individual.
     func TemporalTypedOriginRetire(t_uint64 bytes,t_uint64 lexical,t_uint64 owners,t_uint64 fromPc,t_uint64 toPc,t_uint64 current,t_uint64 bindings) -> t_uint64
     {
-        t_uint64 i = 0
-        while @i < @bindings
-            if TemporalTypedOriginRetired(@bytes, @lexical, @fromPc, @toPc, TemporalReadU32(@bytes, @owners + @i * 4))
-                call TemporalCellSet(@current, 65 + @i, 0)
-            end
-            ++i
-        end
-        i = 1
-        while @i < TemporalCellGet(@current, 0)
-            if !TemporalTypedOriginSurvives(@bytes, @lexical, @owners, @fromPc, @toPc, TemporalCellGet(@current, @i), @bindings)
-                return 0
-            end
-            ++i
-        end
-        i = 0
-        while @i < @bindings
-            if !TemporalTypedOriginSurvives(@bytes, @lexical, @owners, @fromPc, @toPc, TemporalCellGet(@current, 65 + @i), @bindings)
-                return 0
-            end
-            ++i
-        end
-        return 1
+        t_uint64 i = 0;
+        while @i < @bindings;
+            if TemporalTypedOriginRetired(@bytes, @lexical, @fromPc, @toPc, TemporalReadU32(@bytes, @owners + @i * 4));
+                call TemporalCellSet(@current, 65 + @i, 0);
+            end;
+            ++i;
+        end;
+        i = 1;
+        while @i < TemporalCellGet(@current, 0);
+            if !TemporalTypedOriginSurvives(@bytes, @lexical, @owners, @fromPc, @toPc, TemporalCellGet(@current, @i), @bindings);
+                return 0;
+            end;
+            ++i;
+        end;
+        i = 0;
+        while @i < @bindings;
+            if !TemporalTypedOriginSurvives(@bytes, @lexical, @owners, @fromPc, @toPc, TemporalCellGet(@current, 65 + @i), @bindings);
+                return 0;
+            end;
+            ++i;
+        end;
+        return 1;
     }
 
     // Exact initialization, monotone may-origin union. A pending bit
     // prevents duplicate worklist entries. Charge all incoming comparisons.
     func TemporalTypedOriginReach(t_uint64 work,t_uint64 count,t_uint64 bindings,t_uint64 current,t_uint64 queue,t_uint64 tail,t_uint64 target) -> t_uint64
     {
-        if @target >= @count
-            return 0
-        end
-        t_uint64 budget = TemporalCellGet(@queue, @count * 2)
-        t_uint64 cost = 65 + @bindings
-        if @budget < @cost
-            return 0
-        end
-        call TemporalCellSet(@queue, @count * 2, @budget - @cost)
-        t_uint64 row = TemporalTypedOriginRow(@work, @cost, @target)
-        t_uint64 height = TemporalCellGet(@current, 0)
-        t_uint64 i = 1
-        t_uint64 previous = 0
-        t_uint64 incoming = 0
-        t_uint64 merged = 0
-        t_uint64 changed = 0
-        if TemporalCellGet(@row, 0) != 0
-            if TemporalCellGet(@row, 0) != @height
-                return 0
-            end
-            while @i < @cost
-                if @i < @height || @i >= 65
-                    previous = TemporalCellGet(@row, @i)
-                    incoming = TemporalCellGet(@current, @i)
-                    if @previous != @incoming
-                        merged = TemporalTypedOriginJoin(@previous, @incoming)
-                        if @merged == 0
-                            return 0
-                        end
-                        if @merged != @previous
-                            call TemporalCellSet(@row, @i, @merged)
-                            changed = 1
-                        end
-                    end
-                end
-                ++i
-            end
-            if @changed == 0
-                return @tail + 1
-            end
-        else
-            call TemporalTypedFlowCopy(@current, @row, @cost)
-        end
-        if TemporalCellGet(@queue, @count + @target) != 0
-            return @tail + 1
-        end
-        if @tail >= @count
-            return 0
-        end
-        call TemporalCellSet(@queue, @tail, @target)
-        call TemporalCellSet(@queue, @count + @target, 1)
-        return @tail + 2
+        if @target >= @count;
+            return 0;
+        end;
+        t_uint64 budget = TemporalCellGet(@queue, @count * 2);
+        t_uint64 cost = 65 + @bindings;
+        if @budget < @cost;
+            return 0;
+        end;
+        call TemporalCellSet(@queue, @count * 2, @budget - @cost);
+        t_uint64 row = TemporalTypedOriginRow(@work, @cost, @target);
+        t_uint64 height = TemporalCellGet(@current, 0);
+        t_uint64 i = 1;
+        t_uint64 previous = 0;
+        t_uint64 incoming = 0;
+        t_uint64 merged = 0;
+        t_uint64 changed = 0;
+        if TemporalCellGet(@row, 0) != 0;
+            if TemporalCellGet(@row, 0) != @height;
+                return 0;
+            end;
+            while @i < @cost;
+                if @i < @height || @i >= 65;
+                    previous = TemporalCellGet(@row, @i);
+                    incoming = TemporalCellGet(@current, @i);
+                    if @previous != @incoming;
+                        merged = TemporalTypedOriginJoin(@previous, @incoming);
+                        if @merged == 0;
+                            return 0;
+                        end;
+                        if @merged != @previous;
+                            call TemporalCellSet(@row, @i, @merged);
+                            changed = 1;
+                        end;
+                    end;
+                end;
+                ++i;
+            end;
+            if @changed == 0;
+                return @tail + 1;
+            end;
+        else;
+            call TemporalTypedFlowCopy(@current, @row, @cost);
+        end;
+        if TemporalCellGet(@queue, @count + @target) != 0;
+            return @tail + 1;
+        end;
+        if @tail >= @count;
+            return 0;
+        end;
+        call TemporalCellSet(@queue, @tail, @target);
+        call TemporalCellSet(@queue, @count + @target, 1);
+        return @tail + 2;
     }
 
     func TemporalTypedOriginEdge(t_uint64 bytes,t_uint64 lexical,t_uint64 owners,t_uint64 fromPc,t_uint64 target,t_uint64 work,t_uint64 count,t_uint64 bindings,t_uint64 current,t_uint64 outgoing,t_uint64 queue,t_uint64 tail) -> t_uint64
     {
-        if @target >= @count
-            return 0
-        end
-        call TemporalTypedFlowCopy(@current, @outgoing, 65 + @bindings)
-        if !TemporalTypedOriginRetire(@bytes, @lexical, @owners, @fromPc, @target, @outgoing, @bindings)
-            return 0
-        end
-        return TemporalTypedOriginReach(@work, @count, @bindings, @outgoing, @queue, @tail, @target)
+        if @target >= @count;
+            return 0;
+        end;
+        call TemporalTypedFlowCopy(@current, @outgoing, 65 + @bindings);
+        if !TemporalTypedOriginRetire(@bytes, @lexical, @owners, @fromPc, @target, @outgoing, @bindings);
+            return 0;
+        end;
+        return TemporalTypedOriginReach(@work, @count, @bindings, @outgoing, @queue, @tail, @target);
     }
 
     func TemporalTypedOriginWritable(t_uint64 bytes,t_uint64 types,t_uint64 row,t_uint64 current,t_uint64 codeValue,t_uint64 bindings) -> t_uint64
     {
-        if !TemporalTypedOriginDirect(@current, @codeValue, @bindings)
-            return 0
-        end
-        while @codeValue != 0
-            t_uint64 origin = @codeValue & 16383
-            if TemporalTypedOriginLocal(@origin)
-                t_uint64 typeRow = TemporalTypedTypeRow(@types, TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + (@origin - 2) * 4))
-                t_uint64 flags = TemporalReadU32(@bytes, TemporalCellGet(@typeRow, 0) + TemporalCellGet(@typeRow, 1) - 4)
-                if (@flags & 1536) != 0
-                    return 0
-                end
-            end
-            codeValue = @codeValue >>> 14
-        end
-        return 1
+        if !TemporalTypedOriginDirect(@current, @codeValue, @bindings);
+            return 0;
+        end;
+        while @codeValue != 0;
+            t_uint64 origin = @codeValue & 16383;
+            if TemporalTypedOriginLocal(@origin);
+                t_uint64 typeRow = TemporalTypedTypeRow(@types, TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + (@origin - 2) * 4));
+                t_uint64 flags = TemporalReadU32(@bytes, TemporalCellGet(@typeRow, 0) + TemporalCellGet(@typeRow, 1) - 4);
+                if (@flags & 1536) != 0;
+                    return 0;
+                end;
+            end;
+            codeValue = @codeValue >>> 14;
+        end;
+        return 1;
     }
 
     // Effects are inferred, never granted: read=1, write=2, returned=4. The table
@@ -251,79 +251,79 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
     // index per function, then one mask per formal argument.
     func TemporalTypedEffectCells(t_uint64 functions) -> t_uint64
     {
-        t_uint64 count = TemporalCellGet(@functions, 0)
-        t_uint64 total = 2 + @count
-        t_uint64 fn = 0
-        if @count == 0 || @count > 4096
-            return 0
-        end
-        while @fn < @count
-            total = @total + TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 0)
-            if @total > 1_000_000
-                return 0
-            end
-            ++fn
-        end
-        return @total
+        t_uint64 count = TemporalCellGet(@functions, 0);
+        t_uint64 total = 2 + @count;
+        t_uint64 fn = 0;
+        if @count == 0 || @count > 4096;
+            return 0;
+        end;
+        while @fn < @count;
+            total = @total + TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 0);
+            if @total > 1_000_000;
+                return 0;
+            end;
+            ++fn;
+        end;
+        return @total;
     }
 
     func TemporalTypedEffectInit(t_uint64 functions,t_uint64 effects,t_uint64 extent) -> t_uint64
     {
-        t_uint64 needed = TemporalTypedEffectCells(@functions)
-        t_uint64 count = TemporalCellGet(@functions, 0)
-        t_uint64 fn = 0
-        t_uint64 cursor = 2 + @count
-        t_uint64 i = 0
-        if @needed == 0 || @needed > @extent
-            return 0
-        end
-        while @i < @needed
-            call TemporalCellSet(@effects, @i, 0)
-            ++i
-        end
-        while @fn < @count
-            call TemporalCellSet(@effects, 2 + @fn, @cursor)
-            cursor = @cursor + TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 0)
-            ++fn
-        end
-        call TemporalCellSet(@effects, 0, @count)
-        return 1
+        t_uint64 needed = TemporalTypedEffectCells(@functions);
+        t_uint64 count = TemporalCellGet(@functions, 0);
+        t_uint64 fn = 0;
+        t_uint64 cursor = 2 + @count;
+        t_uint64 i = 0;
+        if @needed == 0 || @needed > @extent;
+            return 0;
+        end;
+        while @i < @needed;
+            call TemporalCellSet(@effects, @i, 0);
+            ++i;
+        end;
+        while @fn < @count;
+            call TemporalCellSet(@effects, 2 + @fn, @cursor);
+            cursor = @cursor + TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 0);
+            ++fn;
+        end;
+        call TemporalCellSet(@effects, 0, @count);
+        return 1;
     }
 
-    func TemporalTypedEffectGet(t_uint64 effects,t_uint64 fn,t_uint64 argumentIndex) -> t_uint64 => TemporalCellGet(@effects, TemporalCellGet(@effects, 2 + @fn) + @argumentIndex)
+    func TemporalTypedEffectGet(t_uint64 effects,t_uint64 fn,t_uint64 argumentIndex) -> t_uint64 => TemporalCellGet(@effects, TemporalCellGet(@effects, 2 + @fn) + @argumentIndex);
 
     func TemporalTypedEffectAdd(t_uint64 effects,t_uint64 fn,t_uint64 argumentIndex,t_uint64 mask) -> t_void
     {
-        t_uint64 index = TemporalCellGet(@effects, 2 + @fn) + @argumentIndex
-        t_uint64 previous = TemporalCellGet(@effects, @index)
+        t_uint64 index = TemporalCellGet(@effects, 2 + @fn) + @argumentIndex;
+        t_uint64 previous = TemporalCellGet(@effects, @index);
         // Union of requirement flags without a guest-visible permission.
-        t_uint64 merged = @previous + @mask - (@previous & @mask)
-        if @merged != @previous
-            call TemporalCellSet(@effects, @index, @merged)
-            call TemporalCellSet(@effects, 1, 1)
-        end
-        return
+        t_uint64 merged = @previous + @mask - (@previous & @mask);
+        if @merged != @previous;
+            call TemporalCellSet(@effects, @index, @merged);
+            call TemporalCellSet(@effects, 1, 1);
+        end;
+        return;
     }
 
     func TemporalTypedOriginAccess(t_uint64 bytes,t_uint64 types,t_uint64 row,t_uint64 current,t_uint64 codeValue,t_uint64 bindings,t_uint64 effects,t_uint64 fn,t_uint64 mask) -> t_uint64
     {
-        if !TemporalTypedOriginDirect(@current, @codeValue, @bindings)
-            return 0
-        end
-        if (@mask & 2) != 0 && !TemporalTypedOriginWritable(@bytes, @types, @row, @current, @codeValue, @bindings)
-            return 0
-        end
-        while @codeValue != 0
-            t_uint64 origin = @codeValue & 16383
-            if TemporalTypedOriginLoan(@origin)
-                if @origin - 4098 >= TemporalCellGet(@row, 0)
-                    return 0
-                end
-                call TemporalTypedEffectAdd(@effects, @fn, @origin - 4098, @mask)
-            end
-            codeValue = @codeValue >>> 14
-        end
-        return 1
+        if !TemporalTypedOriginDirect(@current, @codeValue, @bindings);
+            return 0;
+        end;
+        if (@mask & 2) != 0 && !TemporalTypedOriginWritable(@bytes, @types, @row, @current, @codeValue, @bindings);
+            return 0;
+        end;
+        while @codeValue != 0;
+            t_uint64 origin = @codeValue & 16383;
+            if TemporalTypedOriginLoan(@origin);
+                if @origin - 4098 >= TemporalCellGet(@row, 0);
+                    return 0;
+                end;
+                call TemporalTypedEffectAdd(@effects, @fn, @origin - 4098, @mask);
+            end;
+            codeValue = @codeValue >>> 14;
+        end;
+        return 1;
     }
 
     // The verified type snapshots from FlowFunction are still in flow.
@@ -334,25 +334,25 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
     // lifetime retirement still checks every contextual reference.
     func TemporalTypedOriginCommonType(t_uint64 pool,t_uint64 key) -> t_uint64
     {
-        if @pool == 0 || !TemporalTypedInternValid(@pool, @key)
-            return 0
-        end
-        return TemporalCellGet(TemporalTypedInternRow(@pool, @key), 0) == 2
+        if @pool == 0 || !TemporalTypedInternValid(@pool, @key);
+            return 0;
+        end;
+        return TemporalCellGet(TemporalTypedInternRow(@pool, @key), 0) == 2;
     }
 
     // The proof and CALL/RETURN implementation use the same bounded
     // invocation algebra. Recursive local values are not thereby banned.
     func TemporalTypedOriginSignature(t_uint64 pool,t_uint64 key) -> t_uint64
     {
-        if @pool == 0
-            return 1
-        end
-        return TemporalTypedInternedCallType(@pool, @key, 1)
+        if @pool == 0;
+            return 1;
+        end;
+        return TemporalTypedInternedCallType(@pool, @key, 1);
     }
 
     func TemporalTypedProvenanceFunction(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 fn,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 extent,t_uint64 effects) -> t_uint64
     {
-        return TemporalTypedProvenanceFunctionCore(@bytes, @length, @types, @functions, @sites, @fn, @flow, @flowExtent, @work, @extent, @effects, 0)
+        return TemporalTypedProvenanceFunctionCore(@bytes, @length, @types, @functions, @sites, @fn, @flow, @flowExtent, @work, @extent, @effects, 0);
     }
 
     func TemporalTypedProvenanceFunctionCore(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 fn,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 extent,t_uint64 effects,t_uint64 pool) -> t_uint64
@@ -367,355 +367,355 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
             t_uint64 typeState 0 t_uint64 caseCount 0 t_uint64 stackIndex 0 t_uint64 mask 0
             t_uint64 origin 0 t_uint64 remaining 0 t_uint64 merged 0 t_uint64 candidate 0 t_uint64 forwarded 0
         }
-        row = TemporalTypedFunctionRow(@functions, @fn)
-        count = TemporalCellGet(@row, 4)
-        bindings = TemporalCellGet(@row, 1)
-        stride = 65 + @bindings
-        needed = TemporalTypedProvenanceCells(@count, @bindings)
-        if @needed == 0 || @needed > @extent
-            return 0
-        end
-        if !TemporalTypedFlowFunctionCore(@bytes, @length, @types, @functions, @sites, @fn, @flow, @flowExtent, @pool)
-            return 0
-        end
-        if !TemporalTypedOriginSignature(@pool, TemporalTypedFlowType(@pool, @bytes, @types, TemporalCellGet(@row, 2)))
-            return 0
-        end
-        lexical = TemporalCellAddress(@flow, @count * 66 + 65)
-        owners = TemporalCellGet(@row, 6)
-        current = TemporalTypedOriginRow(@work, @stride, @count)
-        outgoing = TemporalTypedOriginRow(@work, @stride, @count + 1)
-        queue = TemporalTypedOriginRow(@work, @stride, @count + 2)
-        while @i < @count
-            call TemporalCellSet(TemporalTypedOriginRow(@work, @stride, @i), 0, 0)
-            call TemporalCellSet(@queue, @count + @i, 0)
-            ++i
-        end
-        call TemporalCellSet(@queue, @count * 2, 1_000_000)
-        i = 0
-        while @i < @stride
-            call TemporalCellSet(@current, @i, 0)
-            ++i
-        end
-        i = 0
-        while @i < TemporalCellGet(@row, 0)
-            key = TemporalTypedFlowType(@pool, @bytes, @types, TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + @i * 4))
-            if !TemporalTypedOriginSignature(@pool, @key)
-                return 0
-            end
-            codeValue = 1
-            if TemporalTypedFlowContent(@pool, @key) != 0
-                codeValue = 4098 + @i
-            end
-            call TemporalCellSet(@current, 65 + @i, @codeValue)
-            ++i
-        end
-        call TemporalCellSet(@current, 0, 1)
-        tail = TemporalTypedOriginReach(@work, @count, @bindings, @current, @queue, 0, 0) - 1
-        while @tail != 0
-            tail = @tail - 1
-            pc = TemporalCellGet(@queue, @tail)
-            call TemporalCellSet(@queue, @count + @pc, 0)
-            call TemporalTypedFlowCopy(TemporalTypedOriginRow(@work, @stride, @pc), @current, @stride)
-            height = TemporalCellGet(@current, 0)
-            typeState = TemporalTypedFlowRow(@flow, @pc)
-            if @height != TemporalCellGet(@typeState, 0)
-                return 0
-            end
-            i = 1
-            while @i < @height
-                codeValue = TemporalCellGet(@current, @i)
-                key = TemporalCellGet(@typeState, @i)
-                if @codeValue == 0
-                    return 0
-                end
-                if TemporalTypedOriginCommonType(@pool, @key)
-                    if @codeValue != 8195
-                        return 0
-                    end
-                else
-                    if @codeValue == 8195 || (TemporalTypedFlowContent(@pool, @key) != 0 && @codeValue == 1) || (TemporalTypedFlowContent(@pool, @key) == 0 && @codeValue != 1)
-                        return 0
-                    end
-                end
-                ++i
-            end
-            offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
-            op = TemporalTypedIdentity(@bytes, @length, @offset, TemporalCellGet(@types, 0))
-            if @op == 0
-                continue
-            end
-            if @op == 9
-                if TemporalTypedFlowContent(@pool, TemporalTypedFlowType(@pool, @bytes, @types, TemporalCellGet(@row, 2))) != 0
-                    remaining = TemporalCellGet(@current, @height - 1)
-                    while @remaining != 0
-                        origin = @remaining & 16383
-                        if !TemporalTypedOriginLoan(@origin) || @origin - 4098 >= TemporalCellGet(@row, 0)
-                            return 0
-                        end
-                        call TemporalTypedEffectAdd(@effects, @fn, @origin - 4098, 4)
-                        remaining = @remaining >>> 14
-                    end
-                end
-                continue
-            end
-            if @op == 17 || @op == 270
-                call TemporalCellSet(@current, @height, 1)
-                ++height
-            end
-            if @op == 256
-                bindingIndex = TemporalReadU32(@bytes, @offset + 3)
-                if TemporalCellGet(@current, 65 + @bindingIndex) == 0
-                    return 0
-                end
-                call TemporalCellSet(@current, @height, @bindingIndex + 2)
-                ++height
-            end
-            if @op == 80
-                codeValue = TemporalCellGet(@current, @height - 1)
-                if @codeValue == 8195
+        row = TemporalTypedFunctionRow(@functions, @fn);
+        count = TemporalCellGet(@row, 4);
+        bindings = TemporalCellGet(@row, 1);
+        stride = 65 + @bindings;
+        needed = TemporalTypedProvenanceCells(@count, @bindings);
+        if @needed == 0 || @needed > @extent;
+            return 0;
+        end;
+        if !TemporalTypedFlowFunctionCore(@bytes, @length, @types, @functions, @sites, @fn, @flow, @flowExtent, @pool);
+            return 0;
+        end;
+        if !TemporalTypedOriginSignature(@pool, TemporalTypedFlowType(@pool, @bytes, @types, TemporalCellGet(@row, 2)));
+            return 0;
+        end;
+        lexical = TemporalCellAddress(@flow, @count * 66 + 65);
+        owners = TemporalCellGet(@row, 6);
+        current = TemporalTypedOriginRow(@work, @stride, @count);
+        outgoing = TemporalTypedOriginRow(@work, @stride, @count + 1);
+        queue = TemporalTypedOriginRow(@work, @stride, @count + 2);
+        while @i < @count;
+            call TemporalCellSet(TemporalTypedOriginRow(@work, @stride, @i), 0, 0);
+            call TemporalCellSet(@queue, @count + @i, 0);
+            ++i;
+        end;
+        call TemporalCellSet(@queue, @count * 2, 1_000_000);
+        i = 0;
+        while @i < @stride;
+            call TemporalCellSet(@current, @i, 0);
+            ++i;
+        end;
+        i = 0;
+        while @i < TemporalCellGet(@row, 0);
+            key = TemporalTypedFlowType(@pool, @bytes, @types, TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + @i * 4));
+            if !TemporalTypedOriginSignature(@pool, @key);
+                return 0;
+            end;
+            codeValue = 1;
+            if TemporalTypedFlowContent(@pool, @key) != 0;
+                codeValue = 4098 + @i;
+            end;
+            call TemporalCellSet(@current, 65 + @i, @codeValue);
+            ++i;
+        end;
+        call TemporalCellSet(@current, 0, 1);
+        tail = TemporalTypedOriginReach(@work, @count, @bindings, @current, @queue, 0, 0) - 1;
+        while @tail != 0;
+            tail = @tail - 1;
+            pc = TemporalCellGet(@queue, @tail);
+            call TemporalCellSet(@queue, @count + @pc, 0);
+            call TemporalTypedFlowCopy(TemporalTypedOriginRow(@work, @stride, @pc), @current, @stride);
+            height = TemporalCellGet(@current, 0);
+            typeState = TemporalTypedFlowRow(@flow, @pc);
+            if @height != TemporalCellGet(@typeState, 0);
+                return 0;
+            end;
+            i = 1;
+            while @i < @height;
+                codeValue = TemporalCellGet(@current, @i);
+                key = TemporalCellGet(@typeState, @i);
+                if @codeValue == 0;
+                    return 0;
+                end;
+                if TemporalTypedOriginCommonType(@pool, @key);
+                    if @codeValue != 8195;
+                        return 0;
+                    end;
+                else;
+                    if @codeValue == 8195 || (TemporalTypedFlowContent(@pool, @key) != 0 && @codeValue == 1) || (TemporalTypedFlowContent(@pool, @key) == 0 && @codeValue != 1);
+                        return 0;
+                    end;
+                end;
+                ++i;
+            end;
+            offset = TemporalTypedSite(@functions, @sites, @fn, @pc);
+            op = TemporalTypedIdentity(@bytes, @length, @offset, TemporalCellGet(@types, 0));
+            if @op == 0;
+                continue;
+            end;
+            if @op == 9;
+                if TemporalTypedFlowContent(@pool, TemporalTypedFlowType(@pool, @bytes, @types, TemporalCellGet(@row, 2))) != 0;
+                    remaining = TemporalCellGet(@current, @height - 1);
+                    while @remaining != 0;
+                        origin = @remaining & 16383;
+                        if !TemporalTypedOriginLoan(@origin) || @origin - 4098 >= TemporalCellGet(@row, 0);
+                            return 0;
+                        end;
+                        call TemporalTypedEffectAdd(@effects, @fn, @origin - 4098, 4);
+                        remaining = @remaining >>> 14;
+                    end;
+                end;
+                continue;
+            end;
+            if @op == 17 || @op == 270;
+                call TemporalCellSet(@current, @height, 1);
+                ++height;
+            end;
+            if @op == 256;
+                bindingIndex = TemporalReadU32(@bytes, @offset + 3);
+                if TemporalCellGet(@current, 65 + @bindingIndex) == 0;
+                    return 0;
+                end;
+                call TemporalCellSet(@current, @height, @bindingIndex + 2);
+                ++height;
+            end;
+            if @op == 80;
+                codeValue = TemporalCellGet(@current, @height - 1);
+                if @codeValue == 8195;
                     // A shared read yields ordinary content. The actual
                     // referent and read authority are checked at commit.
-                    call TemporalCellSet(@current, @height - 1, 1)
-                else
-                    if !TemporalTypedOriginAccess(@bytes, @types, @row, @current, @codeValue, @bindings, @effects, @fn, 1)
-                        return 0
-                    end
-                    remaining = @codeValue
-                    merged = 0
-                    while @remaining != 0
-                        origin = @remaining & 16383
-                        if TemporalTypedOriginLocal(@origin)
-                            candidate = TemporalCellGet(@current, 65 + @origin - 2)
-                        else
-                            key = TemporalCellGet(@typeState, @height - 1)
-                            candidate = 1
-                            if TemporalTypedFlowContent(@pool, TemporalTypedFlowContent(@pool, @key)) != 0
-                                candidate = 8194
-                            end
-                        end
-                        if @merged == 0
-                            merged = @candidate
-                        else
-                            merged = TemporalTypedOriginJoin(@merged, @candidate)
-                        end
-                        if @merged == 0
-                            return 0
-                        end
-                        remaining = @remaining >>> 14
-                    end
-                    call TemporalCellSet(@current, @height - 1, @merged)
-                end
-            end
-            if @op == 258 || @op == 81 || @op == 257
-                codeValue = TemporalCellGet(@current, @height - 1)
-                if @codeValue != 1 && @codeValue != 8195 && !TemporalTypedOriginDirect(@current, @codeValue, @bindings)
-                    return 0
-                end
-                if @op == 258
-                    bindingIndex = TemporalReadU32(@bytes, @offset + 3)
-                    if TemporalCellGet(@current, 65 + @bindingIndex) != 0
-                        return 0
-                    end
-                    call TemporalCellSet(@current, 65 + @bindingIndex, @codeValue)
-                    height = @height - 1
-                else
-                    targetOrigin = TemporalCellGet(@current, @height - 2)
-                    if @targetOrigin == 8195
-                        if @codeValue != 1
-                            return 0
-                        end
-                    else
-                        if !TemporalTypedOriginAccess(@bytes, @types, @row, @current, @targetOrigin, @bindings, @effects, @fn, 2)
-                            return 0
-                        end
-                        remaining = @targetOrigin
-                        while @remaining != 0
-                            origin = @remaining & 16383
-                            if TemporalTypedOriginLoan(@origin)
-                                if @codeValue != 1
-                                    return 0
-                                end
-                            else
-                                candidate = @codeValue
-                                if @targetOrigin >= 16384
-                                    candidate = TemporalTypedOriginJoin(TemporalCellGet(@current, 65 + @origin - 2), @codeValue)
-                                    if @candidate == 0
-                                        return 0
-                                    end
-                                end
-                                call TemporalCellSet(@current, 65 + @origin - 2, @candidate)
-                            end
-                            remaining = @remaining >>> 14
-                        end
-                    end
-                    height = @height - 2
-                    if @op == 257
-                        call TemporalCellSet(@current, @height, @codeValue)
-                        ++height
-                    end
-                end
-            end
-            if @op == 13 || (@op >= 18 && @op <= 30)
-                stackIndex = 0
-                if @op == 24 || @op == 29 || @op == 30
-                    stackIndex = TemporalReadU32(@bytes, @offset + 1)
-                end
-                height = TemporalTypedFlowStack(@current, @height, 0, @op, @stackIndex)
-                if @height == 0
-                    return 0
-                end
-            end
-            if (@op >= 32 && @op <= 42) || (@op >= 48 && @op <= 54) || (@op >= 64 && @op <= 73) || @op == 263 || @op == 259 || @op == 260
-                arity = 2
-                if (@op >= 37 && @op <= 40) || @op == 51
-                    arity = 1
-                end
-                height = @height - @arity
-                call TemporalCellSet(@current, @height, 1)
-                ++height
-            end
+                    call TemporalCellSet(@current, @height - 1, 1);
+                else;
+                    if !TemporalTypedOriginAccess(@bytes, @types, @row, @current, @codeValue, @bindings, @effects, @fn, 1);
+                        return 0;
+                    end;
+                    remaining = @codeValue;
+                    merged = 0;
+                    while @remaining != 0;
+                        origin = @remaining & 16383;
+                        if TemporalTypedOriginLocal(@origin);
+                            candidate = TemporalCellGet(@current, 65 + @origin - 2);
+                        else;
+                            key = TemporalCellGet(@typeState, @height - 1);
+                            candidate = 1;
+                            if TemporalTypedFlowContent(@pool, TemporalTypedFlowContent(@pool, @key)) != 0;
+                                candidate = 8194;
+                            end;
+                        end;
+                        if @merged == 0;
+                            merged = @candidate;
+                        else;
+                            merged = TemporalTypedOriginJoin(@merged, @candidate);
+                        end;
+                        if @merged == 0;
+                            return 0;
+                        end;
+                        remaining = @remaining >>> 14;
+                    end;
+                    call TemporalCellSet(@current, @height - 1, @merged);
+                end;
+            end;
+            if @op == 258 || @op == 81 || @op == 257;
+                codeValue = TemporalCellGet(@current, @height - 1);
+                if @codeValue != 1 && @codeValue != 8195 && !TemporalTypedOriginDirect(@current, @codeValue, @bindings);
+                    return 0;
+                end;
+                if @op == 258;
+                    bindingIndex = TemporalReadU32(@bytes, @offset + 3);
+                    if TemporalCellGet(@current, 65 + @bindingIndex) != 0;
+                        return 0;
+                    end;
+                    call TemporalCellSet(@current, 65 + @bindingIndex, @codeValue);
+                    height = @height - 1;
+                else;
+                    targetOrigin = TemporalCellGet(@current, @height - 2);
+                    if @targetOrigin == 8195;
+                        if @codeValue != 1;
+                            return 0;
+                        end;
+                    else;
+                        if !TemporalTypedOriginAccess(@bytes, @types, @row, @current, @targetOrigin, @bindings, @effects, @fn, 2);
+                            return 0;
+                        end;
+                        remaining = @targetOrigin;
+                        while @remaining != 0;
+                            origin = @remaining & 16383;
+                            if TemporalTypedOriginLoan(@origin);
+                                if @codeValue != 1;
+                                    return 0;
+                                end;
+                            else;
+                                candidate = @codeValue;
+                                if @targetOrigin >= 16384;
+                                    candidate = TemporalTypedOriginJoin(TemporalCellGet(@current, 65 + @origin - 2), @codeValue);
+                                    if @candidate == 0;
+                                        return 0;
+                                    end;
+                                end;
+                                call TemporalCellSet(@current, 65 + @origin - 2, @candidate);
+                            end;
+                            remaining = @remaining >>> 14;
+                        end;
+                    end;
+                    height = @height - 2;
+                    if @op == 257;
+                        call TemporalCellSet(@current, @height, @codeValue);
+                        ++height;
+                    end;
+                end;
+            end;
+            if @op == 13 || (@op >= 18 && @op <= 30);
+                stackIndex = 0;
+                if @op == 24 || @op == 29 || @op == 30;
+                    stackIndex = TemporalReadU32(@bytes, @offset + 1);
+                end;
+                height = TemporalTypedFlowStack(@current, @height, 0, @op, @stackIndex);
+                if @height == 0;
+                    return 0;
+                end;
+            end;
+            if (@op >= 32 && @op <= 42) || (@op >= 48 && @op <= 54) || (@op >= 64 && @op <= 73) || @op == 263 || @op == 259 || @op == 260;
+                arity = 2;
+                if (@op >= 37 && @op <= 40) || @op == 51;
+                    arity = 1;
+                end;
+                height = @height - @arity;
+                call TemporalCellSet(@current, @height, 1);
+                ++height;
+            end;
             // Pipe content is ordinary scalar data, not a local identity
             // or a loan. Receive creates no contextual provenance/rights.
-            if @op == 512
-                if @height < 2 || TemporalCellGet(@current, @height - 1) != 1
-                    return 0
-                end
-                --height
-            end
-            if @op == 513 || @op == 514
-                call TemporalCellSet(@current, @height, 1)
-                ++height
-                if @op == 513
-                    call TemporalCellSet(@current, @height, 1)
-                    ++height
-                end
-            end
+            if @op == 512;
+                if @height < 2 || TemporalCellGet(@current, @height - 1) != 1;
+                    return 0;
+                end;
+                --height;
+            end;
+            if @op == 513 || @op == 514;
+                call TemporalCellSet(@current, @height, 1);
+                ++height;
+                if @op == 513;
+                    call TemporalCellSet(@current, @height, 1);
+                    ++height;
+                end;
+            end;
             // A common origin is produced only by these verified
             // instructions. Shared effects produce ordinary values.
-            if @op >= 515 && @op <= 518
-                arity = 0
-                if @op == 516 || @op == 517
-                    arity = 1
-                end
-                if @op == 518
-                    arity = 2
-                end
-                i = 0
-                while @i < @arity
-                    if TemporalCellGet(@current, @height - 1 - @i) != 1
-                        return 0
-                    end
-                    ++i
-                end
-                height = @height - @arity
-                if @op != 516
-                    call TemporalCellSet(@current, @height, 1)
-                    ++height
-                end
-            end
-            if @op == 519 || @op == 521
-                call TemporalCellSet(@current, @height, 8195)
-                ++height
-            end
-            if @op == 523
-                if TemporalCellGet(@current, @height - 1) != 1
-                    return 0
-                end
-                call TemporalCellSet(@current, @height - 1, 8195)
-            end
-            if @op == 520 || @op == 522
-                if TemporalCellGet(@current, @height - 1) != 8195
-                    return 0
-                end
-                --height
-            end
-            if @op == 96
-                target = TemporalReadU32(@bytes, @offset + 1)
-                calleeRow = TemporalTypedFunctionRow(@functions, @target)
-                arity = TemporalCellGet(@calleeRow, 0)
-                forwarded = 0
-                i = 0
-                while @i < @arity
-                    codeValue = TemporalCellGet(@current, @height - @arity + @i)
-                    mask = TemporalTypedEffectGet(@effects, @target, @i)
-                    if @codeValue != 1
-                        if !TemporalTypedOriginAccess(@bytes, @types, @row, @current, @codeValue, @bindings, @effects, @fn, @mask & 3)
-                            return 0
-                        end
-                    else
-                        if @mask != 0
-                            return 0
-                        end
-                    end
-                    if (@mask & 4) != 0
-                        if @forwarded == 0
-                            forwarded = @codeValue
-                        else
-                            forwarded = TemporalTypedOriginJoin(@forwarded, @codeValue)
-                            if @forwarded == 0
-                                return 0
-                            end
-                        end
-                    end
-                    ++i
-                end
-                height = @height - @arity
-                key = TemporalTypedFlowType(@pool, @bytes, @types, TemporalCellGet(@calleeRow, 2))
-                if TemporalTypedFlowContent(@pool, @key) != 0
+            if @op >= 515 && @op <= 518;
+                arity = 0;
+                if @op == 516 || @op == 517;
+                    arity = 1;
+                end;
+                if @op == 518;
+                    arity = 2;
+                end;
+                i = 0;
+                while @i < @arity;
+                    if TemporalCellGet(@current, @height - 1 - @i) != 1;
+                        return 0;
+                    end;
+                    ++i;
+                end;
+                height = @height - @arity;
+                if @op != 516;
+                    call TemporalCellSet(@current, @height, 1);
+                    ++height;
+                end;
+            end;
+            if @op == 519 || @op == 521;
+                call TemporalCellSet(@current, @height, 8195);
+                ++height;
+            end;
+            if @op == 523;
+                if TemporalCellGet(@current, @height - 1) != 1;
+                    return 0;
+                end;
+                call TemporalCellSet(@current, @height - 1, 8195);
+            end;
+            if @op == 520 || @op == 522;
+                if TemporalCellGet(@current, @height - 1) != 8195;
+                    return 0;
+                end;
+                --height;
+            end;
+            if @op == 96;
+                target = TemporalReadU32(@bytes, @offset + 1);
+                calleeRow = TemporalTypedFunctionRow(@functions, @target);
+                arity = TemporalCellGet(@calleeRow, 0);
+                forwarded = 0;
+                i = 0;
+                while @i < @arity;
+                    codeValue = TemporalCellGet(@current, @height - @arity + @i);
+                    mask = TemporalTypedEffectGet(@effects, @target, @i);
+                    if @codeValue != 1;
+                        if !TemporalTypedOriginAccess(@bytes, @types, @row, @current, @codeValue, @bindings, @effects, @fn, @mask & 3);
+                            return 0;
+                        end;
+                    else;
+                        if @mask != 0;
+                            return 0;
+                        end;
+                    end;
+                    if (@mask & 4) != 0;
+                        if @forwarded == 0;
+                            forwarded = @codeValue;
+                        else;
+                            forwarded = TemporalTypedOriginJoin(@forwarded, @codeValue);
+                            if @forwarded == 0;
+                                return 0;
+                            end;
+                        end;
+                    end;
+                    ++i;
+                end;
+                height = @height - @arity;
+                key = TemporalTypedFlowType(@pool, @bytes, @types, TemporalCellGet(@calleeRow, 2));
+                if TemporalTypedFlowContent(@pool, @key) != 0;
                     // Bottom: no returning path is proven yet. A later
                     // module sweep will revisit callers when one appears.
-                    if @forwarded == 0
-                        continue
-                    end
-                    call TemporalCellSet(@current, @height, @forwarded)
-                    ++height
-                else
-                    if !TemporalTypedFlowVoid(@pool, @key)
-                        call TemporalCellSet(@current, @height, 1)
-                        ++height
-                    end
-                end
-            end
-            if @op == 11 || @op == 261
-                height = @height - 1
-                call TemporalCellSet(@current, 0, @height)
-                target = TemporalReadU32(@bytes, @offset + 3)
-                if @op == 11
-                    target = TemporalReadU32(@bytes, @offset + 1)
-                end
-                nextTail = TemporalTypedOriginEdge(@bytes, @lexical, @owners, @pc, @target, @work, @count, @bindings, @current, @outgoing, @queue, @tail)
-                if @nextTail == 0
-                    return 0
-                end
-                tail = @nextTail - 1
-                if @op == 11
-                    caseCount = TemporalReadU32(@bytes, @offset + 5)
-                    i = 0
-                    while @i < @caseCount
-                        target = TemporalReadU32(@bytes, @offset + 17 + @i * 12)
-                        nextTail = TemporalTypedOriginEdge(@bytes, @lexical, @owners, @pc, @target, @work, @count, @bindings, @current, @outgoing, @queue, @tail)
-                        if @nextTail == 0
-                            return 0
-                        end
-                        tail = @nextTail - 1
-                        ++i
-                    end
-                    continue
-                end
-            end
-            target = @pc + 1
-            if @op == 262
-                target = TemporalReadU32(@bytes, @offset + 3)
-            end
-            call TemporalCellSet(@current, 0, @height)
-            nextTail = TemporalTypedOriginEdge(@bytes, @lexical, @owners, @pc, @target, @work, @count, @bindings, @current, @outgoing, @queue, @tail)
-            if @nextTail == 0
-                return 0
-            end
-            tail = @nextTail - 1
-        end
-        return 1
+                    if @forwarded == 0;
+                        continue;
+                    end;
+                    call TemporalCellSet(@current, @height, @forwarded);
+                    ++height;
+                else;
+                    if !TemporalTypedFlowVoid(@pool, @key);
+                        call TemporalCellSet(@current, @height, 1);
+                        ++height;
+                    end;
+                end;
+            end;
+            if @op == 11 || @op == 261;
+                height = @height - 1;
+                call TemporalCellSet(@current, 0, @height);
+                target = TemporalReadU32(@bytes, @offset + 3);
+                if @op == 11;
+                    target = TemporalReadU32(@bytes, @offset + 1);
+                end;
+                nextTail = TemporalTypedOriginEdge(@bytes, @lexical, @owners, @pc, @target, @work, @count, @bindings, @current, @outgoing, @queue, @tail);
+                if @nextTail == 0;
+                    return 0;
+                end;
+                tail = @nextTail - 1;
+                if @op == 11;
+                    caseCount = TemporalReadU32(@bytes, @offset + 5);
+                    i = 0;
+                    while @i < @caseCount;
+                        target = TemporalReadU32(@bytes, @offset + 17 + @i * 12);
+                        nextTail = TemporalTypedOriginEdge(@bytes, @lexical, @owners, @pc, @target, @work, @count, @bindings, @current, @outgoing, @queue, @tail);
+                        if @nextTail == 0;
+                            return 0;
+                        end;
+                        tail = @nextTail - 1;
+                        ++i;
+                    end;
+                    continue;
+                end;
+            end;
+            target = @pc + 1;
+            if @op == 262;
+                target = TemporalReadU32(@bytes, @offset + 3);
+            end;
+            call TemporalCellSet(@current, 0, @height);
+            nextTail = TemporalTypedOriginEdge(@bytes, @lexical, @owners, @pc, @target, @work, @count, @bindings, @current, @outgoing, @queue, @tail);
+            if @nextTail == 0;
+                return 0;
+            end;
+            tail = @nextTail - 1;
+        end;
+        return 1;
     }
 
     // Monotone fixed point over the closed call graph, including recursive
@@ -723,7 +723,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
     // graph allocation. The independent effect table is usable only on success.
     func TemporalTypedInferEffects(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 extent,t_uint64 effects,t_uint64 effectExtent) -> t_uint64
     {
-        return TemporalTypedInferEffectsCore(@bytes, @length, @types, @functions, @sites, @flow, @flowExtent, @work, @extent, @effects, @effectExtent, 0)
+        return TemporalTypedInferEffectsCore(@bytes, @length, @types, @functions, @sites, @flow, @flowExtent, @work, @extent, @effects, @effectExtent, 0);
     }
 
     func TemporalTypedInferEffectsCore(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 extent,t_uint64 effects,t_uint64 effectExtent,t_uint64 pool) -> t_uint64
@@ -732,50 +732,50 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         {
             t_uint64 fn 0 t_uint64 row 0 t_uint64 cost 0 t_uint64 budget 10_000_000
         }
-        if TemporalCellGet(@functions, 0) == 0 || TemporalCellGet(@functions, 0) != TemporalCellGet(@sites, 0)
-            return 0
-        end
-        if !TemporalTypedEffectInit(@functions, @effects, @effectExtent)
-            return 0
-        end
-        call TemporalCellSet(@effects, 1, 1)
-        while TemporalCellGet(@effects, 1) != 0
-            call TemporalCellSet(@effects, 1, 0)
-            fn = 0
-            while @fn < TemporalCellGet(@functions, 0)
-                row = TemporalTypedFunctionRow(@functions, @fn)
-                cost = (TemporalCellGet(@row, 4) + 1) * (65 + TemporalCellGet(@row, 1))
-                if @cost > @budget
-                    return 0
-                end
-                budget = @budget - @cost
-                if !TemporalTypedProvenanceFunctionCore(@bytes, @length, @types, @functions, @sites, @fn, @flow, @flowExtent, @work, @extent, @effects, @pool)
-                    return 0
-                end
-                ++fn
-            end
-        end
-        return 1
+        if TemporalCellGet(@functions, 0) == 0 || TemporalCellGet(@functions, 0) != TemporalCellGet(@sites, 0);
+            return 0;
+        end;
+        if !TemporalTypedEffectInit(@functions, @effects, @effectExtent);
+            return 0;
+        end;
+        call TemporalCellSet(@effects, 1, 1);
+        while TemporalCellGet(@effects, 1) != 0;
+            call TemporalCellSet(@effects, 1, 0);
+            fn = 0;
+            while @fn < TemporalCellGet(@functions, 0);
+                row = TemporalTypedFunctionRow(@functions, @fn);
+                cost = (TemporalCellGet(@row, 4) + 1) * (65 + TemporalCellGet(@row, 1));
+                if @cost > @budget;
+                    return 0;
+                end;
+                budget = @budget - @cost;
+                if !TemporalTypedProvenanceFunctionCore(@bytes, @length, @types, @functions, @sites, @fn, @flow, @flowExtent, @work, @extent, @effects, @pool);
+                    return 0;
+                end;
+                ++fn;
+            end;
+        end;
+        return 1;
     }
 
     // Compatibility entry reserves a separate effect table at the tail
     // of the caller-owned scratch. No partial result is exposed as authority.
     func TemporalTypedVerifyProvenance(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 extent) -> t_uint64
     {
-        t_uint64 needed = TemporalTypedEffectCells(@functions)
-        if @needed == 0 || @needed >= @extent
-            return 0
-        end
-        return TemporalTypedInferEffects(@bytes, @length, @types, @functions, @sites, @flow, @flowExtent, @work, @extent - @needed, TemporalCellAddress(@work, @extent - @needed), @needed)
+        t_uint64 needed = TemporalTypedEffectCells(@functions);
+        if @needed == 0 || @needed >= @extent;
+            return 0;
+        end;
+        return TemporalTypedInferEffects(@bytes, @length, @types, @functions, @sites, @flow, @flowExtent, @work, @extent - @needed, TemporalCellAddress(@work, @extent - @needed), @needed);
     }
 
     // Exact type/provenance/effect proof, independent of the graph's
     // medium authority proof. No guest receipt is issued here.
     func TemporalTypedInferMediumEffects(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 extent,t_uint64 effects,t_uint64 effectExtent,t_uint64 pool) -> t_uint64
     {
-        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || TemporalCellGet(@types, 0) != 20 || TemporalCellGet(@pool, 3) != TemporalCellGet(@types, 3)
-            return 0
-        end
-        return TemporalTypedInferEffectsCore(@bytes, @length, @types, @functions, @sites, @flow, @flowExtent, @work, @extent, @effects, @effectExtent, @pool)
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || TemporalCellGet(@types, 0) != 20 || TemporalCellGet(@pool, 3) != TemporalCellGet(@types, 3);
+            return 0;
+        end;
+        return TemporalTypedInferEffectsCore(@bytes, @length, @types, @functions, @sites, @flow, @flowExtent, @work, @extent, @effects, @effectExtent, @pool);
     }
 }

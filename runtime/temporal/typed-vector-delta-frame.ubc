@@ -5,15 +5,15 @@ module (name:"temporal_typed_vector_delta_frame",version:"0.1",author:"Ubytec")
     // publisher authority. Prefer UVS0 for large historical streams.
     func TemporalTypedVectorDeltaFrameSize(t_uint64 basis,t_uint64 basisExtent,t_uint64 basisCount,t_uint64 target,t_uint64 targetExtent,t_uint64 targetCount,t_uint64 mode,t_uint64 basisOrdinal,t_uint64 targetOrdinal) -> t_uint64
     {
-        if @targetOrdinal <= @basisOrdinal
-            return 0
-        end
-        t_uint64 body = TemporalTypedVectorDeltaBodySize(@basis, @basisExtent, @basisCount, @target, @targetExtent, @targetCount, @mode)
-        t_uint64 header = 53 + TemporalTypedVectorVarSize(@basisOrdinal) + TemporalTypedVectorVarSize(@targetOrdinal)
-        if @body == 0 || @body > 0xFFFF_FFFF_FFFF_FFFF - @header
-            return 0
-        end
-        return @header + @body
+        if @targetOrdinal <= @basisOrdinal;
+            return 0;
+        end;
+        t_uint64 body = TemporalTypedVectorDeltaBodySize(@basis, @basisExtent, @basisCount, @target, @targetExtent, @targetCount, @mode);
+        t_uint64 header = 53 + TemporalTypedVectorVarSize(@basisOrdinal) + TemporalTypedVectorVarSize(@targetOrdinal);
+        if @body == 0 || @body > 0xFFFF_FFFF_FFFF_FFFF - @header;
+            return 0;
+        end;
+        return @header + @body;
     }
 
     // Work areas are caller-owned, disjoint, and may be dirty on failure.
@@ -21,121 +21,121 @@ module (name:"temporal_typed_vector_delta_frame",version:"0.1",author:"Ubytec")
     // to 16 MiB. This is a standalone framing limit, not a history cap.
     func TemporalTypedVectorDeltaWorkValid(t_uint64 basis,t_uint64 basisExtent,t_uint64 basisCount,t_uint64 sessionBytes,t_uint64 staging,t_uint64 stagingExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
     {
-        t_uint64 size = TemporalTypedVectorSparseSize(@basis, @basisExtent, @basisCount)
-        if @size == 0 || @size > 16_777_216 || @size > @stagingExtent || @scratchExtent != Sha256ScratchBytes() || !TemporalTypedVectorSessionValid(@sessionBytes)
-            return 0
-        end
-        if !TemporalTypedVectorByteDisjoint(@staging, @stagingExtent, @basis, @basisExtent * 8) || !TemporalTypedVectorByteDisjoint(@staging, @stagingExtent, @sessionBytes, 16) || !TemporalTypedVectorByteDisjoint(@scratch, @scratchExtent, @basis, @basisExtent * 8) || !TemporalTypedVectorByteDisjoint(@scratch, @scratchExtent, @sessionBytes, 16) || !TemporalTypedVectorByteDisjoint(@scratch, @scratchExtent, @staging, @stagingExtent)
-            return 0
-        end
-        return 1
+        t_uint64 size = TemporalTypedVectorSparseSize(@basis, @basisExtent, @basisCount);
+        if @size == 0 || @size > 16_777_216 || @size > @stagingExtent || @scratchExtent != Sha256ScratchBytes() || !TemporalTypedVectorSessionValid(@sessionBytes);
+            return 0;
+        end;
+        if !TemporalTypedVectorByteDisjoint(@staging, @stagingExtent, @basis, @basisExtent * 8) || !TemporalTypedVectorByteDisjoint(@staging, @stagingExtent, @sessionBytes, 16) || !TemporalTypedVectorByteDisjoint(@scratch, @scratchExtent, @basis, @basisExtent * 8) || !TemporalTypedVectorByteDisjoint(@scratch, @scratchExtent, @sessionBytes, 16) || !TemporalTypedVectorByteDisjoint(@scratch, @scratchExtent, @staging, @stagingExtent);
+            return 0;
+        end;
+        return 1;
     }
 
     func TemporalTypedVectorDeltaHashBasis(t_uint64 basis,t_uint64 basisExtent,t_uint64 basisCount,t_uint64 sessionBytes,t_uint64 staging,t_uint64 stagingExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
     {
-        t_uint64 size = TemporalTypedVectorSparseEncode(@basis, @basisExtent, @basisCount, @sessionBytes, @staging, @stagingExtent)
-        if @size == 0
-            return 0
-        end
-        return Sha256(@staging, @size, @scratch, @scratchExtent)
+        t_uint64 size = TemporalTypedVectorSparseEncode(@basis, @basisExtent, @basisCount, @sessionBytes, @staging, @stagingExtent);
+        if @size == 0;
+            return 0;
+        end;
+        return Sha256(@staging, @size, @scratch, @scratchExtent);
     }
 
     func TemporalTypedVectorDeltaFrameEncode(t_uint64 basis,t_uint64 basisExtent,t_uint64 basisCount,t_uint64 target,t_uint64 targetExtent,t_uint64 targetCount,t_uint64 mode,t_uint64 basisOrdinal,t_uint64 targetOrdinal,t_uint64 sessionBytes,t_uint64 output,t_uint64 capacity,t_uint64 staging,t_uint64 stagingExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
     {
-        t_uint64 size = TemporalTypedVectorDeltaFrameSize(@basis, @basisExtent, @basisCount, @target, @targetExtent, @targetCount, @mode, @basisOrdinal, @targetOrdinal)
-        if @size == 0 || @size > @capacity || !TemporalTypedVectorDeltaWorkValid(@basis, @basisExtent, @basisCount, @sessionBytes, @staging, @stagingExtent, @scratch, @scratchExtent)
-            return 0
-        end
-        if !TemporalTypedVectorByteDisjoint(@output, @capacity, @basis, @basisExtent * 8) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @target, @targetExtent * 8) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @sessionBytes, 16) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @staging, @stagingExtent) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @scratch, @scratchExtent) || !TemporalTypedVectorByteDisjoint(@target, @targetExtent * 8, @staging, @stagingExtent) || !TemporalTypedVectorByteDisjoint(@target, @targetExtent * 8, @scratch, @scratchExtent)
-            return 0
-        end
-        if !TemporalTypedVectorDeltaHashBasis(@basis, @basisExtent, @basisCount, @sessionBytes, @staging, @stagingExtent, @scratch, @scratchExtent)
-            return 0
-        end
-        call TemporalTypedVectorByteSet(@output, 0, 85)
-        call TemporalTypedVectorByteSet(@output, 1, 86)
-        call TemporalTypedVectorByteSet(@output, 2, 68)
-        call TemporalTypedVectorByteSet(@output, 3, 48)
-        t_uint64 i = 0
-        while @i < 16
-            call TemporalTypedVectorByteSet(@output, @i + 4, TemporalAuthorityReadByte(@sessionBytes, @i))
-            ++i
-        end
-        call TemporalTypedVectorByteSet(@output, 20, @mode)
-        t_uint64 offset = 21
-        offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, @basisOrdinal)
-        offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, @targetOrdinal)
-        i = 0
-        while @i < 32
-            call TemporalTypedVectorByteSet(@output, @offset + @i, (ShaWordGet(@scratch, @i / 4) >>> ((3 - (@i % 4)) * 8)) & 255)
-            ++i
-        end
-        offset = @offset + 32
-        t_uint64 body = TemporalTypedVectorDeltaBodyEncode(@basis, @basisExtent, @basisCount, @target, @targetExtent, @targetCount, @mode, @output + @offset, @size - @offset)
-        if @body != @size - @offset
-            return 0
-        end
-        return @size
+        t_uint64 size = TemporalTypedVectorDeltaFrameSize(@basis, @basisExtent, @basisCount, @target, @targetExtent, @targetCount, @mode, @basisOrdinal, @targetOrdinal);
+        if @size == 0 || @size > @capacity || !TemporalTypedVectorDeltaWorkValid(@basis, @basisExtent, @basisCount, @sessionBytes, @staging, @stagingExtent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        if !TemporalTypedVectorByteDisjoint(@output, @capacity, @basis, @basisExtent * 8) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @target, @targetExtent * 8) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @sessionBytes, 16) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @staging, @stagingExtent) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @scratch, @scratchExtent) || !TemporalTypedVectorByteDisjoint(@target, @targetExtent * 8, @staging, @stagingExtent) || !TemporalTypedVectorByteDisjoint(@target, @targetExtent * 8, @scratch, @scratchExtent);
+            return 0;
+        end;
+        if !TemporalTypedVectorDeltaHashBasis(@basis, @basisExtent, @basisCount, @sessionBytes, @staging, @stagingExtent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        call TemporalTypedVectorByteSet(@output, 0, 85);
+        call TemporalTypedVectorByteSet(@output, 1, 86);
+        call TemporalTypedVectorByteSet(@output, 2, 68);
+        call TemporalTypedVectorByteSet(@output, 3, 48);
+        t_uint64 i = 0;
+        while @i < 16;
+            call TemporalTypedVectorByteSet(@output, @i + 4, TemporalAuthorityReadByte(@sessionBytes, @i));
+            ++i;
+        end;
+        call TemporalTypedVectorByteSet(@output, 20, @mode);
+        t_uint64 offset = 21;
+        offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, @basisOrdinal);
+        offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, @targetOrdinal);
+        i = 0;
+        while @i < 32;
+            call TemporalTypedVectorByteSet(@output, @offset + @i, (ShaWordGet(@scratch, @i / 4) >>> ((3 - (@i % 4)) * 8)) & 255);
+            ++i;
+        end;
+        offset = @offset + 32;
+        t_uint64 body = TemporalTypedVectorDeltaBodyEncode(@basis, @basisExtent, @basisCount, @target, @targetExtent, @targetCount, @mode, @output + @offset, @size - @offset);
+        if @body != @size - @offset;
+            return 0;
+        end;
+        return @size;
     }
 
     // Return the body offset after checking identity and exact basis
     // digest. No guest vector output is written by this operation.
     func TemporalTypedVectorDeltaFrameBody(t_uint64 bytes,t_uint64 length,t_uint64 basis,t_uint64 basisExtent,t_uint64 basisCount,t_uint64 mode,t_uint64 basisOrdinal,t_uint64 targetOrdinal,t_uint64 sessionBytes,t_uint64 staging,t_uint64 stagingExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
     {
-        if @length < 56 || @mode > 1 || @targetOrdinal <= @basisOrdinal || !TemporalTypedVectorByteExtent(@bytes, @length) || !TemporalTypedVectorDeltaWorkValid(@basis, @basisExtent, @basisCount, @sessionBytes, @staging, @stagingExtent, @scratch, @scratchExtent)
-            return 0
-        end
-        if !TemporalTypedVectorByteDisjoint(@bytes, @length, @staging, @stagingExtent) || !TemporalTypedVectorByteDisjoint(@bytes, @length, @scratch, @scratchExtent)
-            return 0
-        end
-        if TemporalAuthorityReadByte(@bytes, 0) != 85 || TemporalAuthorityReadByte(@bytes, 1) != 86 || TemporalAuthorityReadByte(@bytes, 2) != 68 || TemporalAuthorityReadByte(@bytes, 3) != 48 || TemporalAuthorityReadByte(@bytes, 20) != @mode
-            return 0
-        end
-        t_uint64 i = 0
-        while @i < 16
-            if TemporalAuthorityReadByte(@bytes, @i + 4) != TemporalAuthorityReadByte(@sessionBytes, @i)
-                return 0
-            end
-            ++i
-        end
-        t_uint64 offset = 21
-        t_uint64 size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset)
-        if @size == 0 || TemporalTypedVectorVarValue(@bytes, @offset, @size) != @basisOrdinal
-            return 0
-        end
-        offset = @offset + @size
-        size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset)
-        if @size == 0 || TemporalTypedVectorVarValue(@bytes, @offset, @size) != @targetOrdinal
-            return 0
-        end
-        offset = @offset + @size
-        if @length - @offset < 33 || !TemporalTypedVectorDeltaHashBasis(@basis, @basisExtent, @basisCount, @sessionBytes, @staging, @stagingExtent, @scratch, @scratchExtent)
-            return 0
-        end
-        if !ShaMatches(@scratch, @bytes + @offset)
-            return 0
-        end
-        return @offset + 32
+        if @length < 56 || @mode > 1 || @targetOrdinal <= @basisOrdinal || !TemporalTypedVectorByteExtent(@bytes, @length) || !TemporalTypedVectorDeltaWorkValid(@basis, @basisExtent, @basisCount, @sessionBytes, @staging, @stagingExtent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        if !TemporalTypedVectorByteDisjoint(@bytes, @length, @staging, @stagingExtent) || !TemporalTypedVectorByteDisjoint(@bytes, @length, @scratch, @scratchExtent);
+            return 0;
+        end;
+        if TemporalAuthorityReadByte(@bytes, 0) != 85 || TemporalAuthorityReadByte(@bytes, 1) != 86 || TemporalAuthorityReadByte(@bytes, 2) != 68 || TemporalAuthorityReadByte(@bytes, 3) != 48 || TemporalAuthorityReadByte(@bytes, 20) != @mode;
+            return 0;
+        end;
+        t_uint64 i = 0;
+        while @i < 16;
+            if TemporalAuthorityReadByte(@bytes, @i + 4) != TemporalAuthorityReadByte(@sessionBytes, @i);
+                return 0;
+            end;
+            ++i;
+        end;
+        t_uint64 offset = 21;
+        t_uint64 size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset);
+        if @size == 0 || TemporalTypedVectorVarValue(@bytes, @offset, @size) != @basisOrdinal;
+            return 0;
+        end;
+        offset = @offset + @size;
+        size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset);
+        if @size == 0 || TemporalTypedVectorVarValue(@bytes, @offset, @size) != @targetOrdinal;
+            return 0;
+        end;
+        offset = @offset + @size;
+        if @length - @offset < 33 || !TemporalTypedVectorDeltaHashBasis(@basis, @basisExtent, @basisCount, @sessionBytes, @staging, @stagingExtent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        if !ShaMatches(@scratch, @bytes + @offset);
+            return 0;
+        end;
+        return @offset + 32;
     }
 
     func TemporalTypedVectorDeltaFrameReadSize(t_uint64 bytes,t_uint64 length,t_uint64 basis,t_uint64 basisExtent,t_uint64 basisCount,t_uint64 mode,t_uint64 basisOrdinal,t_uint64 targetOrdinal,t_uint64 sessionBytes,t_uint64 staging,t_uint64 stagingExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
     {
-        t_uint64 offset = TemporalTypedVectorDeltaFrameBody(@bytes, @length, @basis, @basisExtent, @basisCount, @mode, @basisOrdinal, @targetOrdinal, @sessionBytes, @staging, @stagingExtent, @scratch, @scratchExtent)
-        if @offset == 0
-            return 0
-        end
-        return TemporalTypedVectorDeltaBodyReadSize(@bytes + @offset, @length - @offset, @basis, @basisExtent, @basisCount, @mode)
+        t_uint64 offset = TemporalTypedVectorDeltaFrameBody(@bytes, @length, @basis, @basisExtent, @basisCount, @mode, @basisOrdinal, @targetOrdinal, @sessionBytes, @staging, @stagingExtent, @scratch, @scratchExtent);
+        if @offset == 0;
+            return 0;
+        end;
+        return TemporalTypedVectorDeltaBodyReadSize(@bytes + @offset, @length - @offset, @basis, @basisExtent, @basisCount, @mode);
     }
 
     func TemporalTypedVectorDeltaFrameDecode(t_uint64 bytes,t_uint64 length,t_uint64 basis,t_uint64 basisExtent,t_uint64 basisCount,t_uint64 mode,t_uint64 basisOrdinal,t_uint64 targetOrdinal,t_uint64 sessionBytes,t_uint64 staging,t_uint64 stagingExtent,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 output,t_uint64 extent) -> t_uint64
     {
-        if !TemporalTypedVectorExtent(@output, @extent) || !TemporalTypedVectorExtent(@basis, @basisExtent) || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @bytes, @length) || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @basis, @basisExtent * 8) || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @sessionBytes, 16) || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @staging, @stagingExtent) || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @scratch, @scratchExtent)
-            return 0
-        end
-        t_uint64 offset = TemporalTypedVectorDeltaFrameBody(@bytes, @length, @basis, @basisExtent, @basisCount, @mode, @basisOrdinal, @targetOrdinal, @sessionBytes, @staging, @stagingExtent, @scratch, @scratchExtent)
-        if @offset == 0
-            return 0
-        end
-        return TemporalTypedVectorDeltaBodyDecode(@bytes + @offset, @length - @offset, @basis, @basisExtent, @basisCount, @mode, @output, @extent)
+        if !TemporalTypedVectorExtent(@output, @extent) || !TemporalTypedVectorExtent(@basis, @basisExtent) || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @bytes, @length) || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @basis, @basisExtent * 8) || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @sessionBytes, 16) || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @staging, @stagingExtent) || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @scratch, @scratchExtent);
+            return 0;
+        end;
+        t_uint64 offset = TemporalTypedVectorDeltaFrameBody(@bytes, @length, @basis, @basisExtent, @basisCount, @mode, @basisOrdinal, @targetOrdinal, @sessionBytes, @staging, @stagingExtent, @scratch, @scratchExtent);
+        if @offset == 0;
+            return 0;
+        end;
+        return TemporalTypedVectorDeltaBodyDecode(@bytes + @offset, @length - @offset, @basis, @basisExtent, @basisCount, @mode, @output, @extent);
     }
 }
