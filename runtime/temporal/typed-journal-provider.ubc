@@ -206,4 +206,76 @@ module (name:"temporal_typed_journal_provider",version:"0.1",author:"Ubytec")
         end
         return TemporalTypedMediumPagedAcknowledge(@control, @extent, @ordinal)
     }
+    // Public virtual window: separate from the materialized/secret
+    // provider routes. Only the trusted pending continuation can supply
+    // the descriptor. A receipt is content identity, not authentication.
+    func TemporalTypedJournalProviderVirtualPending(t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if @extent != 20 || !TemporalTypedVectorExtent(@control, 20) || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 6 || TemporalCellGet(@control, 19) != 0
+            return 0
+        end
+        t_uint64 descriptor = TemporalCellGet(@control, 17)
+        if !TemporalTypedJournalDisjoint(@control, 20, @descriptor, 8) || !TemporalTypedMediumVirtualValid(@descriptor, 8)
+            return 0
+        end
+        return TemporalCellGet(@descriptor, 2) == TemporalCellGet(@control, 18) && TemporalCellGet(@descriptor, 1) + TemporalCellGet(@descriptor, 2) == TemporalCellGet(@control, 1)
+    }
+
+    // Canonical 112-byte sealed segment, independent of logical length.
+    // Request/receipt layout and trusted durability contract are unchanged.
+    func TemporalTypedJournalProviderVirtualPrepare(t_uint64 control,t_uint64 controlExtent,t_uint64 segment,t_uint64 extent,t_uint64 request,t_uint64 requestExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        if !TemporalTypedJournalProviderVirtualPending(@control, @controlExtent) || @extent != 14 || @requestExtent != 12 || @scratchExtent != 352 || !TemporalTypedVectorExtent(@segment, 14) || !TemporalTypedVectorExtent(@request, 12) || !TemporalTypedVectorExtent(@scratch, 44)
+            return 0
+        end
+        t_uint64 descriptor = TemporalCellGet(@control, 17)
+        if !TemporalTypedJournalDisjoint(@segment, 14, @control, 20) || !TemporalTypedJournalDisjoint(@segment, 14, @descriptor, 8) || !TemporalTypedJournalDisjoint(@request, 12, @control, 20) || !TemporalTypedJournalDisjoint(@request, 12, @descriptor, 8) || !TemporalTypedJournalDisjoint(@request, 12, @segment, 14) || !TemporalTypedJournalDisjoint(@scratch, 44, @control, 20) || !TemporalTypedJournalDisjoint(@scratch, 44, @descriptor, 8) || !TemporalTypedJournalDisjoint(@scratch, 44, @segment, 14) || !TemporalTypedJournalDisjoint(@scratch, 44, @request, 12)
+            return 0
+        end
+        if !TemporalTypedJournalVirtualSegmentBuild(@descriptor, 8, @segment, 14) || !Sha256(@segment, 112, @scratch, 352)
+            return 0
+        end
+        call TemporalCellSet(@request, 1, TemporalCellGet(@segment, 2))
+        call TemporalCellSet(@request, 2, TemporalCellGet(@control, 1))
+        call TemporalCellSet(@request, 3, 14)
+        t_uint64 i = 0
+        while @i < 8
+            call TemporalCellSet(@request, 4 + @i, ShaWordGet(@scratch, @i))
+            ++i
+        end
+        call TemporalCellSet(@request, 0, 1)
+        return 1
+    }
+
+    // Independently admitted durable receipt, checked against a fresh
+    // reconstruction of the pending descriptor before resuming execution.
+    func TemporalTypedJournalProviderVirtualAcknowledge(t_uint64 control,t_uint64 controlExtent,t_uint64 segment,t_uint64 extent,t_uint64 request,t_uint64 requestExtent,t_uint64 receipt,t_uint64 receiptExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        if !TemporalTypedJournalProviderVirtualPending(@control, @controlExtent) || @extent != 14 || @requestExtent != 12 || @receiptExtent != 12 || @scratchExtent != 352 || !TemporalTypedVectorExtent(@request, 12) || !TemporalTypedVectorExtent(@receipt, 12) || TemporalCellGet(@request, 0) != 1 || TemporalCellGet(@receipt, 0) != 2
+            return 0
+        end
+        t_uint64 descriptor = TemporalCellGet(@control, 17)
+        if !TemporalTypedJournalDisjoint(@receipt, 12, @control, 20) || !TemporalTypedJournalDisjoint(@receipt, 12, @descriptor, 8) || !TemporalTypedJournalDisjoint(@receipt, 12, @segment, 14) || !TemporalTypedJournalDisjoint(@receipt, 12, @request, 12) || !TemporalTypedJournalDisjoint(@receipt, 12, @scratch, 44)
+            return 0
+        end
+        t_uint64 i = 1
+        while @i < 12
+            if TemporalCellGet(@request, @i) != TemporalCellGet(@receipt, @i)
+                return 0
+            end
+            ++i
+        end
+        if !TemporalTypedJournalProviderVirtualPrepare(@control, @controlExtent, @segment, @extent, @request, @requestExtent, @scratch, @scratchExtent)
+            return 0
+        end
+        i = 1
+        while @i < 12
+            if TemporalCellGet(@request, @i) != TemporalCellGet(@receipt, @i)
+                return 0
+            end
+            ++i
+        end
+        return TemporalTypedMediumVirtualAcknowledge(@control, @controlExtent, TemporalCellGet(@receipt, 2))
+    }
+
 }

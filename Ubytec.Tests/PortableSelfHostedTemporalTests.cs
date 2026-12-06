@@ -4921,7 +4921,47 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(0L, Row(turns));
             Assert.Equal(0L, Invoke("TemporalTypedMediumVirtualRow", Address(descriptor),
                 "8", "0", Address(descriptor), "39"));
-            Assert.Equal(1L, VirtualAck(67));
+            // Persist the descriptor itself, then reload at a distinct
+            // address and use the ordinary catalog and historical reader.
+            nint segment = Alloc(14), relocated = Alloc(14), request = Alloc(12),
+                durable = Alloc(12), providerScratch = Alloc(44), catalog = Alloc(9), range = Alloc(3);
+            long ProviderPrepare() => Invoke("TemporalTypedJournalProviderVirtualPrepare", Address(control), "20",
+                Address(segment), "14", Address(request), "12", Address(providerScratch), "352");
+            long ProviderAck() => Invoke("TemporalTypedJournalProviderVirtualAcknowledge", Address(control), "20",
+                Address(segment), "14", Address(request), "12", Address(durable), "12", Address(providerScratch), "352");
+            Assert.Equal(1L, ProviderPrepare());
+            var persisted = new long[14]; Marshal.Copy(segment, persisted, 0, 14);
+            Marshal.Copy(persisted, 0, relocated, 14);
+            Assert.Equal(3L, persisted[0]);
+            Assert.Equal(64L, persisted[3]);
+            Assert.Equal(1L, Invoke("TemporalTypedJournalSegmentValidate", Address(relocated), "14"));
+            Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogInit", Address(catalog), "9", "39", "4"));
+            Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogAppend", Address(catalog), "9", Address(relocated), "14"));
+            Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogSeal", Address(catalog), "9"));
+            Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogFind", Address(catalog), "9", "67", Address(range), "3"));
+            Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogMatch", Address(range), Address(relocated), "14", "39"));
+            for (int i = turns - 1; i >= 0; i--)
+            {
+                Assert.Equal(39L, Invoke("TemporalTypedJournalSegmentRead", Address(relocated), "14",
+                    (4 + i).ToString(), Address(reconstructed), "39"));
+                Marshal.Copy(reconstructed, rebuilt, 0, 39);
+                Assert.Equal(scalarRows.Skip(i * 39).Take(39), rebuilt);
+            }
+            Marshal.WriteInt64(relocated, 3 * 8, 63L);
+            Assert.Equal(0L, Invoke("TemporalTypedJournalSegmentValidate", Address(relocated), "14"));
+            Assert.Equal(0L, Invoke("TemporalTypedJournalSegmentRead", Address(relocated), "14", "4", Address(reconstructed), "39"));
+            var evidence = new long[12]; Marshal.Copy(request, evidence, 0, 12);
+            evidence[0] = 2; Marshal.Copy(evidence, 0, durable, 12);
+            Marshal.WriteInt64(durable, 4 * 8, evidence[4] ^ 1);
+            Assert.Equal(0L, ProviderAck());
+            Marshal.Copy(evidence, 0, durable, 12);
+            // Structurally valid descriptor mutation must not resume.
+            long originalPc = Marshal.ReadInt64(descriptor, 5 * 8);
+            Marshal.WriteInt64(descriptor, 5 * 8, originalPc + 1);
+            Assert.Equal(0L, ProviderAck());
+            Marshal.WriteInt64(descriptor, 5 * 8, originalPc);
+            Assert.Equal(1L, ProviderPrepare());
+            Assert.Equal(1L, ProviderAck());
             Assert.Equal(0L, VirtualAck(67));
             Assert.Equal(scalarBits[^1], ReadStack());
             var virtualState = new long[11]; var virtualControl = new long[20]; var virtualFrames = new long[13];
