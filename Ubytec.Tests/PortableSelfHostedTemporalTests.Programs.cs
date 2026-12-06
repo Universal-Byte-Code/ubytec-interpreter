@@ -65,7 +65,20 @@ public sealed partial class PortableSelfHostedTemporalTests
             // The common-medium scheduler requires an admitted medium.
             // No program instruction can access this unused resource.
             var medium = new PortableTypedProcessMedium("M", [new("Unused", 0)], []);
-            var plan = original with { Topology = original.Topology! with { Media = [medium] } };
+            // ProcessSource resolves process_Root via a synthetic export
+            // and retains that export in the managed module. The native
+            // closed-batch wire contract requires zero imports/exports:
+            // root selection comes exclusively from the admitted topology.
+            Assert.Empty(original.Imports ?? []);
+            var processExport = Assert.Single(original.Exports ?? []);
+            Assert.Equal("process_Root", processExport.Symbol);
+            Assert.Equal(batch.Entries[0], processExport.Function);
+            Assert.Equal(processExport.Function, Assert.Single(original.Topology!.Processes).Function);
+            var plan = original with
+            {
+                Exports = [],
+                Topology = original.Topology! with { Media = [medium] }
+            };
             byte[] bytes = PortableTypedBinary.EncodePayload(plan);
             byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
             ulong expected = GeneralProgramOracle(workload, pairs);
@@ -155,7 +168,23 @@ public sealed partial class PortableSelfHostedTemporalTests
                     Check("SHA256", Probe("Sha256", Addr(input), (ulong)bytes.Length, Addr(hashScratch), 352));
                     Check("digest", Probe("ShaMatches", Addr(hashScratch), Addr(digest)));
                     ulong[] readArgs = [.. admit.AsSpan(0, 2).ToArray(), .. admit.AsSpan(5, 30).ToArray()];
-                    Check("wire", Probe("TemporalTypedReadMediumBatchCore", readArgs));
+                    if (Probe("TemporalTypedReadMediumBatchCore", readArgs) != 1)
+                    {
+                        ulong trailer = Probe("TemporalTypedReadBatchRootsCore", Addr(input), (ulong)bytes.Length,
+                            Addr(types), 256, Addr(functions), 128, Addr(topology), 16, 2);
+                        Assert.True(trailer != 0, $"{workload}/{pairs}: wire prefix/function/root directory rejected");
+                        ulong tail = Probe("TemporalTypedReadMediumTrailer", Addr(input), (ulong)bytes.Length,
+                            trailer, Read(topology, 0), Addr(header), Addr(names), 2304, Addr(locations), 32,
+                            Addr(grants), 0, Addr(authorities), 0, Addr(relations), 0, Addr(designations), 0,
+                            Addr(trusted), (ulong)binding.Length);
+                        Assert.True(tail != 0, $"{workload}/{pairs}: wire medium trailer rejected at {trailer}");
+                        Check("wire static medium", Probe("TemporalTypedMediumInit", Addr(table), 11,
+                            Read(topology, 0), Read(header, 0), Addr(locations), Read(header, 1), 32,
+                            Addr(grants), Read(header, 2), 0));
+                        Check("wire dynamic medium", Probe("TemporalTypedDynamicInit", Addr(dynamicTable), 20,
+                            Addr(table), 1, Addr(authorities), Read(header, 3), 0, 1));
+                        throw new InvalidOperationException($"{workload}/{pairs}: wire subprobes passed but combined admission rejected");
+                    }
                     Check("sites", Probe("TemporalTypedBuildSites", Addr(input), (ulong)bytes.Length,
                         Addr(types), Addr(functions), Addr(sites), (ulong)siteCells));
                     Check("relations", Probe("TemporalTypedVerifyMediumRelations", Addr(input), (ulong)bytes.Length,
@@ -359,7 +388,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                     end
                     return @checksum
                 }
-                func SortBlock(t_uint64 input) -> t_uint64
+                func SortBlock(t_uint64 blockIndex) -> t_uint64
                 {
                     t_uint64 seed 0
                     t_uint64 packed 0
@@ -368,7 +397,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                     t_uint64 j 0
                     t_uint64 a 0
                     t_uint64 b 0
-                    seed = 123UL + @input * 31UL
+                    seed = 123UL + @blockIndex * 31UL
                     place = 1UL
                     while @j < 8UL
                         seed = (@seed * 17UL + 13UL) & 255UL
