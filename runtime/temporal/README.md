@@ -963,3 +963,23 @@ and recovery. The explicit owner has a fixed root capacity and
 866-cell overhead. Tests exercise cross-context causal edges, historical
 queries, rejected events, pending-window preservation and reset.
 CI pending.
+
+## SH-C2d4c: compact immutable local tick overlays
+
+The opt-in compact medium owner distinguishes its layout from the
+eager root directory. Each ordinal stores a base root, local dimension
+and local tick (three cells). The next local tick borrows the previous
+base and subsumes the previous local overlay without arena allocation.
+Remote predecessor bases are joined first, then only missing remote
+ticks are deduplicated and packed as one leaf. A four-row residual can
+use the owner topology memo; no fallible operation follows successful
+memo publication. Failed projection restores provisional arena usage.
+Point queries and meet retain exact overlay semantics and use the
+adaptive shared profile for base-only dimensions. The pending-window
+adapter still does not acknowledge the journal. Compact projection
+returns the ordinal, not a hierarchy handle. The regression checks
+128 local ticks with no arena growth, remote sealing, redundant edges,
+historical queries, rejection and owner reset. Directory cost increases
+from one to three cells per ordinal; this is a bounded local-overlay
+profile, not general active multi-lattice coalescence or automatic
+scheduler/journal integration. CI pending.

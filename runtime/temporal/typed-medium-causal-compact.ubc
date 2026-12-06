@@ -1,0 +1,235 @@
+module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec")
+{
+    // Same owner prefix, distinct capacity marker. Each immutable
+    // ordinal binding stores base root, local dimension and local tick.
+    // The local overlay is not a hierarchy root. The eager profile
+    // rejects this owner; do not exchange their private handles.
+    func TemporalTypedMediumCausalCompactInit(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 capacity,t_uint64 threshold) -> t_uint64
+    {
+        if @ownerExtent < 866 || @capacity == 0 || @capacity > (@ownerExtent - 866) / 3
+            return 0
+        end
+        if !TemporalTypedMediumCausalOwnerInit(@owner, @ownerExtent, @arena, @extent, @capacity, @threshold)
+            return 0
+        end
+        call TemporalCellSet(@owner, 3, @capacity | 0x8000_0000_0000_0000)
+        return 1
+    }
+
+    func TemporalTypedMediumCausalCompactCapacity(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 marked 0 t_uint64 capacity 0
+        }
+        if @ownerExtent < 866 || !TemporalTypedVectorExtent(@owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @arena, @extent) || TemporalTypedCausalHierarchyUsed(@arena, @extent) == 0
+            return 0
+        end
+        marked = TemporalCellGet(@owner, 3)
+        capacity = @marked & 0x7FFF_FFFF_FFFF_FFFF
+        if @marked == @capacity || @capacity == 0 || @capacity > (@ownerExtent - 866) / 3 || TemporalCellGet(@owner, 2) > @capacity || TemporalCellGet(@owner, 0) != @arena || TemporalCellGet(@owner, 1) != @extent
+            return 0
+        end
+        return @capacity
+    }
+
+    func TemporalTypedMediumCausalCompactBinding(t_uint64 owner,t_uint64 ordinal) -> t_uint64
+    {
+        return TemporalCellAddress(@owner, 866 + (@ordinal - 1) * 3)
+    }
+
+    // Private admitted historical binding. Counter is the exact max
+    // of the immutable base and the occurrence-local singleton.
+    func TemporalTypedMediumCausalCompactCounterCore(t_uint64 owner,t_uint64 arena,t_uint64 extent,t_uint64 ordinal,t_uint64 dimension,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 binding 0 t_uint64 known 0 t_uint64 tickValue 0
+        }
+        if @ordinal == 0
+            return 0
+        end
+        binding = TemporalTypedMediumCausalCompactBinding(@owner, @ordinal)
+        known = TemporalTypedCausalHierarchyCounter(@arena, @extent, TemporalCellGet(@binding, 0), @dimension, @scratch, @scratchExtent)
+        if TemporalCellGet(@binding, 1) == @dimension
+            tickValue = TemporalCellGet(@binding, 2)
+            if @tickValue > @known
+                return @tickValue
+            end
+        end
+        return @known
+    }
+
+    // Project the next authenticated resolved row. The previous local
+    // tick is subsumed by this event's tick, so its base is borrowed.
+    // Merge remote bases first, then pack only residual remote ticks.
+    // The final append is the only operation allowed to publish memo
+    // entries; all rejection checks precede it. Return ordinal on success.
+    func TemporalTypedMediumCausalCompactProject(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 row,t_uint64 rowExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 capacity 0 t_uint64 ordinal 0 t_uint64 context 0 t_uint64 sequence 0
+            t_uint64 prior 0 t_uint64 root 0 t_uint64 binding 0 t_uint64 edge 0
+            t_uint64 i 0 t_uint64 j 0 t_uint64 used 0 t_uint64 merged 0
+            t_uint64 rows 0 t_uint64 workExtent 0 t_uint64 count 0
+            t_uint64 dimension 0 t_uint64 tickValue 0 t_uint64 known 0
+        }
+        capacity = TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent)
+        if @capacity == 0 || @rowExtent != 39 || !TemporalTypedVectorExtent(@row, @rowExtent) || @scratchExtent < 81 || !TemporalTypedVectorExtent(@scratch, @scratchExtent)
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @row, @rowExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @row, @rowExtent) || !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@row, @rowExtent, @scratch, @scratchExtent)
+            return 0
+        end
+        ordinal = TemporalCellGet(@row, 4)
+        context = TemporalCellGet(@row, 1)
+        sequence = TemporalCellGet(@row, 2)
+        prior = TemporalCellGet(@row, 13)
+        if TemporalCellGet(@owner, 2) >= @capacity || @ordinal != TemporalCellGet(@owner, 2) + 1 || @context == 0 || @sequence == 0 || TemporalCellGet(@row, 3) == 0 || (@sequence == 1 && @prior != 0) || (@sequence != 1 && @prior == 0)
+            return 0
+        end
+        while @i < 5
+            edge = TemporalTypedMediumVectorEdge(@row, @i)
+            if @edge >= @ordinal
+                return 0
+            end
+            ++i
+        end
+        if @prior != 0
+            binding = TemporalTypedMediumCausalCompactBinding(@owner, @prior)
+            if TemporalCellGet(@binding, 1) != @context || TemporalCellGet(@binding, 2) != @sequence - 1
+                return 0
+            end
+            root = TemporalCellGet(@binding, 0)
+        end
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
+        workExtent = @scratchExtent - 16
+        rows = TemporalCellAddress(@scratch, @workExtent)
+        i = 1
+        while @i < 5
+            edge = TemporalTypedMediumVectorEdge(@row, @i)
+            if @edge != 0 && @edge != @prior
+                binding = TemporalTypedMediumCausalCompactBinding(@owner, @edge)
+                merged = TemporalTypedCausalHierarchyJoin(@arena, @extent, @root, TemporalCellGet(@binding, 0), @scratch, @workExtent)
+                if @merged == 0
+                    call TemporalCellSet(@arena, 1, @used)
+                    return 0
+                end
+                root = @merged - 1
+            end
+            ++i
+        end
+        if TemporalTypedCausalHierarchyCounter(@arena, @extent, @root, @context, @scratch, @workExtent) > @sequence - 1
+            call TemporalCellSet(@arena, 1, @used)
+            return 0
+        end
+        i = 1
+        while @i < 5
+            edge = TemporalTypedMediumVectorEdge(@row, @i)
+            if @edge != 0 && @edge != @prior
+                binding = TemporalTypedMediumCausalCompactBinding(@owner, @edge)
+                dimension = TemporalCellGet(@binding, 1)
+                tickValue = TemporalCellGet(@binding, 2)
+                if @dimension == @context
+                    if @tickValue > @sequence - 1
+                        call TemporalCellSet(@arena, 1, @used)
+                        return 0
+                    end
+                else
+                    known = TemporalTypedCausalHierarchyCounter(@arena, @extent, @root, @dimension, @scratch, @workExtent)
+                    if @tickValue > @known
+                        j = 0
+                        while @j < @count && TemporalCellGet(@rows, @j * 4) != @dimension
+                            ++j
+                        end
+                        if @j == @count
+                            call TemporalCellSet(@rows, @j * 4, @dimension)
+                            call TemporalCellSet(@rows, @j * 4 + 1, @dimension)
+                            call TemporalCellSet(@rows, @j * 4 + 2, 1)
+                            call TemporalCellSet(@rows, @j * 4 + 3, @tickValue)
+                            ++count
+                        else
+                            if @tickValue > TemporalCellGet(@rows, @j * 4 + 3)
+                                call TemporalCellSet(@rows, @j * 4 + 3, @tickValue)
+                            end
+                        end
+                    end
+                end
+            end
+            ++i
+        end
+        if @count != 0
+            root = TemporalTypedCausalTopologyMemoAppend(@arena, @extent, @root, @rows, 16, @count, TemporalCellAddress(@owner, 4), 34, @scratch, @workExtent)
+            if @root == 0
+                call TemporalCellSet(@arena, 1, @used)
+                return 0
+            end
+        end
+        binding = TemporalTypedMediumCausalCompactBinding(@owner, @ordinal)
+        call TemporalCellSet(@binding, 0, @root)
+        call TemporalCellSet(@binding, 1, @context)
+        call TemporalCellSet(@binding, 2, @sequence)
+        call TemporalCellSet(@owner, 2, @ordinal)
+        return @ordinal
+    }
+
+    func TemporalTypedMediumCausalCompactCounter(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 ordinal,t_uint64 dimension,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        if !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent) || @ordinal > TemporalCellGet(@owner, 2) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent)
+            return 0
+        end
+        return TemporalTypedMediumCausalCompactCounterCore(@owner, @arena, @extent, @ordinal, @dimension, @scratch, @scratchExtent)
+    }
+
+    func TemporalTypedMediumCausalCompactMeet(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 lhs,t_uint64 rhs,t_uint64 dimension,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 leftBinding 0 t_uint64 rightBinding 0 t_uint64 value 0 t_uint64 other 0
+        }
+        if !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent) || @lhs > TemporalCellGet(@owner, 2) || @rhs > TemporalCellGet(@owner, 2) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@owner, @ownerExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent)
+            return 0
+        end
+        if @lhs == 0 || @rhs == 0
+            return 0
+        end
+        leftBinding = TemporalTypedMediumCausalCompactBinding(@owner, @lhs)
+        rightBinding = TemporalTypedMediumCausalCompactBinding(@owner, @rhs)
+        if TemporalCellGet(@leftBinding, 1) != @dimension && TemporalCellGet(@rightBinding, 1) != @dimension
+            return TemporalTypedCausalTopologyMeetAdaptiveSharedCounter(@arena, @extent, TemporalCellGet(@leftBinding, 0), TemporalCellGet(@rightBinding, 0), @dimension, TemporalCellAddress(@owner, 771), 95, @scratch, @scratchExtent, TemporalCellAddress(@owner, 38), 733)
+        end
+        value = TemporalTypedMediumCausalCompactCounterCore(@owner, @arena, @extent, @lhs, @dimension, @scratch, @scratchExtent)
+        other = TemporalTypedMediumCausalCompactCounterCore(@owner, @arena, @extent, @rhs, @dimension, @scratch, @scratchExtent)
+        if @value < @other
+            return @value
+        end
+        return @other
+    }
+
+    func TemporalTypedMediumPagedCausalCompact(t_uint64 control,t_uint64 controlExtent,t_uint64 index,t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 count 0 t_uint64 last 0 t_uint64 window 0 t_uint64 row 0
+        }
+        if @controlExtent != 20 || !TemporalTypedVectorExtent(@control, 20) || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 5
+            return 0
+        end
+        count = TemporalCellGet(@control, 18)
+        last = TemporalCellGet(@control, 1)
+        window = TemporalCellGet(@control, 17)
+        if @count == 0 || @count > 128 || @index >= @count || @count > @last || !TemporalTypedVectorExtent(@window, @count * 39)
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@control, 20, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@control, 20, @arena, @extent) || !TemporalTypedJournalDisjoint(@control, 20, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @arena, @extent) || !TemporalTypedJournalDisjoint(@window, @count * 39, @scratch, @scratchExtent)
+            return 0
+        end
+        row = TemporalTypedMediumEvent(@window, @index)
+        if TemporalCellGet(@row, 4) != @last - @count + 1 + @index
+            return 0
+        end
+        return TemporalTypedMediumCausalCompactProject(@owner, @ownerExtent, @arena, @extent, @row, 39, @scratch, @scratchExtent)
+    }
+
+}
