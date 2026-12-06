@@ -212,4 +212,179 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@bindings, 0, 1);
         return 1;
     }
+
+    // A separate proof directory contains four cells per module: site
+    // directory/extent and effect table/extent. All extents are in cells.
+    // The local flow/provenance scratch is reused, never shared concurrently.
+    func TemporalTypedModuleProofRow(t_uint64 proofs,t_uint64 index) -> t_uint64 => TemporalCellAddress(@proofs, @index * 4);
+
+    // Wire access bits 1/2 correspond to native effect bits 1/2.
+    // Return-origin membership is independently represented by bit 4.
+    func TemporalTypedModuleLimitMask(t_uint64 bytes,t_uint64 contract,t_uint64 argumentIndex) -> t_uint64
+    {
+        t_uint64 mask = TemporalAuthorityReadByte(@bytes, TemporalCellGet(@contract, 5) + @argumentIndex);
+        t_uint64 offset = TemporalCellGet(@contract, 6);
+        t_uint64 i = 0;
+        while @i < TemporalReadU32(@bytes, @offset);
+            if TemporalReadU32(@bytes, @offset + 4 + @i * 4) == @argumentIndex;
+                return @mask + 4;
+            end;
+            ++i;
+        end;
+        return @mask;
+    }
+
+    // Phase zero proves each consumer against its declared import limits.
+    // Phase one recomputes the least fixed point using actual bound provider
+    // effects, including recursive cycles across independently typed modules.
+    // No executable receipt or residence is created. The caller must not
+    // treat a successful structural binding marker alone as semantic proof.
+    func TemporalTypedProveModuleBindings(t_uint64 modules,t_uint64 moduleExtent,t_uint64 count,t_uint64 bindings,t_uint64 bindingExtent,t_uint64 registry,t_uint64 registrySize,t_uint64 proofs,t_uint64 proofExtent,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 workExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 phase 0 t_uint64 m 0 t_uint64 fn 0 t_uint64 i 0 t_uint64 j 0
+            t_uint64 caller 0 t_uint64 provider 0 t_uint64 sites 0 t_uint64 effects 0
+            t_uint64 targetEffects 0 t_uint64 functions 0 t_uint64 bytes 0 t_uint64 contracts 0
+            t_uint64 proofRow 0 t_uint64 row 0 t_uint64 contract 0 t_uint64 stub 0
+            t_uint64 target 0 t_uint64 arity 0 t_uint64 mask 0 t_uint64 limit 0
+            t_uint64 cost 0 t_uint64 budget 10_000_000 t_uint64 changed 0
+        }
+        if @proofs == 0 || @count == 0 || @count > 256 || @count > @proofExtent / 4 || @flow == 0 || @work == 0;
+            return 0;
+        end;
+        if !TemporalTypedResolveModuleBindings(@modules, @moduleExtent, @count, @bindings, @bindingExtent, @registry, @registrySize);
+            return 0;
+        end;
+        while @m < @count;
+            caller = TemporalTypedModuleLinkRow(@modules, @m);
+            proofRow = TemporalTypedModuleProofRow(@proofs, @m);
+            sites = TemporalCellGet(@proofRow, 0);
+            effects = TemporalCellGet(@proofRow, 2);
+            if @sites == 0 || @effects == 0;
+                return 0;
+            end;
+            if !TemporalTypedBuildSites(TemporalCellGet(@caller, 2), TemporalCellGet(@caller, 3), TemporalCellGet(@caller, 4), TemporalCellGet(@caller, 6), @sites, TemporalCellGet(@proofRow, 1));
+                return 0;
+            end;
+            ++m;
+        end;
+        while @phase < 2;
+            m = 0;
+            while @m < @count;
+                caller = TemporalTypedModuleLinkRow(@modules, @m);
+                proofRow = TemporalTypedModuleProofRow(@proofs, @m);
+                functions = TemporalCellGet(@caller, 6);
+                effects = TemporalCellGet(@proofRow, 2);
+                if !TemporalTypedEffectInit(@functions, @effects, TemporalCellGet(@proofRow, 3));
+                    return 0;
+                end;
+                if @phase == 0;
+                    contracts = TemporalCellGet(@caller, 8);
+                    bytes = TemporalCellGet(@caller, 2);
+                    i = 0;
+                    while @i < TemporalCellGet(@contracts, 1);
+                        contract = TemporalTypedModuleImportRow(@contracts, @i);
+                        stub = TemporalCellGet(@contract, 0);
+                        arity = TemporalCellGet(TemporalTypedFunctionRow(@functions, @stub), 0);
+                        j = 0;
+                        while @j < @arity;
+                            call TemporalTypedEffectAdd(@effects, @stub, @j, TemporalTypedModuleLimitMask(@bytes, @contract, @j));
+                            ++j;
+                        end;
+                        ++i;
+                    end;
+                end;
+                ++m;
+            end;
+            changed = 1;
+            while @changed != 0;
+                changed = 0;
+                m = 0;
+                while @m < @count;
+                    proofRow = TemporalTypedModuleProofRow(@proofs, @m);
+                    call TemporalCellSet(TemporalCellGet(@proofRow, 2), 1, 0);
+                    ++m;
+                end;
+                if @phase == 1;
+                    i = 0;
+                    while @i < TemporalCellGet(@bindings, 1);
+                        row = TemporalTypedModuleBindingRow(@bindings, @i);
+                        caller = TemporalTypedModuleLinkRow(@modules, TemporalCellGet(@row, 0));
+                        effects = TemporalCellGet(TemporalTypedModuleProofRow(@proofs, TemporalCellGet(@row, 0)), 2);
+                        targetEffects = TemporalCellGet(TemporalTypedModuleProofRow(@proofs, TemporalCellGet(@row, 2)), 2);
+                        stub = TemporalCellGet(@row, 1);
+                        target = TemporalCellGet(@row, 3);
+                        arity = TemporalCellGet(TemporalTypedFunctionRow(TemporalCellGet(@caller, 6), @stub), 0);
+                        if @arity + 1 > @budget;
+                            return 0;
+                        end;
+                        budget = @budget - @arity - 1;
+                        j = 0;
+                        while @j < @arity;
+                            call TemporalTypedEffectAdd(@effects, @stub, @j, TemporalTypedEffectGet(@targetEffects, @target, @j));
+                            ++j;
+                        end;
+                        ++i;
+                    end;
+                end;
+                m = 0;
+                while @m < @count;
+                    caller = TemporalTypedModuleLinkRow(@modules, @m);
+                    proofRow = TemporalTypedModuleProofRow(@proofs, @m);
+                    functions = TemporalCellGet(@caller, 6);
+                    effects = TemporalCellGet(@proofRow, 2);
+                    contracts = TemporalCellGet(@caller, 8);
+                    fn = 0;
+                    while @fn < TemporalCellGet(@functions, 0);
+                        if !TemporalTypedModuleStub(@contracts, TemporalCellGet(@contracts, 1), @fn);
+                            row = TemporalTypedFunctionRow(@functions, @fn);
+                            cost = (TemporalCellGet(@row, 4) + 1) * (65 + TemporalCellGet(@row, 1));
+                            if @cost > @budget;
+                                return 0;
+                            end;
+                            budget = @budget - @cost;
+                            if !TemporalTypedProvenanceFunction(TemporalCellGet(@caller, 2), TemporalCellGet(@caller, 3), TemporalCellGet(@caller, 4), @functions, TemporalCellGet(@proofRow, 0), @fn, @flow, @flowExtent, @work, @workExtent, @effects);
+                                return 0;
+                            end;
+                        end;
+                        ++fn;
+                    end;
+                    if TemporalCellGet(@effects, 1) != 0;
+                        changed = 1;
+                    end;
+                    ++m;
+                end;
+            end;
+            ++phase;
+        end;
+        // The resolved stub tables now contain the actual provider effects.
+        // Compare every boundary, including imports unreachable from entry.
+        m = 0;
+        while @m < @count;
+            caller = TemporalTypedModuleLinkRow(@modules, @m);
+            bytes = TemporalCellGet(@caller, 2);
+            functions = TemporalCellGet(@caller, 6);
+            contracts = TemporalCellGet(@caller, 8);
+            effects = TemporalCellGet(TemporalTypedModuleProofRow(@proofs, @m), 2);
+            i = 0;
+            while @i < TemporalCellGet(@contracts, 1);
+                contract = TemporalTypedModuleImportRow(@contracts, @i);
+                stub = TemporalCellGet(@contract, 0);
+                arity = TemporalCellGet(TemporalTypedFunctionRow(@functions, @stub), 0);
+                j = 0;
+                while @j < @arity;
+                    mask = TemporalTypedEffectGet(@effects, @stub, @j);
+                    limit = TemporalTypedModuleLimitMask(@bytes, @contract, @j);
+                    if (@mask & @limit) != @mask;
+                        return 0;
+                    end;
+                    ++j;
+                end;
+                ++i;
+            end;
+            ++m;
+        end;
+        return 1;
+    }
 }

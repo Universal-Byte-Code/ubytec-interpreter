@@ -35,7 +35,7 @@ public sealed partial class PortableSelfHostedTemporalTests
         var runtime = NativeRuntime.Value;
         int entry = runtime.AuthorityEntries["TemporalTypedResolveModuleBindings"];
         byte[] registry = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
-        void Case(string providerName, PortableTypedBinaryPlan supplied, bool expected, ulong extent = 6, bool reverse = false)
+        void Case(string providerName, PortableTypedBinaryPlan supplied, bool expected, ulong extent = 6, bool reverse = false, bool semantic = true)
         {
             var allocations = new List<nint>();
             nint Alloc(int cells)
@@ -56,6 +56,7 @@ public sealed partial class PortableSelfHostedTemporalTests
             try
             {
                 nint modules = Alloc(20), bindings = Alloc(7), trusted = Copy(registry);
+                nint proofs = Alloc(8), flow = Alloc(4096), work = Alloc(4096);
                 var inputs = new[] { (Name: "consumer", Plan: consumer), (Name: providerName, Plan: supplied) };
                 if (reverse) Array.Reverse(inputs);
                 for (int i = 0; i < inputs.Length; i++)
@@ -65,13 +66,24 @@ public sealed partial class PortableSelfHostedTemporalTests
                     ulong[] row = [Addr(Copy(name)), (ulong)name.Length, Addr(Copy(bytes)), (ulong)bytes.Length,
                         Addr(Alloc(64)), 64, Addr(Alloc(64)), 64, Addr(Alloc(64)), 64];
                     for (int j = 0; j < row.Length; j++) Write(modules, i * 10 + j, row[j]);
+                    ulong[] proofRow = [Addr(Alloc(128)), 128, Addr(Alloc(128)), 128];
+                    for (int j = 0; j < proofRow.Length; j++) Write(proofs, i * 4 + j, proofRow[j]);
                 }
                 Write(bindings, 6, 1234567);
                 ulong[] args = [Addr(modules), 20, 2, Addr(bindings), extent, Addr(trusted), (ulong)registry.Length];
                 Assert.Equal(expected ? 1UL : 0UL, runtime.Image.Invoke(entry, args.AsSpan()));
                 Assert.Equal(expected ? 1UL : 0UL, Read(bindings, 0));
                 Assert.Equal(1234567UL, Read(bindings, 6));
+                int prove = runtime.AuthorityEntries["TemporalTypedProveModuleBindings"];
+                ulong[] proofArgs = [.. args, Addr(proofs), 8, Addr(flow), 4096, Addr(work), 4096];
+                Assert.Equal(expected && semantic ? 1UL : 0UL, runtime.Image.Invoke(prove, proofArgs.AsSpan()));
                 if (!expected) return;
+                if (!semantic)
+                {
+                    Assert.Throws<InvalidDataException>(() => PortableTypedModuleLinker.Link(
+                        inputs.Select(x => new PortableLinkInput(x.Name, Image(x.Plan))), "consumer"));
+                    return;
+                }
                 var managed = PortableTypedModuleLinker.Link(
                     inputs.Select(x => new PortableLinkInput(x.Name, Image(x.Plan))), "consumer");
                 Assert.Equal(1UL, Read(bindings, 1));
@@ -96,5 +108,18 @@ public sealed partial class PortableSelfHostedTemporalTests
                 new(PrimitiveType.UInt64, TypeModifiers.None, 1), [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)])]
         };
         Case("provider", wrongType, false); // same arity, different canonical type
+        var writer = provider with
+        {
+            Functions = [provider.Functions[0], new([I(1)], 1, I(1),
+                [new(Op.Designate, 0), new(Op.Evaluate), Push(73), new(Op.Store),
+                 new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)])]
+        };
+        Case("provider", writer, true, semantic: false); // structural match but exceeds read-only import
+        var transitiveWriter = provider with
+        {
+            Functions = [writer.Functions[1], new([I(1)], 1, I(1),
+                [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Call, 0), new(Op.Return)])]
+        };
+        Case("provider", transitiveWriter, true, semantic: false); // effect propagated through local call
     }
 }
