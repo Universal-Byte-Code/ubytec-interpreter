@@ -12,7 +12,7 @@ if (args is ["regional-certificates"])
 {
     foreach (bool scalar in new[] { false, true })
     {
-        string workload = scalar ? "scalar-region-loop" : "long-loop";
+        string certificateWorkload = scalar ? "scalar-region-loop" : "long-loop";
         string variant = scalar ? "regional-scalar" : "regional-nop";
         Func<Outcome> baseline = scalar ? RegionalScalarLoop(new ProfileOptions(variant + "-virtual")) :
             LongLoop(new ProfileOptions(variant + "-virtual"));
@@ -29,9 +29,9 @@ if (args is ["regional-certificates"])
                 result.RegionalCertificateMisses == 0 ||
                 result.RegionalCertificateHits + result.RegionalCertificateMisses != intervals)
                 throw new InvalidDataException("Resident regional certificate coverage mismatch.");
-            Console.WriteLine($"regional_certificate_coverage,{workload},{instructions},{intervals},{result.RegionalCertificateHits},{result.RegionalCertificateMisses}");
+            Console.WriteLine($"regional_certificate_coverage,{certificateWorkload},{instructions},{intervals},{result.RegionalCertificateHits},{result.RegionalCertificateMisses}");
         }
-        RunPairedWorkloads(workload, null, 1, "paired_regional_certificates", 24, [baseline, candidate]);
+        RunPairedWorkloads(certificateWorkload, null, 1, "paired_regional_certificates", 24, [baseline, candidate]);
     }
     return;
 }
