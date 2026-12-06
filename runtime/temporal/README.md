@@ -983,3 +983,22 @@ historical queries, rejection and owner reset. Directory cost increases
 from one to three cells per ordinal; this is a bounded local-overlay
 profile, not general active multi-lattice coalescence or automatic
 scheduler/journal integration. CI pending.
+
+## SH-C2d4d: affine ordinal interval directory
+
+A second compact owner layout uses one descriptor count cell and
+four cells per interval (base root, dimension, initial tick, initial
+ordinal). Contiguous events sharing a base and dimension with unit
+tick progression extend the tail by publishing only the new ordinal.
+Historical reads binary search descriptor starts, with a tail fast
+path, and reconstruct the exact tick from its ordinal. The descriptor
+capacity does not bound the number of events in an interval.
+Before a remote residual can publish memo entries, reserve a new
+descriptor or prove tail extension; exhaustion rolls back provisional
+arena changes. The existing per-event compact profile and pending
+window adapter remain supported. A three-descriptor regression covers
+2101 events, historical reads, cross-context dependencies, full
+directory extension/rejection, meet and reset. Worst-case irregular
+history costs 32 bytes per event, versus 24 for the prior compact
+directory. This profile only compresses contiguous global ordinals,
+not interleaved or non-unit-stride runs. CI pending.

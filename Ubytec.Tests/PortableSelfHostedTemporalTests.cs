@@ -8543,6 +8543,60 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeMediumCompactCausalIntervalsPreserveHistoryBeyondDescriptorCapacity()
+    {
+        const int extent = 4096, ownerExtent = 867 + 4 * 3;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), owner = Marshal.AllocHGlobal(ownerExtent * 8),
+            row = Marshal.AllocHGlobal(39 * 8), scratch = Marshal.AllocHGlobal(512 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTyped" + name], args.AsSpan());
+            void Put(int i, ulong value) => Marshal.WriteInt64(row, i * 8, unchecked((long)value));
+            ulong Read(int i) => unchecked((ulong)Marshal.ReadInt64(owner, i * 8));
+            ulong Used() => Invoke("CausalHierarchyUsed", Addr(arena), extent);
+            ulong Project(ulong ordinal, ulong context, ulong sequence, ulong prior, ulong remote = 0)
+            {
+                for (int i = 0; i < 39; i++) Put(i, 0);
+                Put(1, context); Put(2, sequence); Put(3, ordinal); Put(4, ordinal);
+                Put(13, prior); Put(12, remote);
+                return Invoke("MediumCausalCompactProject", Addr(owner), ownerExtent, Addr(arena), extent, Addr(row), 39, Addr(scratch), 512);
+            }
+            ulong Counter(ulong ordinal, ulong dimension) => Invoke("MediumCausalCompactCounter", Addr(owner), ownerExtent, Addr(arena), extent, ordinal, dimension, Addr(scratch), 512);
+            Assert.Equal(1UL, Invoke("MediumCausalCompactIntervalInit", Addr(owner), ownerExtent, Addr(arena), extent, 3, 3));
+            for (ulong i = 1; i <= 1024; i++) Assert.Equal(i, Project(i, 1, i, i - 1));
+            Assert.Equal(1UL, Read(866)); Assert.Equal(2UL, Used());
+            Assert.Equal(1025UL, Project(1025, 2, 1, 0, 1000));
+            ulong used = Used();
+            for (ulong i = 1026; i <= 2048; i++) Assert.Equal(i, Project(i, 2, i - 1024, i - 1, 1000));
+            Assert.Equal(2UL, Read(866)); Assert.Equal(used, Used());
+            Assert.Equal(2049UL, Project(2049, 1, 1025, 1024, 2048));
+            Assert.Equal(3UL, Read(866));
+            used = Used();
+            for (ulong i = 2050; i <= 2100; i++) Assert.Equal(i, Project(i, 1, i - 1024, i - 1));
+            Assert.Equal(3UL, Read(866)); Assert.Equal(used, Used());
+            for (ulong i = 1; i <= 2100; i++)
+            {
+                ulong a = i <= 1024 ? i : i <= 2048 ? 1000UL : i - 1024;
+                ulong b = i <= 1024 ? 0UL : i <= 2048 ? i - 1024 : 1024UL;
+                Assert.Equal(a, Counter(i, 1)); Assert.Equal(b, Counter(i, 2));
+            }
+            Assert.Equal(0UL, Project(2101, 3, 1, 0, 2100));
+            Assert.Equal(2100UL, Read(2)); Assert.Equal(3UL, Read(866)); Assert.Equal(used, Used());
+            Assert.Equal(2101UL, Project(2101, 1, 1077, 2100));
+            Assert.Equal(3UL, Read(866)); Assert.Equal(used, Used());
+            Assert.Equal(1077UL, Counter(2101, 1));
+            Assert.Equal(1000UL, Invoke("MediumCausalCompactMeet", Addr(owner), ownerExtent, Addr(arena), extent, 2048, 2101, 1, Addr(scratch), 512));
+            Assert.Equal(1024UL, Invoke("MediumCausalCompactMeet", Addr(owner), ownerExtent, Addr(arena), extent, 2048, 2101, 2, Addr(scratch), 512));
+            Assert.Equal(1UL, Invoke("MediumCausalCompactIntervalInit", Addr(owner), ownerExtent, Addr(arena), extent, 3, 3));
+            Assert.Equal(0UL, Read(866)); Assert.Equal(2UL, Used()); Assert.Equal(0UL, Counter(2101, 1));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(owner); Marshal.FreeHGlobal(row); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeMediumCompactCausalCoalescesLocalTicksAndSealsOnlyRemoteResiduals()
     {
         const int extent = 4096, ownerExtent = 866 + 3 * 256;
