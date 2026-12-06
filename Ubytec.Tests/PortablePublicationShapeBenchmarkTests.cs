@@ -148,6 +148,126 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void RegionalPublicationMatchesScalarOracleAcrossMixedHistoryAndSnapshots()
+    {
+        Guid session = Guid.NewGuid();
+        var context = new PortableRuntimeContextId(session, 1);
+        var other = new PortableRuntimeContextId(session, 2);
+        var activation = new PortableTypedActivationSite(1, 1, 0, "test-artifact");
+        using var scalar = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        scalar.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        using var regional = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        regional.EnableCausalIndex(PortableLiveCausalMode.Adaptive);
+        regional.EnableRegionalNopPublication();
+        string opcode = Convert.ToHexString(PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.Nop, 0).Encode());
+        ulong sequence = 0, round = 0;
+        void Yield(PortableRuntimeContextId lane, ulong ordinal, params PortableRuntimeEventId[] edges)
+        {
+            var id = new PortableRuntimeEventId(lane, ordinal);
+            var effect = new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, ++round, 0, edges);
+            scalar.Publish(effect);
+            regional.Publish(effect);
+        }
+        void Nops(int pc, int count, bool bulk)
+        {
+            if (bulk)
+                Assert.True(regional.TryPublishNopInterval(new(context, sequence + 1), round + 1, activation, pc, count));
+            for (int i = 0; i < count; i++)
+            {
+                var id = new PortableRuntimeEventId(context, ++sequence);
+                var site = new PortableTypedInstructionSite(activation, pc + i, opcode);
+                scalar.PublishTypedInstruction(id, ++round, new(activation, site), Array.Empty<PortableRuntimeEventId>());
+                if (!bulk)
+                    regional.PublishTypedInstruction(id, round, new(activation, site), Array.Empty<PortableRuntimeEventId>());
+            }
+            Assert.Equal(scalar.EventCount, regional.EventCount);
+            Assert.Equal(scalar.LastEventId, regional.LastEventId);
+            Assert.Equal(scalar.CausalFrontier(), regional.CausalFrontier());
+        }
+
+        Yield(context, ++sequence);
+        Yield(other, 1, new(context, sequence));
+        Yield(context, ++sequence, new(other, 1));
+        Nops(0, 7, false);
+        var oldPrefix = PortableEventPublication.CapturePublicPrefix(regional.Events)!;
+        Nops(7, 17, true); // scalar -> virtual -> scalar in one instruction page
+        Nops(24, 2, false);
+        Nops(26, 256, true); // across order and instruction-page boundaries
+        var midPrefix = PortableEventPublication.CapturePublicPrefix(regional.Events)!;
+        var interior = new PortableRuntimeEventId(context, sequence - 31);
+        Yield(other, 2, interior);
+        Yield(context, ++sequence, new(other, 2));
+        Nops(282, 1, false);
+        Nops(283, 64, true);
+        Nops(347, 5, false);
+
+        Assert.Equal(3, regional.PublishedNopSegments);
+        Assert.Equal(337L, regional.PublishedVirtualNops);
+        Assert.Equal(scalar.VerifiedCausalCount, regional.VerifiedCausalCount);
+        Assert.Equal(scalar.StoredCausalBases, regional.StoredCausalBases);
+        Assert.True(regional.StoredOrderReferences < regional.EventCount / 3);
+        Assert.Equal(10, oldPrefix.Count);
+        Assert.Equal(285, midPrefix.Count);
+
+        // Query historical identities before materializing any projection.
+        var ids = scalar.Events.Select(e => e.Id).ToArray();
+        var random = new Random(55);
+        for (int i = 0; i < 2048; i++)
+        {
+            var left = ids[random.Next(ids.Length)];
+            var right = ids[random.Next(ids.Length)];
+            Assert.Equal(scalar.CompareCausal(left, right), regional.CompareCausal(left, right));
+        }
+        for (int i = 0; i < scalar.EventCount; i++)
+        {
+            var expected = scalar.Events[i];
+            var actual = regional.ReadCommitted(expected.Id);
+            Assert.Equal(PortableSnapshotTrace.Format(expected), PortableSnapshotTrace.Format(actual));
+            Assert.Same(actual, regional.Events[i]);
+            if (i < oldPrefix.Count) Assert.Same(actual, oldPrefix[i]);
+            if (i < midPrefix.Count) Assert.Same(actual, midPrefix[i]);
+        }
+        var projected = regional.ProjectPublicTimeline();
+        var repeated = regional.ProjectPublicTimeline();
+        for (int i = 0; i < projected.Count; i++)
+            Assert.Same(projected[i], repeated[i]);
+        Assert.Same(regional.Events[200], midPrefix[200]);
+    }
+
+    [Fact]
+    public void RegionalPublicationRejectsUnsupportedModeAndInvalidIntervalWithoutChangingPrefix()
+    {
+        Guid session = Guid.NewGuid();
+        var context = new PortableRuntimeContextId(session, 1);
+        var activation = new PortableTypedActivationSite(1, 1, 0, "test-artifact");
+        foreach (var mode in new[] { PortableLiveCausalMode.Adaptive, PortableLiveCausalMode.Verify,
+            PortableLiveCausalMode.Sparse })
+        {
+            using var ledger = new PortableEventPublication(session, 12, PortableEventDomain.Semantic);
+            ledger.EnableCausalIndex(mode);
+            ledger.EnableRegionalNopPublication();
+            for (ulong i = 1; i <= 2; i++)
+                ledger.Publish(new PortableTemporalEffect(new(context, i), PortableTemporalEffectKind.Yield,
+                    i, 0, Array.Empty<PortableRuntimeEventId>()));
+            var first = new PortableRuntimeEventId(context, 3);
+            if (mode == PortableLiveCausalMode.Adaptive)
+            {
+                Assert.Throws<InvalidOperationException>(() => ledger.TryPublishNopInterval(first, 3, activation, 0, 11));
+                Assert.Throws<InvalidDataException>(() => ledger.TryPublishNopInterval(new(context, 4), 3, activation, 0, 2));
+                Assert.Throws<OverflowException>(() => ledger.TryPublishNopInterval(first, ulong.MaxValue, activation, 0, 2));
+                Assert.Throws<InvalidDataException>(() => ledger.TryPublishNopInterval(new(new(Guid.NewGuid(), 1), 3), 3, activation, 0, 2));
+                Assert.Throws<ArgumentOutOfRangeException>(() => ledger.TryPublishNopInterval(first, 3, activation, 0, 1));
+            }
+            else Assert.False(ledger.TryPublishNopInterval(first, 3, activation, 0, 2));
+            Assert.Equal(2, ledger.EventCount);
+            Assert.Equal(2, ledger.VerifiedCausalCount);
+            Assert.Equal(0, ledger.PublishedNopSegments);
+            Assert.Equal(new PortableRuntimeEventId(context, 2), ledger.LastEventId);
+            Assert.Equal(new[] { ledger.LastEventId }, ledger.CausalFrontier());
+        }
+    }
+
+    [Fact]
     public void VirtualNopSegmentRejectsInvalidExtentBeforeMaterialization()
     {
         var context = new PortableRuntimeContextId(Guid.NewGuid(), 1);
