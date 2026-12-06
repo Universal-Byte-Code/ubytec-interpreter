@@ -30,6 +30,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y nasm gcc clang time binutils
       - name: Build exact revision
         run: dotnet build Ubytec/Ubytec.csproj -c Release -p:EnableDocFxOnBuild=false
+      - name: Certified affine x64 kernel correctness and resident comparison
+        env:
+          UBYTEC_AFFINE_NATIVE_BENCH: '1'
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false --filter FullyQualifiedName~PortableAffineX64Tests --logger "console;verbosity=detailed" --logger "trx;LogFileName=affine-native.trx" --results-directory artifacts/affine-native
       - name: Native scalar and memory comparison
         run: python3 benchmarks/performance/run_native.py --output artifacts/native --perf
       - name: SIMD and reduction comparison

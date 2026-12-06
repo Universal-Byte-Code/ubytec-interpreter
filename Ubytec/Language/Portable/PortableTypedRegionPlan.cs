@@ -528,6 +528,32 @@ internal sealed class PortableTypedRegionPlan
         return true;
     }
 
+    // Native lowering consumes the same certified static recurrence as
+    // the managed executor. The result is a pure arithmetic kernel, not
+    // a receipt: the owner must still validate live cells, stack capacity,
+    // the exact cycle extent and the observation boundary before use.
+    internal bool TryLowerAffineX64Cycle(int pc, int iterations, bool pair,
+        out PortableAffineX64Kernel kernel)
+    {
+        kernel = default;
+        if (iterations < 1) return false;
+        if (pair)
+        {
+            var cycle = GetAffinePairCycle(pc);
+            if (cycle.Period == 0) return false;
+            kernel = new(cycle.Period, iterations, 2, cycle.PeakCells,
+                cycle.Type, cycle.Transform.Power((ulong)iterations));
+            return true;
+        }
+        var scalar = GetAffineCycle(pc);
+        if (scalar.Period == 0) return false;
+        var body = scalar.Body;
+        var (a, b) = PowerAffine(body.A, body.B, (ulong)iterations);
+        kernel = new(scalar.Period, iterations, 1, body.NeedsExtraCell ? 2 : 1,
+            body.Type, new(new(a, 0, b), new(0, 1, 0)));
+        return true;
+    }
+
     // Only private scratch may be supplied. A failed dynamic guard does
     // not modify it; the ordinary regional evaluator remains available.
     internal bool TryApplyAffineInterval(int pc, int count, List<Operand> stack,
