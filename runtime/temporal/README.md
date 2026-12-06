@@ -735,3 +735,21 @@ scheduler integration are separate next steps. Capacity failures
 leave the active cursor and arena unchanged. Regression covers 128
 coalesced updates without arena growth, overflow rotation, exact
 historical queries, and large-input/capacity rejection. CI pending.
+
+## SH-C2c2b: multi-lattice active blocks and sealed composite leaves
+
+The exclusive 410-cell cursor retains up to eight 16-run lattice
+components. Same-lattice max sweeps merge in place when bounded;
+otherwise another component is retained. Eight occupied slots rotate
+as one immutable leaf (tag 4), storing actual first/last/step/counter
+rows, at most 128, rather than one tree per component. Single component
+seals retain the compact original lattice leaf. Composite leaves share
+the same residue/hull/ceiling pruning, persistent carries and exact
+identity-based forest union. Queries use exact max over matching rows.
+Scratch is caller-owned and checked before rotation; failed seals do
+not mutate the cursor or arena. The fixed cursor is an explicit private
+profile, not the final scheduler allocation strategy. Cross-lattice
+dominance, collective coverage, repeated pair reductions and topology
+memoization are not yet implemented. Tests compare against managed radix,
+including mixed leaf union, rotation, historical roots, endpoint and
+capacity rejection. CI pending.

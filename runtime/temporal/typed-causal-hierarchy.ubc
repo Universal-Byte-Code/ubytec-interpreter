@@ -239,6 +239,9 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
                                 known = @value
                             end
                         else
+                            if TemporalCellGet(@arena, @tree) == 4
+                                known = TemporalTypedCausalHierarchyPackedCounter(TemporalCellAddress(@arena, @tree + 9), TemporalCellGet(@arena, @tree + 6), @dimension, @known)
+                            else
                             left = TemporalCellGet(@arena, @tree + 6)
                             right = TemporalCellGet(@arena, @tree + 7)
                             if TemporalCellGet(@arena, @left + 4) < TemporalCellGet(@arena, @right + 4)
@@ -249,6 +252,7 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
                             call TemporalCellSet(@scratch, @top, @right)
                             call TemporalCellSet(@scratch, @top + 1, @left)
                             top = @top + 2
+                            end
                         end
                     end
                 end
@@ -361,7 +365,7 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
             while @top != 0
                 --top
                 tree = TemporalCellGet(@scratch, @top)
-                if TemporalCellGet(@arena, @tree) == 1
+                if TemporalCellGet(@arena, @tree) != 2
                     if @mode == 0
                         if !TemporalTypedCausalHierarchyIdentity(@table, @slots, @tree, 1)
                             return 0xFFFF_FFFF_FFFF_FFFF
@@ -476,5 +480,98 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
         end
         resultRoot = TemporalTypedCausalHierarchyWalk(@arena, @rhs, @common, @scratch, @table, @slots, 2, @lhs)
         return @resultRoot + 1
+    }
+
+    // Composite leaves retain exact actual-coordinate progressions.
+    // Four cells per row: first, last, step, counter. No expansion.
+    func TemporalTypedCausalHierarchyPackedCounter(t_uint64 rows,t_uint64 count,t_uint64 dimension,t_uint64 known) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 first 0 t_uint64 value 0
+        }
+        while @i < @count
+            value = TemporalCellGet(@rows, @i * 4 + 3)
+            first = TemporalCellGet(@rows, @i * 4)
+            if @value > @known && @dimension >= @first && @dimension <= TemporalCellGet(@rows, @i * 4 + 1)
+                if (@dimension - @first) % TemporalCellGet(@rows, @i * 4 + 2) == 0
+                    known = @value
+                end
+            end
+            ++i
+        end
+        return @known
+    }
+
+    // Private packed input may contain overlapping progressions. A leaf
+    // represents their maximum. All coordinates and allocation preflight
+    // are checked before mutation. The single leaf identity participates
+    // in the same persistent union and carries as ordinary lattice leaves.
+    func TemporalTypedCausalHierarchyAppendPacked(t_uint64 arena,t_uint64 extent,t_uint64 root,t_uint64 rows,t_uint64 rowExtent,t_uint64 count) -> t_uint64
+    {
+        local
+        {
+            t_uint64 used 0 t_uint64 i 0 t_uint64 first 0 t_uint64 last 0
+            t_uint64 step 0 t_uint64 value 0 t_uint64 min 0 t_uint64 max 0
+            t_uint64 ceiling 0 t_uint64 anchor 0 t_uint64 hull 0 t_uint64 mask 0
+            t_uint64 delta 0 t_uint64 leafCells 0
+        }
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
+        if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @root) || @count == 0 || @count > 128 || !TemporalTypedVectorExtent(@rows, @rowExtent) || @count > @rowExtent / 4 || !TemporalTypedJournalDisjoint(@arena, @extent, @rows, @rowExtent)
+            return 0
+        end
+        min = 0xFFFF_FFFF_FFFF_FFFF
+        anchor = TemporalCellGet(@rows, 0)
+        while @i < @count
+            first = TemporalCellGet(@rows, @i * 4)
+            last = TemporalCellGet(@rows, @i * 4 + 1)
+            step = TemporalCellGet(@rows, @i * 4 + 2)
+            value = TemporalCellGet(@rows, @i * 4 + 3)
+            if @step == 0 || @first > @last || @value == 0 || (@last - @first) % @step != 0
+                return 0
+            end
+            if @first < @min
+                min = @first
+            end
+            if @last > @max
+                max = @last
+            end
+            if @value > @ceiling
+                ceiling = @value
+            end
+            if @first >= @anchor
+                delta = @first - @anchor
+            else
+                delta = @anchor - @first
+            end
+            hull = TemporalTypedCausalHierarchyGcd(@hull, @delta)
+            if @first != @last
+                hull = TemporalTypedCausalHierarchyGcd(@hull, @step)
+            end
+            if @mask != 0xFFFF_FFFF_FFFF_FFFF
+                mask = @mask | TemporalTypedCausalHierarchyRunMask(@first / @step, @last / @step, @step, @first % @step)
+            end
+            ++i
+        end
+        leafCells = 9 + @count * 4
+        if @leafCells > @extent - @used || !TemporalTypedCausalHierarchyUnionFits(TemporalTypedCausalHierarchyBlocks(@arena, @root), 1, @extent - @used - @leafCells)
+            return 0
+        end
+        call TemporalCellSet(@arena, @used, 4)
+        call TemporalCellSet(@arena, @used + 1, 0)
+        call TemporalCellSet(@arena, @used + 2, @min)
+        call TemporalCellSet(@arena, @used + 3, @max)
+        call TemporalCellSet(@arena, @used + 4, @ceiling)
+        call TemporalCellSet(@arena, @used + 5, @hull)
+        call TemporalCellSet(@arena, @used + 6, @count)
+        call TemporalCellSet(@arena, @used + 7, 0)
+        call TemporalCellSet(@arena, @used + 8, @mask)
+        i = 0
+        while @i < @count * 4
+            call TemporalCellSet(@arena, @used + 9 + @i, TemporalCellGet(@rows, @i))
+            ++i
+        end
+        call TemporalCellSet(@arena, 1, @used + @leafCells)
+        return TemporalTypedCausalHierarchyCarryExisting(@arena, @root, @used)
     }
 }

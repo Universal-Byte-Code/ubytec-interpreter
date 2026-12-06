@@ -1,0 +1,193 @@
+module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
+{
+    // Private exclusive active cursor: root, component count, eight
+    // fixed 51-cell slots (count, stride, residue, sixteen triples).
+    // Seal produces one compact immutable composite hierarchy leaf.
+    func TemporalTypedCausalCompositeSlot(t_uint64 state,t_uint64 index) -> t_uint64 => TemporalCellAddress(@state, 2 + @index * 51)
+
+    func TemporalTypedCausalCompositeInit(t_uint64 state,t_uint64 stateExtent,t_uint64 arena,t_uint64 extent,t_uint64 root) -> t_uint64
+    {
+        t_uint64 used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
+        if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @root) || @stateExtent < 410 || !TemporalTypedVectorExtent(@state, @stateExtent) || !TemporalTypedJournalDisjoint(@state, @stateExtent, @arena, @extent)
+            return 0
+        end
+        call TemporalCellSet(@state, 0, @root)
+        call TemporalCellSet(@state, 1, 0)
+        return 1
+    }
+
+    func TemporalTypedCausalCompositeValid(t_uint64 state,t_uint64 stateExtent,t_uint64 arena,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 used 0 t_uint64 count 0 t_uint64 i 0 t_uint64 slot 0 t_uint64 runs 0
+        }
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
+        if @used == 0 || @stateExtent < 410 || !TemporalTypedVectorExtent(@state, @stateExtent) || !TemporalTypedJournalDisjoint(@state, @stateExtent, @arena, @extent)
+            return 0
+        end
+        count = TemporalCellGet(@state, 1)
+        if @count > 8 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, TemporalCellGet(@state, 0))
+            return 0
+        end
+        while @i < @count
+            slot = TemporalTypedCausalCompositeSlot(@state, @i)
+            runs = TemporalCellGet(@slot, 0)
+            if @runs == 0 || @runs > 16 || !TemporalTypedCausalActiveLattice(TemporalCellAddress(@slot, 3), 48, @runs, TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2))
+                return 0
+            end
+            ++i
+        end
+        return 1
+    }
+
+    func TemporalTypedCausalCompositeReplace(t_uint64 slot,t_uint64 strips,t_uint64 count,t_uint64 stride,t_uint64 residue) -> t_void
+    {
+        t_uint64 i = 0
+        while @i < @count * 3
+            call TemporalCellSet(@slot, 3 + @i, TemporalCellGet(@strips, @i))
+            ++i
+        end
+        call TemporalCellSet(@slot, 0, @count)
+        call TemporalCellSet(@slot, 1, @stride)
+        call TemporalCellSet(@slot, 2, @residue)
+    }
+
+    func TemporalTypedCausalCompositeScratch(t_uint64 state,t_uint64 stateExtent,t_uint64 arena,t_uint64 extent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        return TemporalTypedVectorExtent(@scratch, @scratchExtent) && TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @state, @stateExtent) && TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @arena, @extent)
+    }
+
+    // No persistent raw addresses. Scratch packs at most 128 rows.
+    // Failed sealing leaves both live cursor and arena unchanged.
+    func TemporalTypedCausalCompositeSeal(t_uint64 state,t_uint64 stateExtent,t_uint64 arena,t_uint64 extent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 root 0 t_uint64 count 0 t_uint64 i 0 t_uint64 j 0
+            t_uint64 slot 0 t_uint64 rows 0 t_uint64 stride 0 t_uint64 residue 0
+        }
+        if !TemporalTypedCausalCompositeValid(@state, @stateExtent, @arena, @extent)
+            return 0
+        end
+        root = TemporalCellGet(@state, 0)
+        count = TemporalCellGet(@state, 1)
+        if @count == 0
+            return @root + 1
+        end
+        if @count == 1
+            slot = TemporalTypedCausalCompositeSlot(@state, 0)
+            root = TemporalTypedCausalHierarchyAppend(@arena, @extent, @root, TemporalCellAddress(@slot, 3), 48, TemporalCellGet(@slot, 0), TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2))
+        else
+            if !TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent)
+                return 0
+            end
+            while @i < @count
+                slot = TemporalTypedCausalCompositeSlot(@state, @i)
+                rows = @rows + TemporalCellGet(@slot, 0)
+                ++i
+            end
+            if @rows > @scratchExtent / 4
+                return 0
+            end
+            rows = 0
+            i = 0
+            while @i < @count
+                slot = TemporalTypedCausalCompositeSlot(@state, @i)
+                stride = TemporalCellGet(@slot, 1)
+                residue = TemporalCellGet(@slot, 2)
+                j = 0
+                while @j < TemporalCellGet(@slot, 0)
+                    call TemporalCellSet(@scratch, @rows * 4, TemporalCellGet(@slot, 3 + @j * 3) * @stride + @residue)
+                    call TemporalCellSet(@scratch, @rows * 4 + 1, TemporalCellGet(@slot, 4 + @j * 3) * @stride + @residue)
+                    call TemporalCellSet(@scratch, @rows * 4 + 2, @stride)
+                    call TemporalCellSet(@scratch, @rows * 4 + 3, TemporalCellGet(@slot, 5 + @j * 3))
+                    ++rows
+                    ++j
+                end
+                ++i
+            end
+            root = TemporalTypedCausalHierarchyAppendPacked(@arena, @extent, @root, @scratch, @scratchExtent, @rows)
+        end
+        if @root == 0
+            return 0
+        end
+        call TemporalCellSet(@state, 0, @root)
+        call TemporalCellSet(@state, 1, 0)
+        return @root + 1
+    }
+
+    // Same-lattice components fuse when their result fits sixteen runs.
+    // Otherwise retain another component, rotating only when all eight
+    // slots are occupied. Status 1 active, 2 rotated, 3 large fallback,
+    // 0 rejection. Collective/cross-lattice dominance is a later pass.
+    func TemporalTypedCausalCompositeJoin(t_uint64 state,t_uint64 stateExtent,t_uint64 arena,t_uint64 extent,t_uint64 strips,t_uint64 stripExtent,t_uint64 count,t_uint64 stride,t_uint64 residue,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 parts 0 t_uint64 i 0 t_uint64 slot 0 t_uint64 runs 0
+            t_uint64 activeStrips 0 t_uint64 needed 0 t_uint64 status 1
+        }
+        if !TemporalTypedCausalCompositeValid(@state, @stateExtent, @arena, @extent) || !TemporalTypedCausalActiveLattice(@strips, @stripExtent, @count, @stride, @residue) || !TemporalTypedJournalDisjoint(@state, @stateExtent, @strips, @stripExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @strips, @stripExtent)
+            return 0
+        end
+        if @count == 0
+            return 1
+        end
+        if @count > 16
+            return 3
+        end
+        parts = TemporalCellGet(@state, 1)
+        while @i < @parts
+            slot = TemporalTypedCausalCompositeSlot(@state, @i)
+            if @stride == TemporalCellGet(@slot, 1) && @residue == TemporalCellGet(@slot, 2)
+                runs = TemporalCellGet(@slot, 0)
+                activeStrips = TemporalCellAddress(@slot, 3)
+                needed = TemporalTypedCausalStripsJoinSize(@activeStrips, 48, @runs, @strips, @stripExtent, @count)
+                if @needed <= 17 && @needed != 0
+                    if @scratchExtent < 48 || !TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @strips, @stripExtent)
+                        return 0
+                    end
+                    call TemporalTypedCausalStripsSweep(@activeStrips, @runs, @strips, @count, @scratch, 0)
+                    call TemporalTypedCausalCompositeReplace(@slot, @scratch, @needed - 1, @stride, @residue)
+                    return 1
+                end
+            end
+            ++i
+        end
+        if @parts == 8
+            if !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @strips, @stripExtent) || !TemporalTypedCausalCompositeSeal(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent)
+                return 0
+            end
+            parts = 0
+            status = 2
+        end
+        call TemporalTypedCausalCompositeReplace(TemporalTypedCausalCompositeSlot(@state, @parts), @strips, @count, @stride, @residue)
+        call TemporalCellSet(@state, 1, @parts + 1)
+        return @status
+    }
+
+    func TemporalTypedCausalCompositeCounter(t_uint64 state,t_uint64 stateExtent,t_uint64 arena,t_uint64 extent,t_uint64 dimension,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 slot 0 t_uint64 known 0 t_uint64 stride 0 t_uint64 value 0
+        }
+        if !TemporalTypedCausalCompositeValid(@state, @stateExtent, @arena, @extent) || @scratchExtent < 64 || !TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent)
+            return 0
+        end
+        known = TemporalTypedCausalHierarchyCounter(@arena, @extent, TemporalCellGet(@state, 0), @dimension, @scratch, @scratchExtent)
+        while @i < TemporalCellGet(@state, 1)
+            slot = TemporalTypedCausalCompositeSlot(@state, @i)
+            stride = TemporalCellGet(@slot, 1)
+            if @dimension % @stride == TemporalCellGet(@slot, 2)
+                value = TemporalTypedCausalStripsCounterCore(TemporalCellAddress(@slot, 3), TemporalCellGet(@slot, 0), @dimension / @stride)
+                if @value > @known
+                    known = @value
+                end
+            end
+            ++i
+        end
+        return @known
+    }
+}

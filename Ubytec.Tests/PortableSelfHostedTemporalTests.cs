@@ -8543,6 +8543,78 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalCompositeCoalescesEightLatticesAndSealsOneLeaf()
+    {
+        const int extent = 4096;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), state = Marshal.AllocHGlobal(410 * 8),
+            input = Marshal.AllocHGlobal(48 * 8), scratch = Marshal.AllocHGlobal(512 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausal" + name], args.AsSpan());
+            ulong Used(int size = extent) => Invoke("HierarchyUsed", Addr(arena), (ulong)size);
+            ulong Read(int i) => unchecked((ulong)Marshal.ReadInt64(state, i * 8));
+            ulong Add(ulong first, ulong last, ulong value, ulong stride, ulong residue, int size = extent, int cells = 512)
+            {
+                Marshal.WriteInt64(input, unchecked((long)first));
+                Marshal.WriteInt64(input, 8, unchecked((long)last));
+                Marshal.WriteInt64(input, 16, unchecked((long)value));
+                return Invoke("CompositeJoin", Addr(state), 410, Addr(arena), (ulong)size, Addr(input), 48, 1, stride, residue, Addr(scratch), (ulong)cells);
+            }
+            ulong Counter(ulong d) => Invoke("CompositeCounter", Addr(state), 410, Addr(arena), extent, d, Addr(scratch), 512);
+            ulong Historical(ulong root, ulong d) => Invoke("HierarchyCounter", Addr(arena), extent, root, d, Addr(scratch), 512);
+            Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), extent));
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            var session = Guid.NewGuid();
+            var expected = PortableCausalBoundary.Empty(session);
+            for (ulong i = 0; i < 8; i++)
+            {
+                Assert.Equal(1UL, Add(0, 40, i + 1, 11, i));
+                expected = expected.JoinSymbolic(11, i, [new(0, 41, i + 1)]);
+            }
+            Assert.Equal(8UL, Read(1)); Assert.Equal(2UL, Used());
+            Assert.Equal(1UL, Add(20, 60, 99, 11, 3));
+            expected = expected.JoinSymbolic(11, 3, [new(20, 61, 99)]);
+            Assert.Equal(8UL, Read(1)); Assert.Equal(2UL, Used());
+            for (ulong d = 0; d < 700; d++) Assert.Equal(expected.Counter(d), Counter(d));
+            Assert.Equal(0UL, Add(1, 4, 17, 7, 2, cells: 4));
+            Assert.Equal(2UL, Used()); Assert.Equal(8UL, Read(1));
+            Assert.Equal(2UL, Add(1, 4, 17, 7, 2));
+            ulong snapshot = Read(0);
+            Assert.Equal(1UL, Invoke("HierarchyBlocks", Addr(arena), snapshot));
+            Assert.Equal(1UL, Read(1));
+            var after = expected.JoinSymbolic(7, 2, [new(1, 5, 17)]);
+            for (ulong d = 0; d < 700; d++)
+            {
+                Assert.Equal(after.Counter(d), Counter(d));
+                Assert.Equal(expected.Counter(d), Historical(snapshot, d));
+            }
+            ulong sealedRoot = Invoke("CompositeSeal", Addr(state), 410, Addr(arena), extent, Addr(scratch), 512) - 1;
+            Assert.Equal(2UL, Invoke("HierarchyBlocks", Addr(arena), sealedRoot));
+            // Mixed packed/ordinary leaves participate in identity union.
+            ulong fork = Invoke("HierarchyAppendPacked", Addr(arena), extent, snapshot, Addr(input), 48, 0);
+            Assert.Equal(0UL, fork);
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, snapshot));
+            Assert.Equal(1UL, Add(ulong.MaxValue, ulong.MaxValue, 123, 1, 0));
+            fork = Invoke("CompositeSeal", Addr(state), 410, Addr(arena), extent, Addr(scratch), 512) - 1;
+            ulong merged = Invoke("HierarchyJoin", Addr(arena), extent, sealedRoot, fork, Addr(scratch), 512) - 1;
+            Assert.Equal(3UL, Invoke("HierarchyBlocks", Addr(arena), merged));
+            Assert.Equal(123UL, Historical(merged, ulong.MaxValue));
+            for (ulong d = 0; d < 700; d++) Assert.Equal(after.Counter(d), Historical(merged, d));
+            // Insufficient arena capacity cannot destroy a composite cursor.
+            Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), 16));
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), 16, 0));
+            Assert.Equal(1UL, Add(0, 5, 7, 2, 0, 16));
+            Assert.Equal(1UL, Add(0, 5, 8, 2, 1, 16));
+            Assert.Equal(0UL, Invoke("CompositeSeal", Addr(state), 410, Addr(arena), 16, Addr(scratch), 512));
+            Assert.Equal(2UL, Used(16)); Assert.Equal(2UL, Read(1)); Assert.Equal(0UL, Read(0));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(state); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeCausalActiveCoalescesBeforeSealingAndPreservesHistoricalRoots()
     {
         const int extent = 4096;
