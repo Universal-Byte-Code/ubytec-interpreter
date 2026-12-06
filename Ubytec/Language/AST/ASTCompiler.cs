@@ -51,14 +51,14 @@ namespace Ubytec.Language.AST
         /// </returns>
         public static IOpCode[] Parse(SyntaxToken[] code) => Parse(code, null);
 
-        internal static IOpCode[] Parse(SyntaxToken[] code, Func<string, Guid>? nominalResolver, bool requireStatementTerminators = false)
+        internal static IOpCode[] Parse(SyntaxToken[] code, Func<string, Guid>? nominalResolver, bool requireStatementTerminators = false, Action<SyntaxToken>? missingTerminator = null)
         {
             List<IOpCode> opCodes = [];
 
             // Holds the currently 'open' blocks or conditional structures
             Stack<IBlockOpCode> blockStack = new();
 
-            foreach (var currLine in ReadStatements(code, requireStatementTerminators))
+            foreach (var currLine in ReadStatements(code, requireStatementTerminators, missingTerminator))
             {
                 var currToken = currLine[0];
                 IBlockOpCode? currentBlock = blockStack.Count > 0 ? blockStack.Peek() : null;
@@ -320,17 +320,17 @@ namespace Ubytec.Language.AST
         // Physical newlines delimit complete legacy instructions, not incomplete
         // expressions. Use exactly the same logical statements for parsing and
         // AST source attribution; never rewrite the tokens' physical coordinates.
-        private static IEnumerable<List<SyntaxToken>> ReadStatements(SyntaxToken[] code, bool requireStatementTerminators = false)
+        private static IEnumerable<List<SyntaxToken>> ReadStatements(SyntaxToken[] code, bool requireStatementTerminators = false, Action<SyntaxToken>? missingTerminator = null)
         {
             int index = 0;
             while (index < code.Length)
             {
-                var statement = ReadStatement(code, ref index, requireStatementTerminators: requireStatementTerminators);
+                var statement = ReadStatement(code, ref index, requireStatementTerminators: requireStatementTerminators, missingTerminator: missingTerminator);
                 if (statement.Count != 0) yield return statement;
             }
         }
 
-        internal static List<SyntaxToken> ReadStatement(SyntaxToken[] code, ref int index, bool inlineReturn = false, bool requireStatementTerminators = false)
+        internal static List<SyntaxToken> ReadStatement(SyntaxToken[] code, ref int index, bool inlineReturn = false, bool requireStatementTerminators = false, Action<SyntaxToken>? missingTerminator = null)
         {
             var statement = new List<SyntaxToken>();
             int depth = 0;
@@ -355,7 +355,7 @@ namespace Ubytec.Language.AST
                 bool quoted = token.Scopes.DataSource.Any(scope => scope.StartsWith("string.") ||
                     scope.StartsWith("constant.character")) || ScalarLiterals.IsCharacter(token.Source);
                 if (!quoted && token.Source == ";") { terminated = true; break; }
-                if (!quoted && (inlineReturn || requireStatementTerminators))
+                if (!quoted)
                 {
                     // TextMate may attach a terminator to a reference token.
                     int separator = token.Source.IndexOf(';');
@@ -381,6 +381,7 @@ namespace Ubytec.Language.AST
             }
             if (requireStatementTerminators && statement.Count != 0 && !terminated)
                 throw new FormatException($"Expected ';' after statement starting at line {statement[0].Line + 1}.");
+            if (statement.Count != 0 && !terminated) missingTerminator?.Invoke(statement[^1]);
             return statement;
         }
 
