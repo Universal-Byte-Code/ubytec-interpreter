@@ -4412,6 +4412,9 @@ public sealed partial class PortableSelfHostedTemporalTests
              new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: ulong.MaxValue),
              new(PortableTypedOperation.Scalar, Opcode: 0x25), new(PortableTypedOperation.Scalar, Opcode: 0x26),
              new(PortableTypedOperation.Scalar, Opcode: 0x27), new(PortableTypedOperation.Scalar, Opcode: 0x33),
+             new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 3), new(PortableTypedOperation.Scalar, Opcode: 0x22),
+             new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 7), new(PortableTypedOperation.Scalar, Opcode: 0x20),
+             new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 2), new(PortableTypedOperation.Scalar, Opcode: 0x21),
              new(PortableTypedOperation.Initialize, 0), new(PortableTypedOperation.Designate, 0),
              new(PortableTypedOperation.Call, 1), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)]);
         var callee = new PortableTypedFunction([loan, integer], 1, loan,
@@ -4520,14 +4523,36 @@ public sealed partial class PortableSelfHostedTemporalTests
             Marshal.Copy(state, unaryState, 0, 11);
             Marshal.Copy(control, unaryControl, 0, 20);
             Marshal.Copy(frames, unaryFrames, 0, 13);
-            nint regionalWindow = Alloc(4 * 39), causalOwner = Alloc(871),
+            long AffinePlan(long ordinal, long budget) => Invoke("TemporalTypedMediumCertifiedAffinePrefix",
+                Address(control), "20", ordinal.ToString(), budget.ToString());
+            Assert.Equal(6L, AffinePlan(10, 32));
+            Assert.Equal(1L, AffinePlan(10, 1));
+            var affineRows = new long[6 * 39];
+            var affineHeights = new long[6];
+            var affineValues = new long[6, 2];
+            for (long ordinal = 11; ordinal <= 16; ordinal++)
+            {
+                ScalarTurn(ordinal);
+                int i = (int)(ordinal - 11);
+                Marshal.Copy(window, affineRows, i * 39, 39);
+                affineHeights[i] = Marshal.ReadInt64(frames, 8 * 8);
+                affineValues[i, 0] = Marshal.ReadInt64(operands, 66 * 8);
+                affineValues[i, 1] = Marshal.ReadInt64(operands, 67 * 8);
+            }
+            Assert.Equal(-1L, affineValues[5, 0]);
+            Assert.Equal(0L, AffinePlan(16, 32));
+            var affineState = new long[11]; var affineControl = new long[20]; var affineFrames = new long[13];
+            Marshal.Copy(state, affineState, 0, 11);
+            Marshal.Copy(control, affineControl, 0, 20);
+            Marshal.Copy(frames, affineFrames, 0, 13);
+            nint regionalWindow = Alloc(6 * 39), causalOwner = Alloc(871),
                 causalArena = Alloc(4096), causalScratch = Alloc(512);
             long Execute(long ordinal, long budget, nint dest, int cells) =>
                 Invoke("TemporalTypedMediumExecuteNopRegion", Address(control), "20",
                     ordinal.ToString(), budget.ToString(), Address(dest), cells.ToString());
             long CatchUp() => Invoke("TemporalTypedMediumPagedCausalCatchUp", Address(control), "20",
                 Address(causalOwner), "871", Address(causalArena), "4096", Address(causalScratch), "512", "0");
-            for (int cut = 1; cut <= 4; cut++)
+            for (int cut = 1; cut <= 6; cut++)
             {
                 Assert.Equal(1L, Admit());
                 Assert.Equal(1L, Prepare());
@@ -4594,7 +4619,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                     current += n;
                     Assert.Equal(1L, Ack(current));
                 }
-                Assert.Equal(0L, UnaryPlan(10, 32)); // INITIALIZE is not affine.
+                Assert.Equal(0L, UnaryPlan(10, 32)); // PUSH belongs to the general affine profile.
                 Marshal.Copy(state, actualState, 0, 11);
                 Marshal.Copy(control, actualControl, 0, 20);
                 Marshal.Copy(frames, actualFrames, 0, 13);
@@ -4604,6 +4629,48 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Assert.Equal(1L, Marshal.ReadInt64(causalOwner, 866 * 8));
                 Assert.Equal(2L, Marshal.ReadInt64(causalArena, 8));
                 Assert.Equal(10L, Marshal.ReadInt64(causalOwner, 2 * 8));
+                current = 10;
+                while (current < 16)
+                {
+                    int budget = Math.Min(cut, (int)(16 - current));
+                    long n = AffinePlan(current, budget);
+                    if (n == 0)
+                    {
+                        // A cut after PUSH leaves two dynamic operands
+                        // at the next PC. Preserve the scalar fallback.
+                        Assert.Equal(4L, Paged());
+                        Assert.Equal(5L, Invoke("TemporalTypedMediumPagedResolve", Address(control), "20",
+                            Address(window), "0", "0", "0", "0"));
+                        n = 1;
+                        long[] actual = new long[39];
+                        Marshal.Copy(window, actual, 0, 39);
+                        Assert.Equal(affineRows.Skip((int)(current - 10) * 39).Take(39), actual);
+                    }
+                    else
+                    {
+                        Assert.Equal(5L, Invoke("TemporalTypedMediumExecuteAffineRegion", Address(control), "20",
+                            current.ToString(), budget.ToString(), Address(regionalWindow), (budget * 39).ToString()));
+                        Assert.Equal(n, Marshal.ReadInt64(control, 18 * 8));
+                        long[] actual = new long[(int)n * 39];
+                        Marshal.Copy(regionalWindow, actual, 0, actual.Length);
+                        Assert.Equal(affineRows.Skip((int)(current - 10) * 39).Take(actual.Length), actual);
+                    }
+                    Assert.Equal(1L, CatchUp());
+                    current += n;
+                    int i = (int)(current - 11);
+                    Assert.Equal(affineHeights[i], Marshal.ReadInt64(frames, 8 * 8));
+                    Assert.Equal(affineValues[i, 0], Marshal.ReadInt64(operands, 66 * 8));
+                    Assert.Equal(affineValues[i, 1], Marshal.ReadInt64(operands, 67 * 8));
+                    Assert.Equal(1L, Ack(current));
+                }
+                Assert.Equal(0L, AffinePlan(16, 32));
+                Marshal.Copy(state, actualState, 0, 11);
+                Marshal.Copy(control, actualControl, 0, 20);
+                Marshal.Copy(frames, actualFrames, 0, 13);
+                Assert.Equal(affineState, actualState);
+                Assert.Equal(affineControl, actualControl);
+                Assert.Equal(affineFrames, actualFrames);
+                Assert.Equal(16L, Marshal.ReadInt64(causalOwner, 2 * 8));
             }
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
