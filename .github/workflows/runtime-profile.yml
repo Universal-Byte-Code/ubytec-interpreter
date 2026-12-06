@@ -61,6 +61,15 @@ jobs:
           app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" region-prefix | tee artifacts/profile/region-prefix.csv
           grep -q '^verified,32768,' artifacts/profile/region-prefix.csv
+      - name: Measure certified regional execution end to end
+        if: matrix.workload == 'long-loop'
+        shell: bash
+        run: |
+          set -o pipefail
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          dotnet exec "$app" regional-nop | tee artifacts/profile/regional-nop.csv
+          grep -q '^paired_regional_virtual_summary,long-loop,' artifacts/profile/regional-nop.csv
+          grep -q '^virtual_nop_coverage,' artifacts/profile/regional-nop.csv
       - name: Probe experimental inline scalar backing
         if: matrix.workload == 'stack-shallow'
         shell: bash

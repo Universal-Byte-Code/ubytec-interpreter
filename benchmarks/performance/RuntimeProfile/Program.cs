@@ -8,6 +8,26 @@ using Op = Ubytec.Language.Portable.PortableTypedOperation;
 using Outcome = Ubytec.Language.Operations.RuntimeExecutionSession.Outcome<Ubytec.Language.Portable.PortableTypedTemporalResult>;
 using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 
+if (args is ["regional-nop"])
+{
+    var scalar = Workload("long-loop", new ProfileOptions("adaptive"));
+    var grouped = Workload("long-loop", new ProfileOptions("regional-nop-rounds"));
+    var virtualized = Workload("long-loop", new ProfileOptions("regional-nop-virtual"));
+    var run = virtualized();
+    using (var snapshot = run.Snapshot)
+    {
+        Check(run, null, 1);
+        var result = run.Results[0];
+        if (result.VirtualNopIntervals == 0 || result.VirtualNopInstructions < 30000)
+            throw new InvalidDataException("Virtual regional path was not exercised.");
+        Console.WriteLine($"virtual_nop_coverage,{run.Events.Count},{result.VirtualNopIntervals},{result.VirtualNopInstructions}");
+    }
+    RunPairedWorkloads("long-loop", null, 1, "paired_regional_rounds", 24, [scalar, grouped]);
+    RunPairedWorkloads("long-loop", null, 1, "paired_regional_virtual", 24, [scalar, virtualized]);
+    RunPairedWorkloads("long-loop", null, 1, "paired_virtual_vs_grouped", 24, [grouped, virtualized]);
+    return;
+}
+
 if (args is ["region-prefix"])
 {
     RegionPrefixProbe.Run();
@@ -235,7 +255,9 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         indexedStackEdits: options.Name != "no-indexed-stack-edits",
         publicSmallIntegerMemo: options.Name == "public-small-integer-memo",
         inlineOperandStack: options.Name is "inline-operand-stack" or "inline-operand-stack-legacy",
-        inlineMaterializationElision: options.Name != "inline-operand-stack-legacy");
+        inlineMaterializationElision: options.Name != "inline-operand-stack-legacy",
+        regionalNopExecution: options.Name == "regional-nop-rounds",
+        regionalNopPublication: options.Name == "regional-nop-virtual");
 
 static Func<Outcome> LongLoop(ProfileOptions options)
 {
