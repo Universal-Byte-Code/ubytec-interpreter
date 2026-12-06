@@ -225,10 +225,10 @@ public sealed partial class PortableSelfHostedTemporalTests
                     if (sample >= 0)
                         output(FormattableString.Invariant($"native-history-batch,{pattern},{events},{mode},{sample},{batchNs:F1},{admitNs / batchNs:F3}"));
 
-                    // The affine regional path is an exact compression of
+                    // The regional path is an exact compression of
                     // resolved rows, not a synthetic guest-execution rate.
                     // Measure against the same-image scalar batch above.
-                    if (mode == "affine")
+                    if (mode is "affine" or "periodic" or "adaptive")
                     {
                         Assert.Equal(1UL, runtime.Image.Invoke(Entry(initName), init.AsSpan()));
                         int regionalEntry = Entry("MediumCausalProjectRegional");
@@ -238,7 +238,9 @@ public sealed partial class PortableSelfHostedTemporalTests
                         Assert.Equal((ulong)events, regional);
                         Assert.Equal((ulong)events, Read(owner, 2));
                         Assert.Equal(arenaUsed, Read(arena, 1));
-                        Assert.Equal(directoryUsed, 867UL + 4UL * Read(owner, 866));
+                        ulong regionalWidth = mode == "affine" ? 4UL : mode == "periodic" ? 4UL * period : 5UL;
+                        ulong regionalHeader = mode == "periodic" ? 868UL : 867UL;
+                        Assert.Equal(directoryUsed, regionalHeader + regionalWidth * Read(owner, 866));
                         ulong sum = 0;
                         foreach (var q in queries)
                         {
@@ -262,7 +264,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                             }
                         }
                         if (sample >= 0)
-                            output(FormattableString.Invariant($"native-history-regional,{pattern},{events},{sample},{regionalNs:F1},{batchNs / regionalNs:F3}"));
+                            output(FormattableString.Invariant($"native-history-regional,{pattern},{events},{mode},{sample},{regionalNs:F1},{batchNs / regionalNs:F3}"));
                     }
 
                     // Isolated adaptive detector: the private action only stages scratch.
@@ -448,6 +450,95 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Put(rows, cell, original);
                 Assert.Equal((ulong)(events - invalid), Project(invalid, events - invalid));
                 Assert.Equal((ulong)events, Counter(events, 1));
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(scratch); Marshal.FreeHGlobal(rows);
+            Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(owner);
+        }
+    }
+
+    [Fact]
+    public void NativePeriodicRegionalProjectionMatchesScalarAtEveryCut()
+    {
+        const int events = 96, ownerCells = 2048, extent = 8192, scratchCells = 512;
+        var runtime = NativeRuntime.Value;
+        ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+        ulong Invoke(string name, params ulong[] args) =>
+            runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTyped" + name], args.AsSpan());
+        ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+        void Put(nint p, int i, ulong value) => Marshal.WriteInt64(p, i * 8, unchecked((long)value));
+        nint owner = 0, arena = 0, rows = 0, scratch = 0;
+        try
+        {
+            owner = Marshal.AllocHGlobal(ownerCells * 8);
+            arena = Marshal.AllocHGlobal(extent * 8);
+            rows = Marshal.AllocHGlobal(events * 39 * 8);
+            scratch = Marshal.AllocHGlobal(scratchCells * 8);
+            foreach (bool adaptive in new[] { false, true })
+            {
+                string init = adaptive ? "MediumCausalCompactAdaptiveInit" : "MediumCausalCompactPeriodicInit";
+                void Init()
+                {
+                    ulong[] args = [Addr(owner), ownerCells, Addr(arena), extent, 96, 3];
+                    if (!adaptive) args = [.. args, 3UL];
+                    Assert.Equal(1UL, Invoke(init, args));
+                }
+                ulong Project(string entry, int offset, int count) => Invoke(entry,
+                    Addr(owner), ownerCells, Addr(arena), extent, Addr(rows + offset * 39 * 8),
+                    (ulong)(count * 39), (ulong)count, Addr(scratch), scratchCells, 0);
+                ulong Counter(int ordinal, ulong context) => Invoke("MediumCausalCompactCounter",
+                    Addr(owner), ownerCells, Addr(arena), extent, (ulong)ordinal, context, Addr(scratch), scratchCells);
+                const string scalar = "MediumCausalProjectBatch", regional = "MediumCausalProjectRegional";
+                for (int i = 0; i < events * 39; i++) Put(rows, i, 0);
+                var heads = new int[4];
+                var ticks = new int[4];
+                var expected = new ulong[events, 4];
+                for (int i = 0; i < events; i++)
+                {
+                    // Adaptive learns unequal AAB increments. After two
+                    // stable cycles, change phase ordering and learn again.
+                    int context = adaptive ? (i < 48 ? (i % 3 == 2 ? 2 : 1) :
+                        (i % 3 == 0 ? 2 : 1)) : i % 3 + 1;
+                    Put(rows, i * 39 + 1, (ulong)context);
+                    Put(rows, i * 39 + 2, (ulong)++ticks[context]);
+                    Put(rows, i * 39 + 3, (ulong)i + 1);
+                    Put(rows, i * 39 + 4, (ulong)i + 1);
+                    Put(rows, i * 39 + 13, (ulong)heads[context]);
+                    heads[context] = i + 1;
+                    expected[i, context] = (ulong)ticks[context];
+                }
+                Init();
+                Assert.Equal((ulong)events, Project(scalar, 0, events));
+                ulong directory = Read(owner, 866), used = Read(arena, 1);
+                Assert.True(directory < events);
+                for (int cut = 1; cut < events; cut++)
+                {
+                    Init();
+                    Assert.Equal((ulong)cut, Project(regional, 0, cut));
+                    Assert.Equal((ulong)(events - cut), Project(regional, cut, events - cut));
+                    Assert.Equal(directory, Read(owner, 866));
+                    Assert.Equal(used, Read(arena, 1));
+                    for (int i = 0; i < events; i++)
+                    for (ulong d = 1; d <= 3; d++)
+                        Assert.Equal(expected[i, (int)d], Counter(i + 1, d));
+                }
+                const int invalid = 31;
+                foreach (int field in new[] { 2, 3, 4, 12, 13, 14, 21, 22 })
+                {
+                    int cell = invalid * 39 + field;
+                    ulong original = Read(rows, cell);
+                    Put(rows, cell, field is 12 or 14 or 21 or 22 ? (ulong)invalid + 1 : 0UL);
+                    Init();
+                    Assert.Equal((ulong)invalid, Project(regional, 0, events));
+                    Assert.Equal((ulong)invalid, Read(owner, 2));
+                    Assert.Equal(0UL, Project(regional, invalid, events - invalid));
+                    Put(rows, cell, original);
+                    Assert.Equal((ulong)(events - invalid), Project(regional, invalid, events - invalid));
+                    Assert.Equal(directory, Read(owner, 866));
+                    Assert.Equal(used, Read(arena, 1));
+                }
             }
         }
         finally
