@@ -442,6 +442,22 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return TemporalTypedScheduleMediumPagedRegional(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @window, @windowExtent, @control, @controlExtent, @budget)
     }
 
+    // TJIT-OPT-06 opt-in coordinator ABI. Status 7 means the virtual
+    // descriptor is pending durable publication AND the in-memory causal
+    // index is caught up. Control remains in status 6. Status 6 means
+    // execution succeeded but causal catch-up must be retried separately.
+    // Never acknowledge here: the provider receipt protocol is unchanged.
+    func TemporalTypedScheduleMediumPagedVirtualPublish(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 window,t_uint64 windowExtent,t_uint64 control,t_uint64 controlExtent,t_uint64 budget,t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 memo,t_uint64 memoExtent) -> t_uint64
+    {
+        t_uint64 result = TemporalTypedScheduleMediumPagedVirtualMemo(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @window, @windowExtent, @control, @controlExtent, @budget, @owner, @ownerExtent, @arena, @extent, @memo, @memoExtent)
+        if @result == 6
+            if TemporalTypedMediumVirtualCausalCatchUpFused(@control, @controlExtent, @owner, @ownerExtent, @arena, @extent)
+                return 7
+            end
+        end
+        return @result
+    }
+
     // The host supplies only admitted exact dependency rows from the
     // authenticated journal, not a guest assertion about their clocks.
     // Zero dependency requires no row; nonzero edges must precede pending.

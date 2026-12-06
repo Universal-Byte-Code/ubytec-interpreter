@@ -4873,16 +4873,18 @@ public sealed partial class PortableSelfHostedTemporalTests
                     int directPowerEntry = Entry("MediumExecuteAffinePairVirtualMemoDirectPower");
                     int directEntry = Entry("MediumExecuteAffinePairVirtual");
                     int virtualMemoEntry = Entry("ScheduleMediumPagedVirtualMemo");
+                    int publishEntry = Entry("ScheduleMediumPagedVirtualPublish");
+                    int fusedCatchEntry = Entry("MediumVirtualCausalCatchUpFused");
                     ulong[] virtualMemo = [.. virt, Addr(memo), 25UL];
                     ulong[] direct = [Addr(control), 20, 0, 128, Addr(window), 234];
                     ulong[] cached = [.. direct, Addr(memo), 17UL];
                     output("native-pair-memo,mode,sample,turns,windows,first_schedule_ns,mean_hot_schedule_ns,total_ns_per_window,hits,power_hits");
                     for (int sample = -1; sample < 5; sample++)
-                    for (int variant = 0; variant < 8; variant++)
+                    for (int variant = 0; variant < 10; variant++)
                     {
-                        int mode = (variant + sample + 1) % 8;
-                        bool useMemo = mode is 1 or 2 or 3 or 5 or 6 or 7;
-                        bool usePower = mode is 2 or 3 or 5 or 6 or 7;
+                        int mode = (variant + sample + 1) % 10;
+                        bool useMemo = mode is 1 or 2 or 3 or 5 or 6 or 7 or 8 or 9;
+                        bool usePower = mode is 2 or 3 or 5 or 6 or 7 or 8 or 9;
                         ulong extent = usePower ? 25UL : 17UL;
                         cached[7] = extent;
                         Start(turns);
@@ -4902,14 +4904,19 @@ public sealed partial class PortableSelfHostedTemporalTests
                                 5 => Native(virtualMemoEntry, virtualMemo),
                                 6 => Native(rootEntry, cached),
                                 7 => Native(directPowerEntry, cached),
+                                8 => Native(virtualMemoEntry, virtualMemo),
+                                9 => Native(publishEntry, virtualMemo),
                                 _ => useMemo ? Native(mode == 3 ? fusedEntry : memoEntry, cached) : Native(directEntry, direct)
                             };
                             double scheduleNs = Ns(mark);
-                            Assert.Equal(6UL, status);
+                            Assert.Equal(mode == 9 ? 7UL : 6UL, status);
                             if (windows == 0) first = scheduleNs; else hot += scheduleNs;
                             ulong next = Read(control, 1);
                             Assert.True(next > current);
-                            Assert.Equal(1UL, Native(virtualCatchEntry, virtualCatch));
+                            if (mode == 9)
+                                Assert.Equal(next, Read(owner, 2));
+                            else
+                                Assert.Equal(1UL, Native(mode == 8 ? fusedCatchEntry : virtualCatchEntry, virtualCatch));
                             ack[2] = next;
                             Assert.Equal(1UL, Native(virtualAckEntry, ack));
                             current = next; windows++;
@@ -4920,7 +4927,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                         ulong powerHits = usePower ? Read(memo, 24) : 0;
                         if (usePower) Assert.Equal(windows - 2, powerHits);
                         if (sample >= 0)
-                            output(FormattableString.Invariant($"native-pair-memo,{(mode == 7 ? "direct-power" : mode == 6 ? "root-fused" : mode == 5 ? "scheduler-memo" : mode == 4 ? "scheduler" : mode == 3 ? "fused" : mode == 2 ? "powered" : useMemo ? "cached" : "uncached")},{sample},{turns},{windows},{first:F1},{hot / (windows - 1):F1},{total / windows:F1},{Read(memo, 16)},{powerHits}"));
+                            output(FormattableString.Invariant($"native-pair-memo,{(mode == 9 ? "scheduler-publish" : mode == 8 ? "scheduler-fast-catch" : mode == 7 ? "direct-power" : mode == 6 ? "root-fused" : mode == 5 ? "scheduler-memo" : mode == 4 ? "scheduler" : mode == 3 ? "fused" : mode == 2 ? "powered" : useMemo ? "cached" : "uncached")},{sample},{turns},{windows},{first:F1},{hot / (windows - 1):F1},{total / windows:F1},{Read(memo, 16)},{powerHits}"));
                     }
                 }
 
@@ -5279,6 +5286,8 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Address(causalOwner), "871", Address(causalArena), "4096", Address(causalScratch), "512", "0");
             long VirtualCatchUp() => Invoke("TemporalTypedMediumVirtualCausalCatchUp", Address(control), "20",
                 Address(causalOwner), "871", Address(causalArena), "4096");
+            long FusedCatchUp() => Invoke("TemporalTypedMediumVirtualCausalCatchUpFused", Address(control), "20",
+                Address(causalOwner), "871", Address(causalArena), "4096");
             Assert.Equal(5L, Paged());
             Assert.Equal(1L, CatchUp());
             Assert.Equal(1L, Ack(1));
@@ -5291,6 +5300,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Assert.Equal(1L, Ack(ordinal));
             }
             Assert.Equal(0L, VirtualCatchUp());
+            Assert.Equal(0L, FusedCatchUp());
             long arenaUsed = Marshal.ReadInt64(causalArena, 8);
             Assert.Equal(6L, Virtual(3));
             Assert.Equal(64L, Marshal.ReadInt64(descriptor, 2 * 8));
@@ -5299,10 +5309,21 @@ public sealed partial class PortableSelfHostedTemporalTests
             // Reject a mismatched descriptor before publishing any history.
             Marshal.WriteInt64(descriptor, 1 * 8, 2L);
             Assert.Equal(0L, VirtualCatchUp());
+            Assert.Equal(0L, FusedCatchUp());
             Assert.Equal(3L, Marshal.ReadInt64(causalOwner, 2 * 8));
             Marshal.WriteInt64(descriptor, 1 * 8, 3L);
+            var priorOwner = new long[871];
+            Marshal.Copy(causalOwner, priorOwner, 0, priorOwner.Length);
             Assert.Equal(1L, VirtualCatchUp());
-            Assert.Equal(1L, VirtualCatchUp()); // retry while pending
+            var referenceOwner = new long[871];
+            Marshal.Copy(causalOwner, referenceOwner, 0, referenceOwner.Length);
+            Marshal.Copy(priorOwner, 0, causalOwner, priorOwner.Length);
+            Assert.Equal(1L, FusedCatchUp());
+            var fusedOwner = new long[871];
+            Marshal.Copy(causalOwner, fusedOwner, 0, fusedOwner.Length);
+            Assert.Equal(referenceOwner, fusedOwner);
+            Assert.Equal(1L, FusedCatchUp()); // retry while pending
+            Assert.Equal(1L, VirtualCatchUp());
             Assert.Equal(67L, Marshal.ReadInt64(causalOwner, 2 * 8));
             Assert.Equal(1L, Marshal.ReadInt64(causalOwner, 866 * 8));
             Assert.Equal(arenaUsed, Marshal.ReadInt64(causalArena, 8));
@@ -5384,7 +5405,7 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(1L, Prepare());
             Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
             Assert.Equal(1L, Invoke("TemporalTypedMediumAffinePairMemoInit", Address(powerMemo), "25"));
-            long Scheduled(long budget, long suppliedFuel, nint? cache = null) => Invoke("TemporalTypedScheduleMediumPagedVirtualMemo",
+            long Scheduled(long budget, long suppliedFuel, nint? cache = null) => Invoke("TemporalTypedScheduleMediumPagedVirtualPublish",
                 Address(run), suppliedFuel.ToString(), Address(state), "11", Address(scalarQueue), "12", "1",
                 Address(effect), "24", Address(descriptor), "234", Address(control), "20", budget.ToString(),
                 Address(causalOwner), "871", Address(causalArena), "4096", Address(cache ?? powerMemo), "25");
@@ -5411,12 +5432,15 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.True(largeCount > 999_000);
             Assert.Equal(0L, Scheduled(0, fuelBudget));
             Assert.Equal(0L, Scheduled(long.MaxValue, fuelBudget - 1));
-            Assert.Equal(6L, Scheduled(long.MaxValue, fuelBudget));
+            Assert.Equal(7L, Scheduled(long.MaxValue, fuelBudget));
+            Assert.Equal(6L, Marshal.ReadInt64(control));
             Assert.Equal(0L, Scheduled(long.MaxValue, fuelBudget)); // pending publication
             Assert.Equal(largeCount, Marshal.ReadInt64(descriptor, 2 * 8));
             long lastOrdinal = 3 + largeCount;
             Assert.Equal(lastOrdinal, Marshal.ReadInt64(control, 8));
             Assert.Equal(initialFuel - largeCount, Marshal.ReadInt64(state, 8));
+            Assert.Equal(lastOrdinal, Marshal.ReadInt64(causalOwner, 2 * 8));
+            Assert.Equal(1L, FusedCatchUp());
             Assert.Equal(1L, VirtualCatchUp());
             Assert.Equal(1L, VirtualCatchUp());
             Assert.Equal(1L, Marshal.ReadInt64(causalOwner, 866 * 8));

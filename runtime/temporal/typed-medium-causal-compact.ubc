@@ -1028,6 +1028,19 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
     // Retry is idempotent; all rejected requests leave the owner unchanged.
     func TemporalTypedMediumVirtualCausalCatchUp(t_uint64 control,t_uint64 controlExtent,t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent) -> t_uint64
     {
+        return TemporalTypedMediumVirtualCausalCatchUpCore(@control, @controlExtent, @owner, @ownerExtent, @arena, @extent, 0)
+    }
+
+    // Same validation and retry contract. The admitted unit-affine tail
+    // has tick == ordinal, so the checked descriptor end proves both
+    // ordinal and tick additions safe; no second capacity scan is needed.
+    func TemporalTypedMediumVirtualCausalCatchUpFused(t_uint64 control,t_uint64 controlExtent,t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent) -> t_uint64
+    {
+        return TemporalTypedMediumVirtualCausalCatchUpCore(@control, @controlExtent, @owner, @ownerExtent, @arena, @extent, 1)
+    }
+
+    func TemporalTypedMediumVirtualCausalCatchUpCore(t_uint64 control,t_uint64 controlExtent,t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 fused) -> t_uint64
+    {
         local
         {
             t_uint64 descriptor 0 t_uint64 first 0 t_uint64 count 0
@@ -1062,6 +1075,13 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
             return 0
         end
         if @published == @last
+            return 1
+        end
+        if @fused
+            // VirtualValid proved first + count cannot wrap. Capacity,
+            // profile, current frontier, context and unit tick were
+            // checked above, with no writes since those checks.
+            call TemporalCellSet(@owner, 2, @last)
             return 1
         end
         return TemporalTypedMediumCausalAffinePublishExtent(@owner, @ownerExtent, @arena, @extent, @first, TemporalCellGet(@tail, 0), 1, @first, @count) == @count
