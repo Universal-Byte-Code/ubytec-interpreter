@@ -1,4 +1,5 @@
 using Ubytec.Language.Tools;
+using Ubytec.Language.AST;
 using Xunit;
 
 namespace Ubytec.Tests;
@@ -20,6 +21,36 @@ public class RepositoryUbcFormattingTests
         Assert.True(
             offenders.Length == 0,
             "UBC source must use canonical four-space structural indentation:\n" + string.Join('\n', offenders));
+    }
+
+    [Fact]
+    public void RuntimeAndExamplesCanMigrateToStrictStatementSyntax()
+    {
+        string root = FindRepositoryRoot();
+        string[] paths = new[] { "runtime", "examples" }
+            .SelectMany(directory => Directory.EnumerateFiles(Path.Combine(root, directory),
+                "*.ubc", SearchOption.AllDirectories))
+            .OrderBy(path => path, StringComparer.Ordinal).ToArray();
+        Assert.NotEmpty(paths);
+        var failures = new List<string>();
+        foreach (string path in paths)
+        {
+            try
+            {
+                string source = File.ReadAllText(path);
+                string migrated = SourceCompiler.MigrateStatementTerminators(source);
+                if (migrated != SourceCompiler.MigrateStatementTerminators(migrated))
+                    failures.Add(Path.GetRelativePath(root, path) + ": migration is not idempotent");
+                if (path.StartsWith(Path.Combine(root, "examples") + Path.DirectorySeparatorChar,
+                    StringComparison.Ordinal) && source.ReplaceLineEndings("\n") != migrated)
+                    failures.Add(Path.GetRelativePath(root, path) + ": example is not explicitly terminated");
+            }
+            catch (Exception error)
+            {
+                failures.Add(Path.GetRelativePath(root, path) + ": " + error.Message);
+            }
+        }
+        Assert.True(failures.Count == 0, "Strict syntax migration failures:\n" + string.Join('\n', failures));
     }
 
     private static bool IsCanonicallyFormatted(string path)
