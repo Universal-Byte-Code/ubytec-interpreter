@@ -66,6 +66,16 @@ public static class TemporalRuntimeSource
             contractManifest: null, includeIndexedExecutable: true, portableContracts: reference.PortableContracts,
             executionProfile: PortableExecutionProfile.UnsafeCells, omitSyntaxTokens: true);
         var expected = PortableX64Backend.Compile(referenceBytes);
+        PortableBinaryVerifier.Verify(runtime);
+        var executable = PortableBinaryCodec.Decode(runtime).Executable;
+        if (executable is null || executable.Contexts.Restricted || executable.Imports.Count != 0 ||
+            (uint)functionIndex >= (uint)executable.Functions.Count)
+            throw new InvalidDataException("Affine specialization requires a closed unrestricted trusted runtime.");
+        var function = executable.Functions[functionIndex];
+        if (function.ArgumentTypeIndices.Count != 5 || function.LocalTypeIndices.Count != 0 ||
+            function.Instructions.Any(instruction => instruction is not (PortableMemoryInstruction or PortableOperandFreeInstruction or PortableReturnInstruction)) ||
+            executable.Exports.Any(export => export.FunctionIndex == (uint)functionIndex))
+            throw new InvalidDataException("Invalid private affine helper signature.");
         var candidate = PortableX64Backend.Compile(runtime);
         if (expected.FunctionLabels.Count != 1 || candidate.ImportLabels.Count != 0 ||
             (uint)functionIndex >= (uint)candidate.FunctionLabels.Count)

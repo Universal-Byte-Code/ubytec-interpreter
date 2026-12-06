@@ -1,5 +1,6 @@
 using Ubytec.Language.AST;
 using Ubytec.Language.Tools;
+using Ubytec.Language.Portable;
 using Xunit;
 
 namespace Ubytec.Tests;
@@ -71,6 +72,42 @@ public sealed class TemporalRuntimeSourceTests
             Assert.Throws<InvalidDataException>(() => TemporalRuntimeSource.Compose(runtime));
         }
         finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public void TrustedAffineHelperRequiresExactArithmeticBody()
+    {
+        byte[] Image(string expression, PortableExecutionProfile profile = PortableExecutionProfile.UnsafeCells)
+        {
+            var compiled = SourceCompiler.CompileSemantic($$"""
+                module (name:"affine_test",version:"0.1",author:"Ubytec")
+                {
+                    func First() -> t_uint64
+                    {
+                        return 1
+                    }
+                    func TemporalTypedAffinePoweredFormNative(t_uint64 a,t_uint64 b,t_uint64 c,t_uint64 x,t_uint64 y) -> t_uint64
+                    {
+                        return {{expression}}
+                    }
+                }
+                """, processImage: false);
+            return PortableModuleFormat.Encode(compiled.Module, contractManifest: null,
+                includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
+                executionProfile: profile, omitSyntaxTokens: true);
+        }
+        byte[] valid = Image("@a * @x + @b * @y + @c");
+        var canonical = PortableX64Backend.Compile(valid);
+        var native = TemporalRuntimeSource.CompileWithAffineForm(valid, 1);
+        Assert.Equal(canonical.FunctionLabels, native.FunctionLabels);
+        Assert.DoesNotContain("certified affine dynamic form", canonical.Assembly);
+        Assert.Contains("certified affine dynamic form", native.Assembly);
+        Assert.Throws<InvalidDataException>(() => TemporalRuntimeSource.CompileWithAffineForm(valid, 0));
+        Assert.Throws<InvalidDataException>(() => TemporalRuntimeSource.CompileWithAffineForm(valid, 2));
+        Assert.Throws<InvalidDataException>(() => TemporalRuntimeSource.CompileWithAffineForm(
+            Image("@a * @x + @b * @y - @c"), 1));
+        Assert.Throws<InvalidDataException>(() => TemporalRuntimeSource.CompileWithAffineForm(
+            Image("@a * @x + @b * @y + @c", PortableExecutionProfile.DirectOnly), 1));
     }
 
     private sealed class SourceFixture : IDisposable
