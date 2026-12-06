@@ -1,4 +1,5 @@
 using Ubytec.Language.Operations;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
 using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 
 namespace Ubytec.Language.Portable;
@@ -233,6 +234,121 @@ internal sealed class PortableTypedRegionPlan
             Kind.Scalar => RegionalOpcodes.Scalars[step.Opcode],
             _ => null
         });
+    }
+
+    // R6a: a bounded compiler for an exact, public integer stack prefix.
+    // The accumulator follows x -> A*x+B in Z/(2^64). There is no
+    // canonicalization at intermediate typed-cell arithmetic boundaries.
+    // A leading binary op may consume two dynamic operands; a trailing
+    // PUSH may remain on the stack at a fuel/observation cut. Neither is
+    // erased from the semantic interval. No division, checked conversion,
+    // branch, binding, identity or potentially trapping op is summarized.
+    private readonly record struct AffineProgram(int Pc, int Count, bool Valid,
+        PrimitiveType? Type, byte Leading, ulong A, ulong B,
+        int Operations, bool NeedsExtraCell, Operand.Value? Trailing);
+    private AffineProgram[]? affinePrograms;
+    private static bool IsAffineType(PrimitiveType type) =>
+        type is PrimitiveType.Int64 or PrimitiveType.UInt64;
+
+    private AffineProgram CompileAffine(int pc, int count)
+    {
+        AffineProgram Reject() => new(pc, count, false, null, 0, 0, 0, 0, false, null);
+        int end = pc + count, cursor = pc;
+        byte leading = 0;
+        ulong a = 1, b = 0;
+        int operations = 0;
+        bool extra = false;
+        PrimitiveType? type = null;
+        Operand.Value? trailing = null;
+        while (cursor < end && steps[cursor] is { Kind: Kind.Nop, Argument: 1 }) cursor++;
+        if (cursor < end && steps[cursor] is { Kind: Kind.Scalar, Opcode: >= 0x20 and <= 0x22 } first)
+        {
+            leading = first.Opcode;
+            operations++;
+            cursor++;
+        }
+        while (cursor < end)
+        {
+            var step = steps[cursor++];
+            if (step is { Kind: Kind.Nop, Argument: 1 }) continue;
+            if (step is { Kind: Kind.Scalar, Opcode: 0x25 or 0x26 or 0x27 or 0x33 })
+            {
+                operations++;
+                switch (step.Opcode)
+                {
+                    case 0x25: b = unchecked(b + 1); break;
+                    case 0x26: b = unchecked(b - 1); break;
+                    case 0x27: a = unchecked(0UL - a); b = unchecked(0UL - b); break;
+                    case 0x33: a = unchecked(0UL - a); b = ~b; break;
+                }
+                continue;
+            }
+            if (step is not { Kind: Kind.Push, Literal: Operand.Value literal } ||
+                literal.Content.Visibility != PortableEventVisibility.Public ||
+                !IsAffineType(literal.Content.Type))
+                return Reject();
+            extra = true;
+            // Preserve a cut after PUSH (including following NOPs).
+            while (cursor < end && steps[cursor] is { Kind: Kind.Nop, Argument: 1 }) cursor++;
+            if (cursor == end)
+            {
+                trailing = literal;
+                break;
+            }
+            if (steps[cursor++] is not { Kind: Kind.Scalar, Opcode: >= 0x20 and <= 0x22 } op ||
+                type is not null && type != literal.Content.Type)
+                return Reject();
+            type = literal.Content.Type;
+            ulong k = literal.Content.UnsignedBits;
+            operations++;
+            switch (op.Opcode)
+            {
+                case 0x20: b = unchecked(b + k); break;
+                case 0x21: b = unchecked(b - k); break;
+                case 0x22: a = unchecked(a * k); b = unchecked(b * k); break;
+            }
+        }
+        return operations >= 2 ? new(pc, count, true, type, leading, a, b,
+            operations, extra, trailing) : Reject();
+    }
+
+    // Only private scratch may be supplied. A failed dynamic guard does
+    // not modify it; the ordinary regional evaluator remains available.
+    internal bool TryApplyAffineInterval(int pc, int count, List<Operand> stack,
+        int maxStack, out int operations)
+    {
+        operations = 0;
+        if (count is < 2 or > 256 || GetCertifiedPrefixes(pc, count).Scalar != count)
+            return false;
+        var entries = affinePrograms ??= new AffineProgram[32];
+        int slot = (int)(unchecked((uint)pc * 2654435761U ^ (uint)count) % 32);
+        ref var program = ref entries[slot];
+        if (program.Count == 0 || program.Pc != pc || program.Count != count)
+            program = CompileAffine(pc, count);
+        if (!program.Valid || stack.Count > maxStack) return false;
+        int inputs = program.Leading == 0 ? 1 : 2;
+        if (stack.Count < inputs || stack[stack.Count - inputs] is not Operand.Value input ||
+            input.Content.Visibility != PortableEventVisibility.Public || !IsAffineType(input.Content.Type) ||
+            program.Type is PrimitiveType expected && expected != input.Content.Type)
+            return false;
+        int afterLeading = stack.Count - inputs + 1;
+        if (program.NeedsExtraCell && afterLeading >= maxStack) return false;
+        ulong bits = input.Content.UnsignedBits;
+        if (program.Leading != 0)
+        {
+            if (stack[^1] is not Operand.Value right || right.Content.Type != input.Content.Type ||
+                right.Content.Visibility != PortableEventVisibility.Public ||
+                !ScalarCellOperations.TryBinary(program.Leading, bits, right.Content.UnsignedBits, out bits))
+                return false;
+        }
+        var result = RuntimeCellOperand.MaterializeArithmeticScalar(
+            new(input.Content.Type, unchecked((long)(program.A * bits + program.B))),
+            publicBooleanMemo, publicSmallIntegerMemo);
+        if (inputs == 2) stack.RemoveAt(stack.Count - 1);
+        stack[^1] = result;
+        if (program.Trailing is not null) stack.Add(program.Trailing);
+        operations = program.Operations;
+        return true;
     }
 
     // Work only on the adapter's generation-guarded private stack. A failed
