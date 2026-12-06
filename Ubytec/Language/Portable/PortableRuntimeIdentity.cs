@@ -329,6 +329,30 @@ public sealed class PortableRuntimeIdentity
         return site;
     }
 
+    // The table is built once by RegisterManagedTyped from the verified
+    // resident functions and is never mutated. Share a read-only slice
+    // with the historical segment, not a copied per-occurrence site array.
+    internal PortableTypedActivationSite PreviewTypedScalarInterval(PortableActivationId activation,
+        PortableTypedRegionPlan plan, int pc, int count, out PortableRuntimeEventId first,
+        out ReadOnlyMemory<string> regionOpcodes)
+    {
+        var active = RequireCurrentTyped(activation);
+        var loaded = Instance(active.Instance);
+        var site = TypedSite(active, loaded);
+        var opcodes = loaded.TypedOpcodes![active.Function];
+        if (count is < 2 or > 256 || pc < 0 || count > opcodes.Length - pc ||
+            plan.GetPublicScalarPrefix(pc, count) != count)
+            throw new InvalidDataException("Invalid typed scalar interval.");
+        for (int i = 0; i < count; ++i)
+            if (!plan.MatchesPublicScalarOpcode(pc + i, opcodes[pc + i]))
+                throw new InvalidDataException("Regional opcode differs from resident identity.");
+        ulong previous = GetContext(activation.Context).LastEvent;
+        _ = checked(previous + (ulong)count);
+        first = new(activation.Context, checked(previous + 1));
+        regionOpcodes = opcodes.AsMemory(pc, count);
+        return site;
+    }
+
     // Only the synchronous coordinator uses this after ledger admission.
     // No guest callback or competing owner can intervene between the two.
     internal void CompleteTypedNopInterval(PortableActivationId activation,

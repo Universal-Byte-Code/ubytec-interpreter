@@ -786,18 +786,30 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     // No callbacks, external observations or additional participants are
     // permitted between identity reservation, publication and round advance.
     internal int TryCommitExclusiveNopInterval(PortableActivationId activation,
-        int pc, int requested, int remainingFuel)
+        int pc, int requested, int remainingFuel) =>
+        TryCommitExclusiveLocalInterval(activation, null, pc, requested, remainingFuel);
+
+    internal int TryCommitExclusiveLocalInterval(PortableActivationId activation,
+        PortableTypedRegionPlan? scalarPlan, int pc, int requested, int remainingFuel)
     {
         var context = activation.Context;
         int count = GetExclusiveTypedRegionBudget(context, requested, remainingFuel);
         if (count < 2 || !TypedCanProgress(context.Ordinal) || _lastNominalAdmission is not null)
             return 0;
-        var site = Identity.PreviewTypedNopInterval(activation, pc, count, out var first);
+        // A prepared scalar workspace has an exact extent; it cannot be
+        // shortened after evaluation. Refuse rather than publish a prefix
+        // inconsistent with the proposed state.
+        if (scalarPlan is not null && count != requested) return 0;
+        PortableRuntimeEventId first;
+        ReadOnlyMemory<string> opcodes = default;
+        var site = scalarPlan is null
+            ? Identity.PreviewTypedNopInterval(activation, pc, count, out first)
+            : Identity.PreviewTypedScalarInterval(activation, scalarPlan, pc, count, out first, out opcodes);
         ulong endRound = checked(Round + (ulong)count);
         _inRound = true;
         try
         {
-            if (!Publication.TryPublishNopInterval(first, checked(Round + 1), site, pc, count))
+            if (!Publication.TryPublishLocalInterval(first, checked(Round + 1), site, pc, count, opcodes))
                 return 0;
             Identity.CompleteTypedNopInterval(activation, first, count);
             Round = endRound;

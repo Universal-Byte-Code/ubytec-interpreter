@@ -852,7 +852,7 @@ internal sealed class PortableDeferredInstructionPage
 // NOP interval. No dynamic admission authority is conveyed by this type.
 // The coordinator/ledger must establish the origin and exact extent before
 // exposing it. Logical coordinates require no row array or event objects.
-internal sealed class PortableDeferredNopSegment
+internal class PortableDeferredInstructionSegment
 {
     private static readonly string Opcode = Convert.ToHexString(
         PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.Nop, 0).Encode());
@@ -860,18 +860,21 @@ internal sealed class PortableDeferredNopSegment
     private readonly ulong logical, round;
     private readonly PortableTypedActivationSite activation;
     private readonly int firstPc;
+    private readonly ReadOnlyMemory<string> opcodes;
     private PortablePublishedEvent?[]? exported;
 
     internal int Start { get; }
     internal int Count { get; }
 
-    internal PortableDeferredNopSegment(int start, int count, PortableRuntimeEventId first,
-        ulong logical, ulong round, PortableTypedActivationSite activation, int firstPc)
+    internal PortableDeferredInstructionSegment(int start, int count, PortableRuntimeEventId first,
+        ulong logical, ulong round, PortableTypedActivationSite activation, int firstPc,
+        ReadOnlyMemory<string> opcodes)
     {
         ArgumentNullException.ThrowIfNull(activation);
         if (start < 0 || count is < 1 or > 256 || firstPc < 0 ||
             first.Context.Session == Guid.Empty || first.Context.Ordinal == 0 ||
-            first.Sequence == 0 || logical == 0 || round == 0)
+            first.Sequence == 0 || logical == 0 || round == 0 ||
+            !opcodes.IsEmpty && opcodes.Length != count)
             throw new InvalidDataException("Invalid virtual instruction interval.");
         // Preflight all arithmetic before exposing even the first row.
         _ = checked(start + count);
@@ -887,6 +890,7 @@ internal sealed class PortableDeferredNopSegment
         this.round = round;
         this.activation = activation;
         this.firstPc = firstPc;
+        this.opcodes = opcodes;
     }
 
     private void RequireSlot(int slot)
@@ -939,7 +943,8 @@ internal sealed class PortableDeferredNopSegment
         if (current is not null) return current;
         var id = Id(slot);
         int pc = firstPc + slot;
-        var typed = new PortableTypedEventData(activation, new(activation, pc, Opcode));
+        var typed = new PortableTypedEventData(activation, new(activation, pc,
+            opcodes.IsEmpty ? Opcode : opcodes.Span[slot]));
         var effect = new PortableTemporalEffect(id, PortableTemporalEffectKind.TypedInstruction,
             round + (uint)slot, (ulong)pc, Array.Empty<PortableRuntimeEventId>(),
             activation.ActivationOrdinal, Typed: typed);
@@ -948,6 +953,11 @@ internal sealed class PortableDeferredNopSegment
         return System.Threading.Interlocked.CompareExchange(ref cache[slot], value, null) ?? value;
     }
 }
+
+// The uniform NOP representation needs no reference to a resident table.
+internal sealed class PortableDeferredNopSegment(int start, int count, PortableRuntimeEventId first,
+    ulong logical, ulong round, PortableTypedActivationSite activation, int firstPc)
+    : PortableDeferredInstructionSegment(start, count, first, logical, round, activation, firstPc, default);
 
 internal readonly struct PortableAdmittedOrder
 {
@@ -963,7 +973,7 @@ internal readonly struct PortableAdmittedOrder
     // supplies the slot when reconstructing a transient order handle.
     internal object Storage => backing ?? throw new InvalidDataException("Absent journal order.");
     internal static PortableAdmittedOrder FromStorage(object backing, int position) =>
-        new(backing, backing is PortableDeferredNopSegment segment ? segment.Slot(position) :
+        new(backing, backing is PortableDeferredInstructionSegment segment ? segment.Slot(position) :
             position & PortableDeferredInstructionPage.Mask);
     internal static PortableAdmittedOrder FromPublic(PortablePublishedEvent entry)
     {
@@ -975,12 +985,12 @@ internal readonly struct PortableAdmittedOrder
     internal static PortableAdmittedOrder FromDeferredInstruction(PortableDeferredInstruction row) => new(row);
     internal static PortableAdmittedOrder FromDeferredPage(PortableDeferredInstructionPage page, int slot) =>
         new(page, slot);
-    internal bool IsDeferredInstruction => backing is PortableDeferredInstruction or PortableDeferredInstructionPage or PortableDeferredNopSegment;
+    internal bool IsDeferredInstruction => backing is PortableDeferredInstruction or PortableDeferredInstructionPage or PortableDeferredInstructionSegment;
     internal bool IsEventMaterialized => backing switch
     {
         PortableDeferredInstruction row => row.IsMaterialized,
         PortableDeferredInstructionPage page => page.IsMaterialized(slot),
-        PortableDeferredNopSegment segment => segment.IsMaterialized(slot),
+        PortableDeferredInstructionSegment segment => segment.IsMaterialized(slot),
         _ => true
     };
     internal bool IsPresent => backing is not null;
@@ -990,7 +1000,7 @@ internal readonly struct PortableAdmittedOrder
         PortablePublishedEvent entry => entry.CommitSequence,
         PortableDeferredInstruction row => row.CommitSequence,
         PortableDeferredInstructionPage page => page.CommitSequence(slot),
-        PortableDeferredNopSegment segment => segment.CommitSequence(slot),
+        PortableDeferredInstructionSegment segment => segment.CommitSequence(slot),
         _ => ((PortableOrderedEvent)backing!).CommitSequence
     };
     internal ulong LogicalTime => backing switch
@@ -998,7 +1008,7 @@ internal readonly struct PortableAdmittedOrder
         PortablePublishedEvent entry => entry.LogicalTime,
         PortableDeferredInstruction row => row.LogicalTime,
         PortableDeferredInstructionPage page => page.LogicalTime(slot),
-        PortableDeferredNopSegment segment => segment.LogicalTime(slot),
+        PortableDeferredInstructionSegment segment => segment.LogicalTime(slot),
         _ => ((PortableOrderedEvent)backing!).LogicalTime
     };
     internal PortableRuntimeEventId Id => backing switch
@@ -1006,7 +1016,7 @@ internal readonly struct PortableAdmittedOrder
         PortablePublishedEvent entry => entry.Id,
         PortableDeferredInstruction row => row.Id,
         PortableDeferredInstructionPage page => page.Id(slot),
-        PortableDeferredNopSegment segment => segment.Id(slot),
+        PortableDeferredInstructionSegment segment => segment.Id(slot),
         _ => ((PortableOrderedEvent)backing!).Id
     };
     internal void ReadIdentityAndLogicalTime(out PortableRuntimeEventId id, out ulong logical)
@@ -1022,7 +1032,7 @@ internal readonly struct PortableAdmittedOrder
     internal IReadOnlyList<PortableRuntimeEventId> Dependencies => backing switch
     {
         PortablePublishedEvent entry => entry.Effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>(),
-        PortableDeferredInstruction or PortableDeferredInstructionPage or PortableDeferredNopSegment => Array.Empty<PortableRuntimeEventId>(),
+        PortableDeferredInstruction or PortableDeferredInstructionPage or PortableDeferredInstructionSegment => Array.Empty<PortableRuntimeEventId>(),
         _ => ((PortableOrderedEvent)backing!).Dependencies
     };
     internal PortablePublishedEvent? PublicEvent => backing switch
@@ -1030,7 +1040,7 @@ internal readonly struct PortableAdmittedOrder
         PortablePublishedEvent entry => entry,
         PortableDeferredInstruction row => row.Read(),
         PortableDeferredInstructionPage page => page.Read(slot),
-        PortableDeferredNopSegment segment => segment.Read(slot),
+        PortableDeferredInstructionSegment segment => segment.Read(slot),
         _ => ((PortableOrderedEvent)backing!).PublicEvent
     };
     internal PortableOrderedEvent Materialize() => backing is PortableOrderedEvent order
@@ -1415,7 +1425,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         // Only an already validated segment with the exact next commit
         // origin can extend this logical journal. Admission/index/causal
         // updates remain the responsibility of the publication owner.
-        internal void AddSegment(PortableDeferredNopSegment segment)
+        internal void AddSegment(PortableDeferredInstructionSegment segment)
         {
             ArgumentNullException.ThrowIfNull(segment);
             if (segment.Start != Count)
@@ -1956,6 +1966,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private bool _regionalNopPublication;
     internal int PublishedNopSegments { get; private set; }
     internal long PublishedVirtualNops { get; private set; }
+    internal int PublishedScalarSegments { get; private set; }
+    internal long PublishedVirtualScalarInstructions { get; private set; }
     internal int StoredOrderReferences => _events.StoredReferences;
 
     // Trusted experimental configuration, before any semantic admission.
@@ -1975,7 +1987,14 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     // live activation, static NOPs, observation boundary and fuel budget.
     // Unsupported configurations fall back without modifying the ledger.
     internal bool TryPublishNopInterval(PortableRuntimeEventId first, ulong firstRound,
-        PortableTypedActivationSite activation, int firstPc, int count)
+        PortableTypedActivationSite activation, int firstPc, int count) =>
+        TryPublishLocalInterval(first, firstRound, activation, firstPc, count, default);
+
+    // Nonempty opcode memory is a slice of the identity owner's immutable
+    // resident table. The caller has already checked the exact static
+    // operation extent and prepared every public scalar result.
+    internal bool TryPublishLocalInterval(PortableRuntimeEventId first, ulong firstRound,
+        PortableTypedActivationSite activation, int firstPc, int count, ReadOnlyMemory<string> opcodes)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!_regionalNopPublication || _causal is not { } causal ||
@@ -2000,10 +2019,11 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         if (!causal.TryPrepareLocalInterval(first, firstCommit, previous, previousCommit, count))
             return false;
         ulong logical = checked(index.CommittedLogicalTime + 1);
-        var segment = new PortableDeferredNopSegment(start, count, first, logical, firstRound,
-            activation, firstPc);
-        int nextSegments = checked(PublishedNopSegments + 1);
-        long nextVirtual = checked(PublishedVirtualNops + count);
+        var segment = new PortableDeferredInstructionSegment(start, count, first, logical, firstRound,
+            activation, firstPc, opcodes);
+        bool nop = opcodes.IsEmpty;
+        int nextSegments = checked((nop ? PublishedNopSegments : PublishedScalarSegments) + 1);
+        long nextVirtual = checked((nop ? PublishedVirtualNops : PublishedVirtualScalarInstructions) + count);
         // Close the scalar page even when the interval starts in its
         // interior. No later scalar append may reuse that sealed page.
         SealInstructionPage();
@@ -2020,8 +2040,16 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             _lastSequence = segment.Id(count - 1).Sequence;
         }
         causal.AppendLocalInterval(first, firstCommit, previous, previousCommit, count);
-        PublishedNopSegments = nextSegments;
-        PublishedVirtualNops = nextVirtual;
+        if (nop)
+        {
+            PublishedNopSegments = nextSegments;
+            PublishedVirtualNops = nextVirtual;
+        }
+        else
+        {
+            PublishedScalarSegments = nextSegments;
+            PublishedVirtualScalarInstructions = nextVirtual;
+        }
         return true;
     }
 

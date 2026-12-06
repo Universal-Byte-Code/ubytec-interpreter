@@ -177,6 +177,80 @@ internal sealed class PortableTypedRegionPlan
         return length;
     }
 
+    private static bool IsPublicScalarStep(Step step) =>
+        step is { Kind: Kind.Nop, Argument: 1 } ||
+        step.Kind == Kind.Scalar ||
+        step is { Kind: Kind.Push, Literal: Operand.Value value } &&
+            value.Content.Visibility == PortableEventVisibility.Public;
+
+    // Static extent only; no claim that a dynamic scalar operation succeeds.
+    // The final successor must remain within the same lexical region.
+    internal int GetPublicScalarPrefix(int pc, int budget)
+    {
+        if (budget < 0) throw new ArgumentOutOfRangeException(nameof(budget));
+        if (budget == 0 || !TryGetRegion(pc, out var region)) return 0;
+        int limit = Math.Min(budget, region.End - pc - 1);
+        int length = 0;
+        while (length < limit && IsPublicScalarStep(steps[pc + length])) length++;
+        return length;
+    }
+
+    private static class RegionalOpcodes
+    {
+        internal static readonly string Nop = Convert.ToHexString(
+            PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.Nop).Encode());
+        internal static readonly string Push = Convert.ToHexString(
+            PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.Push).Encode());
+        internal static readonly string?[] Scalars = Enumerable.Range(0, 256)
+            .Select(i => RuntimeCellOperand.IsScalar((byte)i)
+                ? Convert.ToHexString(PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.Scalar, (byte)i).Encode())
+                : null).ToArray();
+    }
+
+    internal bool MatchesPublicScalarOpcode(int pc, string opcode)
+    {
+        var step = steps[pc];
+        return IsPublicScalarStep(step) && opcode == (step.Kind switch
+        {
+            Kind.Nop => RegionalOpcodes.Nop,
+            Kind.Push => RegionalOpcodes.Push,
+            Kind.Scalar => RegionalOpcodes.Scalars[step.Opcode],
+            _ => null
+        });
+    }
+
+    // Work only on the adapter's generation-guarded private stack. A failed
+    // guard discards the entire proposal; an ordinary turn then establishes
+    // the precise first fault and its individual publication boundary.
+    internal bool TryApplyPublicScalarInterval(int pc, int count, List<Operand> stack, int maxStack)
+    {
+        if (count < 2 || GetPublicScalarPrefix(pc, count) != count || stack.Count > maxStack)
+            return false;
+        for (int i = 0; i < count; ++i)
+        {
+            int site = pc + i;
+            var step = steps[site];
+            if (step.Kind == Kind.Nop) continue;
+            if (step.Kind == Kind.Scalar)
+            {
+                int arity = RuntimeCellOperand.IsUnary(step.Opcode) ? 1 : 2;
+                if (stack.Count < arity) return false;
+                for (int j = 0; j < arity; j++)
+                    if (stack[stack.Count - 1 - j] is not Operand.Value value ||
+                        value.Content.Visibility != PortableEventVisibility.Public)
+                        return false;
+            }
+            if (!TryPrepareSuffix(site, stack, maxStack, out int next, out int? reentry,
+                out int remove, out var append) || next != site + 1 || reentry is not null)
+                return false;
+            if (append is not Operand.Value result || result.Content.Visibility != PortableEventVisibility.Public)
+                return false;
+            if (remove != 0) stack.RemoveRange(stack.Count - remove, remove);
+            stack.Add(append);
+        }
+        return true;
+    }
+
     internal bool Contains(int pc) => steps[pc].Kind != Kind.Generic;
 
     internal ReadOnlySpan<int> Bindings(int region) =>

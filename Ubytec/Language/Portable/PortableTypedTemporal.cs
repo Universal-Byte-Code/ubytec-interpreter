@@ -57,6 +57,8 @@ internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exce
     internal long RegionalNopInstructions { get; init; }
     internal long VirtualNopInstructions { get; init; }
     internal long VirtualNopIntervals { get; init; }
+    internal long VirtualScalarInstructions { get; init; }
+    internal long VirtualScalarIntervals { get; init; }
     internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
     internal IReadOnlyList<PortableLifecycleEvent> Activations { get; init; } = [];
 }
@@ -88,7 +90,7 @@ internal static class PortableTypedTemporal
         bool unchangedLocalStack = true, bool localStackSuffix = true,
         bool bindingStackSuffix = true, bool extendedStackSuffix = true, bool localStackRotation = true,
         bool indexedStackEdits = true, bool publicSmallIntegerMemo = false,
-        bool inlineOperandStack = false, bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = true, bool fusedPredecessorRead = true, bool generalPredecessorReuse = true, bool lastEventIdentity = true, bool contextHeadCoordinates = true, bool generalContextHead = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false, bool regionalNopExecution = false, bool regionalNopPublication = false)
+        bool inlineOperandStack = false, bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = true, bool fusedPredecessorRead = true, bool generalPredecessorReuse = true, bool lastEventIdentity = true, bool contextHeadCoordinates = true, bool generalContextHead = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false, bool regionalNopExecution = false, bool regionalNopPublication = false, bool regionalScalarPublication = false)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -111,7 +113,7 @@ internal static class PortableTypedTemporal
         using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length,
             maxMessages: maxMessages);
         if (causalMode != PortableLiveCausalMode.Disabled) coordinator.EnableCausalIndex(causalMode);
-        if (regionalNopPublication && causalMode == PortableLiveCausalMode.Adaptive &&
+        if ((regionalNopPublication || regionalScalarPublication) && causalMode == PortableLiveCausalMode.Adaptive &&
             !parallel && roots.Length == 1)
             coordinator.Publication.EnableRegionalNopPublication();
         if (!causalPlanningFeedback) coordinator.Publication.DisableCausalPlanningFeedback();
@@ -145,7 +147,8 @@ internal static class PortableTypedTemporal
             localStackRotation: localStackRotation, indexedStackEdits: indexedStackEdits,
             publicSmallIntegerMemo: publicSmallIntegerMemo, inlineOperandStack: inlineOperandStack,
             inlineMaterializationElision: inlineMaterializationElision, directLocalCommit: directLocalCommit, directOrdinaryCommit: directOrdinaryCommit, structuralCommitQueries: structuralCommitQueries, certifiedRegionAdmission: certifiedRegionAdmission, certifiedRegionContinuation: certifiedRegionContinuation, directRegionEventIdentity: directRegionEventIdentity, prevalidatedLocalCommit: prevalidatedLocalCommit,
-            regionalNopExecution: regionalNopExecution, regionalNopPublication: regionalNopPublication);
+            regionalNopExecution: regionalNopExecution, regionalNopPublication: regionalNopPublication,
+            regionalScalarPublication: regionalScalarPublication);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -451,7 +454,7 @@ internal static class PortableTypedTemporal
         bool publicBooleanMemo = false, bool swapLocalScratch = false, bool unchangedLocalStack = false, bool localStackSuffix = false,
         bool bindingStackSuffix = false, bool extendedStackSuffix = false, bool localStackRotation = false,
         bool indexedStackEdits = false, bool publicSmallIntegerMemo = false, bool inlineOperandStack = false,
-        bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false, bool regionalNopExecution = false, bool regionalNopPublication = false)
+        bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false, bool regionalNopExecution = false, bool regionalNopPublication = false, bool regionalScalarPublication = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -588,11 +591,11 @@ internal static class PortableTypedTemporal
                 }
             }, resolveQuiescence: coordinator.ResolveTypedQuiescence,
             persistentParallel: !ownedAdmission && linked is null && persistent is null,
-            tryExclusiveRegion: (regionalNopExecution || regionalNopPublication) && !parallel && roots.Length == 1 &&
+            tryExclusiveRegion: (regionalNopExecution || regionalNopPublication || regionalScalarPublication) && !parallel && roots.Length == 1 &&
                 !ownedAdmission && linked is null && persistent is null && runtimeAuthority is null &&
                 grants.Length == 0 && admittedMedia.Length == 0 && aggregates.Length == 0 &&
                 valuePipes.Length == 0
-                ? state => state.TryRunNopRegion(regionalNopPublication) : null);
+                ? state => state.TryRunNopRegion(regionalNopPublication || regionalScalarPublication, regionalScalarPublication) : null);
     }
 
     private sealed class Frame(int function, IReadOnlyList<Operand> arguments, bool memoizeDesignations, bool swapLocalScratch) : RuntimeFrame<int, Operand>(function, arguments, reuseManagedScratch: true, swapLocalScratch: swapLocalScratch)
@@ -628,6 +631,16 @@ internal static class PortableTypedTemporal
 
         internal LocalWorkspaceReceipt PrepareNopInterval(int nextPc) =>
             PrepareUnchangedLocalWorkspace(nextPc);
+
+        internal (LocalWorkspaceReceipt Receipt, bool Result) PrepareScalarInterval(
+            PortableTypedRegionPlan regions, int count, int maxStack) =>
+            PrepareLocalWorkspace<(PortableTypedRegionPlan Plan, int Pc, int Count, int Limit), bool>(
+                (regions, Pc, count, maxStack), static (state, stack) =>
+                {
+                    bool accepted = state.Plan.TryApplyPublicScalarInterval(
+                        state.Pc, state.Count, stack, state.Limit);
+                    return (accepted ? state.Pc + state.Count : state.Pc, accepted);
+                });
 
         internal void CommitPublishedLocalWorkspace(LocalWorkspaceReceipt receipt) =>
             CommitPrevalidatedLocalWorkspace(receipt);
@@ -845,6 +858,7 @@ internal static class PortableTypedTemporal
         private long hotRegionContinuations;
         private long regionalNopIntervals, regionalNopInstructions;
         private long virtualNopInstructions, virtualNopIntervals;
+        private long virtualScalarInstructions, virtualScalarIntervals;
         private bool causalContinuation;
         private long causalRegionContinuations;
         private PortableCausalRegionObservation causalVisit;
@@ -950,6 +964,8 @@ internal static class PortableTypedTemporal
                 RegionalNopInstructions = regionalNopInstructions,
                 VirtualNopInstructions = virtualNopInstructions,
                 VirtualNopIntervals = virtualNopIntervals,
+                VirtualScalarInstructions = virtualScalarInstructions,
+                VirtualScalarIntervals = virtualScalarIntervals,
                 Residences = dispatch.Residences,
                 Activations = Array.AsReadOnly(activations.ToArray())
             };
@@ -996,7 +1012,7 @@ internal static class PortableTypedTemporal
         // prerequisites. Existing hot continuation proves the live frame,
         // lexical path and execution phase; neither historical heat nor a
         // region alone authorizes skipping a logical round.
-        internal bool TryRunNopRegion(bool publishVirtual)
+        internal bool TryRunNopRegion(bool publishVirtual, bool publishScalar)
         {
             if (fuel < 2 || fault is not null || !dispatch.UnchangedLocalStack ||
                 !dispatch.FastLocalCommit || !TryHotContinuation() || hotFrame is not { } frame ||
@@ -1006,6 +1022,44 @@ internal static class PortableTypedTemporal
             var activation = frame.Live;
             int budget = coordinator.GetExclusiveTypedRegionBudget(context, 256, fuel);
             int length = regions.GetCanonicalNopPrefix(startPc, budget);
+            if (publishScalar)
+            {
+                int mixed = regions.GetPublicScalarPrefix(startPc, budget);
+                if (mixed >= 2 && mixed > length)
+                {
+                    // Speculation never publishes or touches live operands.
+                    // A trap or rejected guard takes the ordinary evaluator.
+                    RuntimeFrame<int, Operand>.LocalWorkspaceReceipt receipt = default;
+                    bool prepared = false;
+                    try
+                    {
+                        (receipt, prepared) = frame.PrepareScalarInterval(regions, mixed, maxStack);
+                    }
+                    catch (Exception error) when (error is SyntaxException or InvalidDataException)
+                    {
+                        // The frame has discarded its private preparation.
+                    }
+                    if (prepared)
+                    {
+                        frame.ValidateLocalWorkspace(receipt);
+                        int admitted = coordinator.TryCommitExclusiveLocalInterval(activation, regions, startPc, mixed, fuel);
+                        if (admitted != 0)
+                        {
+                            if (admitted != mixed)
+                                throw new InvalidOperationException("Scalar workspace extent disagrees with admission.");
+                            frame.CommitPublishedLocalWorkspace(receipt);
+                            fuel -= admitted;
+                            ResetRegionalContinuation(frame);
+                            virtualScalarIntervals++;
+                            virtualScalarInstructions += admitted;
+                            return true;
+                        }
+                    }
+                    // Do not retry a smaller speculative mixed extent. A
+                    // scalar turn restores the exact observation/fault cut.
+                    return false;
+                }
+            }
             if (length < 2) return false;
 
             if (publishVirtual)
@@ -1022,17 +1076,7 @@ internal static class PortableTypedTemporal
                         throw new InvalidOperationException("Regional workspace extent disagrees with admission.");
                     frame.CommitPublishedLocalWorkspace(receipt);
                     fuel -= admitted;
-                    ordinaryTurn = null;
-                    // These are optimization hints, not semantic state.
-                    // A skipped interior visit may not authorize a future
-                    // metadata/shape prediction. Restart its observation.
-                    causalVisit.Reset();
-                    jointRegion = null;
-                    learnedMetadataFrame = null;
-                    hasPeriodEntry = false;
-                    hotFrame = frame;
-                    hotPc = frame.Pc;
-                    causalContinuation = true;
+                    ResetRegionalContinuation(frame);
                     virtualNopIntervals++;
                     virtualNopInstructions += admitted;
                     regionalNopIntervals++;
@@ -1050,6 +1094,19 @@ internal static class PortableTypedTemporal
             regionalNopIntervals++;
             regionalNopInstructions += completed;
             return true;
+        }
+
+        private void ResetRegionalContinuation(Frame frame)
+        {
+            ordinaryTurn = null;
+            // Do not learn a shape from an unobserved scalar interior.
+            causalVisit.Reset();
+            jointRegion = null;
+            learnedMetadataFrame = null;
+            hasPeriodEntry = false;
+            hotFrame = frame;
+            hotPc = frame.Pc;
+            causalContinuation = true;
         }
 
         internal Prepared Prepare()
