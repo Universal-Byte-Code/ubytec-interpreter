@@ -243,7 +243,7 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     [Fact]
     public void RepeatedJournalIntervalsPreserveMixedPagesAndCapturedPrefixes()
     {
-        var pages = new PortableJournalPages<object>();
+        var pages = new PortableSegmentedJournalPages<object>();
         var scalar = new List<object>();
         void Add(object value, int count)
         {
@@ -302,6 +302,7 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     public void OrderJournalStoresVirtualSegmentsWithoutPerEventReferences()
     {
         var journal = new PortableEventPublication.OrderJournal();
+        journal.EnableSegments();
         var context = new PortableRuntimeContextId(Guid.NewGuid(), 1);
         var activation = new PortableTypedActivationSite(1, 1, 0, "test-artifact");
         var expected = new List<PortablePublishedEvent>();

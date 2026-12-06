@@ -1386,15 +1386,32 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     // Dense confidential pages retain ordinary indexed reference storage.
     internal sealed class OrderJournal
     {
+        // Keep the original typed-array storage on the default route.
+        // Segmented storage is chosen before the first publication, never
+        // by migrating or copying an already committed history.
         private readonly PortableJournalPages<object> storage = new();
-        internal int Count => storage.Count;
+        private PortableSegmentedJournalPages<object>? segmented;
+        internal void EnableSegments()
+        {
+            if (Count != 0) throw new InvalidOperationException("Publication already started.");
+            segmented ??= new();
+        }
+        internal int Count => segmented?.Count ?? storage.Count;
         internal PortableAdmittedOrder this[int position]
         {
-            get => PortableAdmittedOrder.FromStorage(storage[position], position);
-            set => storage[position] = value.Storage;
+            get => PortableAdmittedOrder.FromStorage(segmented is { } runs ? runs[position] : storage[position], position);
+            set
+            {
+                if (segmented is { } runs) runs[position] = value.Storage;
+                else storage[position] = value.Storage;
+            }
         }
-        internal void Add(PortableAdmittedOrder order) => storage.Add(order.Storage);
-        internal int StoredReferences => storage.StoredReferences;
+        internal void Add(PortableAdmittedOrder order)
+        {
+            if (segmented is { } runs) runs.Add(order.Storage);
+            else storage.Add(order.Storage);
+        }
+        internal int StoredReferences => segmented?.StoredReferences ?? storage.Count;
         // Only an already validated segment with the exact next commit
         // origin can extend this logical journal. Admission/index/causal
         // updates remain the responsibility of the publication owner.
@@ -1403,9 +1420,11 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             ArgumentNullException.ThrowIfNull(segment);
             if (segment.Start != Count)
                 throw new InvalidDataException("Virtual segment does not extend the committed prefix.");
-            storage.AddRepeated(segment, segment.Count);
+            if (segmented is not { } runs)
+                throw new InvalidOperationException("Segment storage is not enabled.");
+            runs.AddRepeated(segment, segment.Count);
         }
-        internal IReadOnlyList<PortableAdmittedOrder> CapturePrefix() => new Prefix(storage.CapturePrefix());
+        internal IReadOnlyList<PortableAdmittedOrder> CapturePrefix() => new Prefix(segmented is { } runs ? runs.CapturePrefix() : storage.CapturePrefix());
 
         private sealed class Prefix(IReadOnlyList<object> rows) : IReadOnlyList<PortableAdmittedOrder>
         {
