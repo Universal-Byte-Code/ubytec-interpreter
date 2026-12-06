@@ -162,6 +162,44 @@ public sealed class PortableTypedReferenceTests
         }
     }
 
+    [Theory]
+    [InlineData((int)PortableLiveCausalMode.Adaptive)]
+    [InlineData((int)PortableLiveCausalMode.Verify)]
+    [InlineData((int)PortableLiveCausalMode.Disabled)]
+    public void VirtualNopExecutionPreservesExactFuelPrefixes(int modeValue)
+    {
+        var mode = (PortableLiveCausalMode)modeValue;
+        var loop = new PortableTypedFunction([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
+                .Append(new PortableTypedInstruction(Op.Jump, 0)).ToArray());
+        foreach (int fuel in new[] { 1, 2, 3, 4, 31, 32, 33, 95, 96, 97, 98, 99, 194, 195, 196, 197, 1024 })
+        {
+            var baseline = PortableTypedTemporal.Run([loop], [0], fuel: fuel, causalMode: PortableLiveCausalMode.Verify);
+            using var expected = baseline.Snapshot;
+            var optimized = PortableTypedTemporal.Run([loop], [0], fuel: fuel, causalMode: mode,
+                regionalNopPublication: true);
+            using var actual = optimized.Snapshot;
+            Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+            Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+            Assert.True(PortableSnapshotResources.ReplayEquals(expected.Resources, actual.Resources));
+            Assert.Equal(expected.Round, actual.Round);
+            Assert.Equal(baseline.Events.Count, optimized.Events.Count);
+            var a = baseline.Results[0];
+            var b = optimized.Results[0];
+            Assert.Equal(a.Value, b.Value);
+            Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+            Assert.Equal(a.Fault?.GetType(), b.Fault?.GetType());
+            Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+            if (mode == PortableLiveCausalMode.Adaptive && fuel == 1024)
+            {
+                Assert.True(b.VirtualNopIntervals > 0);
+                Assert.True(b.VirtualNopInstructions > b.VirtualNopIntervals);
+            }
+            if (mode != PortableLiveCausalMode.Adaptive)
+                Assert.Equal(0L, b.VirtualNopInstructions);
+        }
+    }
+
     [Fact]
     public void ExclusiveNopIntervalsAreOptInAndDoNotCrossOtherParticipants()
     {

@@ -782,6 +782,35 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     // still receives a fresh key, prepares and commits exactly one primary
     // event through the original adapter. Only redundant frontier construction
     // and boundary traversal are omitted. No observer callback is permitted.
+    // R5: synchronously admit a certified region at an owner boundary.
+    // No callbacks, external observations or additional participants are
+    // permitted between identity reservation, publication and round advance.
+    internal int TryCommitExclusiveNopInterval(PortableActivationId activation,
+        int pc, int requested, int remainingFuel)
+    {
+        var context = activation.Context;
+        int count = GetExclusiveTypedRegionBudget(context, requested, remainingFuel);
+        if (count < 2 || !TypedCanProgress(context.Ordinal) || _lastNominalAdmission is not null)
+            return 0;
+        var site = Identity.PreviewTypedNopInterval(activation, pc, count, out var first);
+        ulong endRound = checked(Round + (ulong)count);
+        _inRound = true;
+        try
+        {
+            if (!Publication.TryPublishNopInterval(first, checked(Round + 1), site, pc, count))
+                return 0;
+            Identity.CompleteTypedNopInterval(activation, first, count);
+            Round = endRound;
+            _started = true;
+            _stableRoundParticipants = null;
+            _stableLocalCommits = 0;
+            _collectStableRound = false;
+            return count;
+        }
+        catch { _failed = true; throw; }
+        finally { _inRound = false; }
+    }
+
     internal int RunExclusiveTypedRegion<T>(PortableRuntimeContextId context, int requested,
         int remainingFuel, Func<int, bool> continues, Func<T> prepare,
         Action<PortableTurnKey, T> commit)

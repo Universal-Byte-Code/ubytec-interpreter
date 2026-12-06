@@ -306,6 +306,42 @@ public sealed class PortableRuntimeIdentity
         return cache[index] = new(site, new PortableTypedInstructionSite(site, pc, opcodes[pc]));
     }
 
+    // Read-only identity reservation for a certified local NOP chain.
+    // Recheck the resident canonical opcode, not just the caller's region.
+    private static readonly string CanonicalNopOpcode = Convert.ToHexString(
+        PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.Nop, 0).Encode());
+
+    internal PortableTypedActivationSite PreviewTypedNopInterval(PortableActivationId activation,
+        int pc, int count, out PortableRuntimeEventId first)
+    {
+        var active = RequireCurrentTyped(activation);
+        var loaded = Instance(active.Instance);
+        var site = TypedSite(active, loaded);
+        var opcodes = loaded.TypedOpcodes![active.Function];
+        if (count is < 2 or > 256 || pc < 0 || count > opcodes.Length - pc)
+            throw new InvalidDataException("Invalid typed NOP interval.");
+        for (int i = 0; i < count; ++i)
+            if (opcodes[pc + i] != CanonicalNopOpcode)
+                throw new InvalidDataException("Non-NOP instruction in regional identity reservation.");
+        ulong previous = GetContext(activation.Context).LastEvent;
+        _ = checked(previous + (ulong)count);
+        first = new(activation.Context, checked(previous + 1));
+        return site;
+    }
+
+    // Only the synchronous coordinator uses this after ledger admission.
+    // No guest callback or competing owner can intervene between the two.
+    internal void CompleteTypedNopInterval(PortableActivationId activation,
+        PortableRuntimeEventId first, int count)
+    {
+        _ = RequireCurrentTyped(activation);
+        var context = GetContext(activation.Context);
+        if (count is < 2 or > 256 || first.Context != activation.Context ||
+            first.Sequence != checked(context.LastEvent + 1))
+            throw new InvalidOperationException("Stale regional identity reservation.");
+        context.LastEvent = checked(context.LastEvent + (ulong)count);
+    }
+
     internal PortableTypedInstructionSite CurrentTypedInstruction(PortableActivationId id, int pc) =>
         CurrentTypedInstructionEvent(id, pc).Instruction!;
 
