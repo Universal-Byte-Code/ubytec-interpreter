@@ -1041,3 +1041,22 @@ capacity rejection, exact historical queries and promotion at capacity.
 Only contiguous cold singleton suffixes are recognized; general
 non-unit cycle strides and changing base geometry remain unsupported.
 CI pending.
+
+## SH-C2d4g: profitable affine-phase promotion with unequal increments
+
+Adaptive rows pack a positive per-cycle increment (1..16) into
+the existing metadata cell, retaining the five-cell layout. The
+detector recognizes two-cycle cold suffixes containing unit-affine
+intervals as well as singleton rows. Each observed phase is checked
+for exact base identity and dimension, and its positive tick delta
+is bounded by the period. Only a suffix beginning on an existing
+cold descriptor boundary and requiring fewer rows than an ordinary
+append is promoted. The first cycle is staged in 80 scratch cells
+before replacement; no additional persistent memory is required.
+A cheap last-phase check precedes full candidate inspection.
+Future extensions verify the predicted tick without overflow.
+Tests cover AAB and CCD-style schedules, period changes, exact
+historical reads and promotion at descriptor capacity. Period
+discovery still runs only on a tail mismatch and is a bounded
+heuristic, not exhaustive compression. No performance claim until
+measured on representative workloads. CI pending.

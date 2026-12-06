@@ -8543,6 +8543,67 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeMediumCompactAdaptiveDirectoryLearnsUnequalCycleIncrementsAcrossAffineRows()
+    {
+        const int extent = 4096, ownerExtent = 867 + 5 * 8;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), owner = Marshal.AllocHGlobal(ownerExtent * 8),
+            row = Marshal.AllocHGlobal(39 * 8), scratch = Marshal.AllocHGlobal(512 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTyped" + name], args.AsSpan());
+            void Put(int i, ulong value) => Marshal.WriteInt64(row, i * 8, unchecked((long)value));
+            ulong Read(int i) => unchecked((ulong)Marshal.ReadInt64(owner, i * 8));
+            ulong[] heads = new ulong[4], ticks = new ulong[4];
+            var history = new List<(ulong Context, ulong Tick)>();
+            ulong Project(ulong context)
+            {
+                ulong ordinal = (ulong)history.Count + 1;
+                for (int i = 0; i < 39; i++) Put(i, 0);
+                Put(1, context); Put(2, ticks[context] + 1); Put(3, ordinal); Put(4, ordinal);
+                Put(13, heads[context]);
+                ulong result = Invoke("MediumCausalCompactProject", Addr(owner), ownerExtent, Addr(arena), extent, Addr(row), 39, Addr(scratch), 512);
+                if (result != 0)
+                {
+                    heads[context] = ordinal; ticks[context]++;
+                    history.Add((context, ticks[context]));
+                }
+                return result;
+            }
+            ulong Counter(ulong ordinal, ulong dimension) => Invoke("MediumCausalCompactCounter", Addr(owner), ownerExtent, Addr(arena), extent, ordinal, dimension, Addr(scratch), 512);
+            Assert.Equal(1UL, Invoke("MediumCausalCompactAdaptiveInit", Addr(owner), ownerExtent, Addr(arena), extent, 8, 3));
+            // First cycle has an affine A1,A2 interval, not two cold rows.
+            for (int i = 0; i < 600; i++) Assert.NotEqual(0UL, Project(i % 3 == 2 ? 2UL : 1UL));
+            Assert.Equal(3UL, Read(866));
+            Assert.Equal(3UL + 512, Read(867 + 4));
+            Assert.Equal(3UL + 32 + 512, Read(867 + 5 + 4));
+            Assert.Equal(3UL + 64, Read(867 + 10 + 4));
+            Assert.Equal(400UL, Counter(599, 1));
+            Assert.Equal(200UL, Counter(600, 2));
+            // Change to another pattern after the promoted segment.
+            for (int i = 0; i < 300; i++) Assert.NotEqual(0UL, Project(i % 3 == 2 ? 1UL : 3UL));
+            Assert.Equal(6UL, Read(866));
+            Assert.Equal(2UL, Invoke("CausalHierarchyUsed", Addr(arena), extent));
+            for (ulong i = 1; i <= (ulong)history.Count; i++)
+            {
+                var expected = history[(int)i - 1];
+                for (ulong d = 1; d <= 3; d++) Assert.Equal(d == expected.Context ? expected.Tick : 0UL, Counter(i, d));
+            }
+            // Same promotion fits even at the three-row capacity limit.
+            Assert.Equal(1UL, Invoke("MediumCausalCompactAdaptiveInit", Addr(owner), ownerExtent, Addr(arena), extent, 3, 3));
+            Array.Clear(heads); Array.Clear(ticks); history.Clear();
+            for (int i = 0; i < 90; i++) Assert.NotEqual(0UL, Project(i % 3 == 2 ? 2UL : 1UL));
+            Assert.Equal(3UL, Read(866)); Assert.Equal(30UL, Counter(90, 2));
+            Assert.Equal(0UL, Project(3));
+            Assert.Equal(90UL, Read(2)); Assert.Equal(3UL, Read(866));
+            Assert.Equal(2UL, Invoke("CausalHierarchyUsed", Addr(arena), extent));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(owner); Marshal.FreeHGlobal(row); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeMediumCompactAdaptiveDirectoryLearnsAndChangesExactPeriods()
     {
         const int extent = 4096, ownerExtent = 867 + 5 * 10;
