@@ -132,7 +132,7 @@ public sealed class PortableRuntimeIdentity
     }
     private const int RegionalIdentitySlots = 32;
     private readonly record struct RegionalIdentityCertificate(PortableTypedRegionPlan Plan,
-        uint Function, int Pc, bool Scalar, int Length, bool Cycle = false);
+        uint Function, int Pc, bool Scalar, int Length, bool Cycle = false, bool Pair = false);
     internal long RegionalCertificateHits { get; private set; }
     internal long RegionalCertificateMisses { get; private set; }
 
@@ -406,7 +406,7 @@ public sealed class PortableRuntimeIdentity
 
     internal PortableTypedActivationSite PreviewTypedAffineCycle(PortableActivationId activation,
         PortableTypedRegionPlan plan, int pc, int period, int count, out PortableRuntimeEventId first,
-        out ReadOnlyMemory<string> regionOpcodes)
+        out ReadOnlyMemory<string> regionOpcodes, bool pair = false)
     {
         var active = RequireCurrentTyped(activation);
         var loaded = Instance(active.Instance);
@@ -414,18 +414,19 @@ public sealed class PortableRuntimeIdentity
         var opcodes = loaded.TypedOpcodes![active.Function];
         if (period is < 3 or > 256 || count < period || count > PortableTemporalCoordinator.AffineCycleQuantum ||
             count % period != 0 || pc < 0 || period > opcodes.Length - pc ||
-            plan.GetAffineCyclePeriod(pc) != period)
+            (pair ? plan.GetAffinePairCyclePeriod(pc) : plan.GetAffineCyclePeriod(pc)) != period)
             throw new InvalidDataException("Invalid affine cycle reservation.");
         var entries = loaded.RegionalCertificates ??= new RegionalIdentityCertificate[RegionalIdentitySlots];
-        uint hash = unchecked((uint)pc * 2654435761U ^ active.Function * 2246822519U ^ 2U);
+        uint hash = unchecked((uint)pc * 2654435761U ^ active.Function * 2246822519U ^ (pair ? 3U : 2U));
         ref var entry = ref entries[(int)(hash % RegionalIdentitySlots)];
         if (!ReferenceEquals(entry.Plan, plan) || entry.Function != active.Function ||
-            entry.Pc != pc || !entry.Cycle || entry.Length != period)
+            entry.Pc != pc || !entry.Cycle || entry.Pair != pair || entry.Length != period)
         {
             for (int i = 0; i < period; ++i)
-                if (!plan.MatchesAffineCycleOpcode(pc, i, opcodes[pc + i]))
+                if (pair ? !plan.MatchesAffinePairCycleOpcode(pc, i, opcodes[pc + i]) :
+                    !plan.MatchesAffineCycleOpcode(pc, i, opcodes[pc + i]))
                     throw new InvalidDataException("Affine cycle opcode differs from resident identity.");
-            entry = new(plan, active.Function, pc, true, period, Cycle: true);
+            entry = new(plan, active.Function, pc, true, period, Cycle: true, Pair: pair);
         }
         ulong previous = GetContext(activation.Context).LastEvent;
         _ = checked(previous + (ulong)count);

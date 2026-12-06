@@ -8,6 +8,27 @@ using Op = Ubytec.Language.Portable.PortableTypedOperation;
 using Outcome = Ubytec.Language.Operations.RuntimeExecutionSession.Outcome<Ubytec.Language.Portable.PortableTypedTemporalResult>;
 using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 
+if (args is ["regional-affine-pairs"])
+{
+    var pairBaseline = RegionalPairLoop(new ProfileOptions("regional-affine-cycles"));
+    var pairCandidate = RegionalPairLoop(new ProfileOptions("regional-affine-pairs"));
+    var pairOrdinary = RegionalPairLoop(new ProfileOptions("adaptive"));
+    var pairRun = pairCandidate();
+    using (var snapshot = pairRun.Snapshot)
+    {
+        Check(pairRun, null, 1);
+        var result = pairRun.Results[0];
+        if (result.AffinePairCycleInstructions < 32000 ||
+            result.AffinePairCycleInstructions != 8 * result.AffinePairCycleIterations ||
+            result.AffinePairCycleIntervals is < 1 or > 9)
+            throw new InvalidDataException("Coupled affine cycle composition coverage mismatch.");
+        Console.WriteLine($"affine_pair_coverage,{pairRun.Events.Count},{result.AffinePairCycleInstructions},{result.AffinePairCycleIterations},{result.AffinePairCycleIntervals}");
+    }
+    RunPairedWorkloads("affine-pair-loop", null, 1, "paired_affine_pairs", 24, [pairBaseline, pairCandidate]);
+    RunPairedWorkloads("affine-pair-loop", null, 1, "paired_pairs_vs_scalar", 24, [pairOrdinary, pairCandidate]);
+    return;
+}
+
 if (args is ["regional-affine-cycles"])
 {
     foreach (bool mixed in new[] { false, true })
@@ -367,10 +388,29 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         inlineMaterializationElision: options.Name != "inline-operand-stack-legacy",
         regionalNopExecution: options.Name == "regional-nop-rounds",
         regionalNopPublication: options.Name is "regional-nop-virtual" or "regional-nop-certified",
-        regionalScalarPublication: options.Name is "regional-scalar-virtual" or "regional-scalar-certified" or "regional-scalar-affine" or "regional-affine-cycles",
-        regionalCertificates: options.Name is "regional-nop-certified" or "regional-scalar-certified" or "regional-scalar-affine" or "regional-affine-cycles",
-        regionalAffine: options.Name is "regional-scalar-affine" or "regional-affine-cycles",
-        regionalAffineCycles: options.Name == "regional-affine-cycles");
+        regionalScalarPublication: options.Name is "regional-scalar-virtual" or "regional-scalar-certified" or "regional-scalar-affine" or "regional-affine-cycles" or "regional-affine-pairs",
+        regionalCertificates: options.Name is "regional-nop-certified" or "regional-scalar-certified" or "regional-scalar-affine" or "regional-affine-cycles" or "regional-affine-pairs",
+        regionalAffine: options.Name is "regional-scalar-affine" or "regional-affine-cycles" or "regional-affine-pairs",
+        regionalAffineCycles: options.Name is "regional-affine-cycles" or "regional-affine-pairs",
+        regionalAffinePairs: options.Name == "regional-affine-pairs");
+
+static Func<Outcome> RegionalPairLoop(ProfileOptions options)
+{
+    var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0);
+    PortableTypedInstruction[] code = [
+        new(Op.Push, LiteralType: type, LiteralBits: 1),
+        new(Op.Push, LiteralType: type, LiteralBits: 0),
+        new(Op.Stack, Opcode: 0x14),
+        new(Op.Push, LiteralType: type, LiteralBits: 33),
+        new(Op.Scalar, Opcode: 0x22),
+        new(Op.Stack, Opcode: 0x16),
+        new(Op.Scalar, Opcode: 0x20),
+        new(Op.Stack, Opcode: 0x14),
+        new(Op.Scalar, Opcode: 0x25),
+        new(Op.Jump, 2)];
+    PortableTypedFunction[] functions = [new([], 0, type, code)];
+    return () => Execute(functions, [0], 32768, false, options);
+}
 
 static Func<Outcome> RegionalAffineLoop(ProfileOptions options)
 {

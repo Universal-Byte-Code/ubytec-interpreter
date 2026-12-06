@@ -835,7 +835,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     // A whole-cycle proposal may only commit its exact prepared extent.
     // The same exclusive observation boundary applies to every virtual round.
     internal int TryCommitExclusiveAffineCycle(PortableActivationId activation,
-        PortableTypedRegionPlan plan, int pc, int period, int requested, int remainingFuel)
+        PortableTypedRegionPlan plan, int pc, int period, int requested, int remainingFuel, bool pair = false)
     {
         var context = activation.Context;
         int count = GetExclusiveTypedRegionBudget(context, requested, remainingFuel, affineCycle: true);
@@ -843,7 +843,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             !TypedCanProgress(context.Ordinal) || _lastNominalAdmission is not null)
             return 0;
         var site = Identity.PreviewTypedAffineCycle(activation, plan, pc, period, count,
-            out var first, out var opcodes);
+            out var first, out var opcodes, pair);
         ulong endRound = checked(Round + (ulong)count);
         _inRound = true;
         try

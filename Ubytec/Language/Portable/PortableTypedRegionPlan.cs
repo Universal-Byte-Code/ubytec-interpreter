@@ -388,6 +388,146 @@ internal sealed class PortableTypedRegionPlan
         return true;
     }
 
+    // R6c research compiler: symbolic execution over exactly two live
+    // integer cells. An untouched deeper prefix is never addressed.
+    // The verified region must be closed and return to the same stack shape.
+    // Static evidence only: dynamic admission is owned by the coordinator.
+    internal bool TryCompileAffinePairCycle(int pc, out PortableAffinePair.Cycle cycle)
+    {
+        cycle = default;
+        if (!TryGetRegion(pc, out var region) || region.Start != pc ||
+            region.End - pc is < 3 or > 256 ||
+            steps[region.End - 1] is not { Kind: Kind.Jump, TakenReentry: null } jump ||
+            jump.Argument != pc)
+            return false;
+        var forms = new List<PortableAffinePair.Form> { new(1, 0, 0), new(0, 1, 0) };
+        int peak = 2, arithmetic = 0;
+        PrimitiveType? type = null;
+        for (int site = pc; site < region.End - 1; ++site)
+        {
+            var step = steps[site];
+            switch (step.Kind)
+            {
+                case Kind.Nop when step.Argument == 1:
+                    break;
+                case Kind.Push when step.Literal is Operand.Value literal &&
+                    literal.Content.Visibility == PortableEventVisibility.Public &&
+                    IsAffineType(literal.Content.Type):
+                    if (type is not null && type != literal.Content.Type) return false;
+                    type = literal.Content.Type;
+                    forms.Add(new(0, 0, literal.Content.UnsignedBits));
+                    break;
+                case Kind.Stack:
+                    // Exact subset of CoreInstruction stack movements.
+                    // Bounds are relative to the two-cell suffix, not the
+                    // entire frame; no access below that suffix is admitted.
+                    switch (step.Opcode)
+                    {
+                        case 0x12 when forms.Count >= 1:
+                            forms.RemoveAt(forms.Count - 1); break;
+                        case 0x13 when forms.Count >= 1:
+                            forms.Add(forms[^1]); break;
+                        case 0x14 when forms.Count >= 2:
+                            (forms[^2], forms[^1]) = (forms[^1], forms[^2]); break;
+                        case 0x16 when forms.Count >= 2:
+                            forms.Add(forms[^2]); break;
+                        case 0x17 when forms.Count >= 2:
+                            forms.RemoveAt(forms.Count - 2); break;
+                        default: return false;
+                    }
+                    break;
+                case Kind.Scalar when step.Opcode is 0x25 or 0x26 or 0x27 or 0x33:
+                    if (forms.Count < 1) return false;
+                    var value = forms[^1];
+                    forms[^1] = step.Opcode switch
+                    {
+                        0x25 => value.Add(new(0, 0, 1)),
+                        0x26 => value.Add(new(0, 0, ulong.MaxValue)),
+                        0x27 => value.Scale(ulong.MaxValue),
+                        _ => value.Scale(ulong.MaxValue).Add(new(0, 0, ulong.MaxValue))
+                    };
+                    arithmetic++;
+                    break;
+                case Kind.Scalar when step.Opcode is >= 0x20 and <= 0x22:
+                    if (forms.Count < 2) return false;
+                    var left = forms[^2];
+                    var right = forms[^1];
+                    PortableAffinePair.Form result;
+                    if (step.Opcode == 0x20) result = left.Add(right);
+                    else if (step.Opcode == 0x21) result = left.Subtract(right);
+                    else if (!left.TryMultiply(right, out result)) return false;
+                    forms.RemoveAt(forms.Count - 1);
+                    forms[^1] = result;
+                    arithmetic++;
+                    break;
+                default: return false;
+            }
+            peak = Math.Max(peak, forms.Count);
+        }
+        if (forms.Count != 2 || arithmetic == 0) return false;
+        cycle = new(region.End - pc, peak, arithmetic, type, new(forms[0], forms[1]));
+        return true;
+    }
+
+    private readonly record struct AffinePairMemo(int Pc, bool Present, PortableAffinePair.Cycle Cycle);
+    private AffinePairMemo[]? affinePairs;
+
+    private PortableAffinePair.Cycle GetAffinePairCycle(int pc)
+    {
+        if (!TryGetRegion(pc, out var region) || region.Start != pc) return default;
+        var entries = affinePairs ??= new AffinePairMemo[32];
+        ref var entry = ref entries[(int)((uint)pc % 32)];
+        if (!entry.Present || entry.Pc != pc)
+        {
+            _ = TryCompileAffinePairCycle(pc, out var cycle);
+            entry = new(pc, true, cycle);
+        }
+        return entry.Cycle;
+    }
+
+    internal int GetAffinePairCyclePeriod(int pc) => GetAffinePairCycle(pc).Period;
+
+    internal bool MatchesAffinePairCycleOpcode(int pc, int offset, string opcode)
+    {
+        int period = GetAffinePairCyclePeriod(pc);
+        if ((uint)offset >= (uint)period) return false;
+        if (offset == period - 1) return opcode == AffineBackEdgeOpcode;
+        var step = steps[pc + offset];
+        return step.Kind == Kind.Stack
+            ? opcode == Convert.ToHexString(PortableTypedOpcodeCatalog.Identity(
+                PortableTypedOperation.Stack, step.Opcode).Encode())
+            : MatchesPublicScalarOpcode(pc + offset, opcode);
+    }
+
+    // Dynamic application is a generation-guarded private-stack primitive.
+    // Prove both cells' exact primitive type/visibility and peak stack
+    // consumption before modifying either. No scheduler state is cached.
+    internal bool TryApplyAffinePairCycle(int pc, int iterations, List<Operand> stack,
+        int maxStack, out long operations)
+    {
+        operations = 0;
+        var cycle = GetAffinePairCycle(pc);
+        if (iterations < 1 || stack.Count < 2 || stack.Count > maxStack ||
+            cycle.Period == 0 ||
+            cycle.PeakCells - 2 > maxStack - stack.Count ||
+            stack[^2] is not Operand.Value x || stack[^1] is not Operand.Value y ||
+            x.Content.Visibility != PortableEventVisibility.Public ||
+            y.Content.Visibility != PortableEventVisibility.Public ||
+            x.Content.Type != y.Content.Type || !IsAffineType(x.Content.Type) ||
+            cycle.Type is PrimitiveType type && type != x.Content.Type)
+            return false;
+        var result = cycle.Transform.Power((ulong)iterations).Apply(
+            x.Content.UnsignedBits, y.Content.UnsignedBits);
+        var first = RuntimeCellOperand.MaterializeArithmeticScalar(
+            new(x.Content.Type, unchecked((long)result.X)), publicBooleanMemo, publicSmallIntegerMemo);
+        var second = RuntimeCellOperand.MaterializeArithmeticScalar(
+            new(y.Content.Type, unchecked((long)result.Y)), publicBooleanMemo, publicSmallIntegerMemo);
+        stack[^2] = first;
+        stack[^1] = second;
+        operations = (long)cycle.ArithmeticOperations * iterations;
+        return true;
+    }
+
     // Only private scratch may be supplied. A failed dynamic guard does
     // not modify it; the ordinary regional evaluator remains available.
     internal bool TryApplyAffineInterval(int pc, int count, List<Operand> stack,

@@ -64,6 +64,9 @@ internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exce
     internal long AffineCycleIntervals { get; init; }
     internal long AffineCycleIterations { get; init; }
     internal long AffineCycleInstructions { get; init; }
+    internal long AffinePairCycleIntervals { get; init; }
+    internal long AffinePairCycleInstructions { get; init; }
+    internal long AffinePairCycleIterations { get; init; }
     internal long RegionalCertificateHits { get; init; }
     internal long RegionalCertificateMisses { get; init; }
     internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
@@ -97,7 +100,7 @@ internal static class PortableTypedTemporal
         bool unchangedLocalStack = true, bool localStackSuffix = true,
         bool bindingStackSuffix = true, bool extendedStackSuffix = true, bool localStackRotation = true,
         bool indexedStackEdits = true, bool publicSmallIntegerMemo = false,
-        bool inlineOperandStack = false, bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = true, bool fusedPredecessorRead = true, bool generalPredecessorReuse = true, bool lastEventIdentity = true, bool contextHeadCoordinates = true, bool generalContextHead = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false, bool regionalNopExecution = false, bool regionalNopPublication = false, bool regionalScalarPublication = false, bool regionalCertificates = false, bool regionalAffine = false, bool regionalAffineCycles = false)
+        bool inlineOperandStack = false, bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = true, bool fusedPredecessorRead = true, bool generalPredecessorReuse = true, bool lastEventIdentity = true, bool contextHeadCoordinates = true, bool generalContextHead = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false, bool regionalNopExecution = false, bool regionalNopPublication = false, bool regionalScalarPublication = false, bool regionalCertificates = false, bool regionalAffine = false, bool regionalAffineCycles = false, bool regionalAffinePairs = false)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -156,7 +159,7 @@ internal static class PortableTypedTemporal
             inlineMaterializationElision: inlineMaterializationElision, directLocalCommit: directLocalCommit, directOrdinaryCommit: directOrdinaryCommit, structuralCommitQueries: structuralCommitQueries, certifiedRegionAdmission: certifiedRegionAdmission, certifiedRegionContinuation: certifiedRegionContinuation, directRegionEventIdentity: directRegionEventIdentity, prevalidatedLocalCommit: prevalidatedLocalCommit,
             regionalNopExecution: regionalNopExecution, regionalNopPublication: regionalNopPublication,
             regionalScalarPublication: regionalScalarPublication, regionalCertificates: regionalCertificates,
-            regionalAffine: regionalAffine, regionalAffineCycles: regionalAffineCycles);
+            regionalAffine: regionalAffine, regionalAffineCycles: regionalAffineCycles, regionalAffinePairs: regionalAffinePairs);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -462,7 +465,7 @@ internal static class PortableTypedTemporal
         bool publicBooleanMemo = false, bool swapLocalScratch = false, bool unchangedLocalStack = false, bool localStackSuffix = false,
         bool bindingStackSuffix = false, bool extendedStackSuffix = false, bool localStackRotation = false,
         bool indexedStackEdits = false, bool publicSmallIntegerMemo = false, bool inlineOperandStack = false,
-        bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false, bool regionalNopExecution = false, bool regionalNopPublication = false, bool regionalScalarPublication = false, bool regionalCertificates = false, bool regionalAffine = false, bool regionalAffineCycles = false)
+        bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false, bool regionalNopExecution = false, bool regionalNopPublication = false, bool regionalScalarPublication = false, bool regionalCertificates = false, bool regionalAffine = false, bool regionalAffineCycles = false, bool regionalAffinePairs = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -603,7 +606,7 @@ internal static class PortableTypedTemporal
                 !ownedAdmission && linked is null && persistent is null && runtimeAuthority is null &&
                 grants.Length == 0 && admittedMedia.Length == 0 && aggregates.Length == 0 &&
                 valuePipes.Length == 0
-                ? state => state.TryRunNopRegion(regionalNopPublication || regionalScalarPublication, regionalScalarPublication, regionalCertificates, regionalAffine, regionalAffineCycles) : null);
+                ? state => state.TryRunNopRegion(regionalNopPublication || regionalScalarPublication, regionalScalarPublication, regionalCertificates, regionalAffine, regionalAffineCycles, regionalAffinePairs) : null);
     }
 
     private sealed class Frame(int function, IReadOnlyList<Operand> arguments, bool memoizeDesignations, bool swapLocalScratch) : RuntimeFrame<int, Operand>(function, arguments, reuseManagedScratch: true, swapLocalScratch: swapLocalScratch)
@@ -655,12 +658,15 @@ internal static class PortableTypedTemporal
                 });
 
         internal (LocalWorkspaceReceipt Receipt, (bool Accepted, long Operations) Result) PrepareAffineCycle(
-            PortableTypedRegionPlan plan, int period, int iterations, int maxStack) =>
-            PrepareLocalWorkspace<(PortableTypedRegionPlan Plan, int Pc, int Period, int Iterations, int Limit),
-                (bool Accepted, long Operations)>((plan, Pc, period, iterations, maxStack), static (state, stack) =>
+            PortableTypedRegionPlan plan, int period, int iterations, int maxStack, bool pair) =>
+            PrepareLocalWorkspace<(PortableTypedRegionPlan Plan, int Pc, int Period, int Iterations, int Limit, bool Pair),
+                (bool Accepted, long Operations)>((plan, Pc, period, iterations, maxStack, pair), static (state, stack) =>
                 {
-                    bool accepted = state.Plan.TryApplyAffineCycle(state.Pc, state.Period,
-                        state.Iterations, stack, state.Limit, out long operations);
+                    long operations;
+                    bool accepted = state.Pair
+                        ? state.Plan.TryApplyAffinePairCycle(state.Pc, state.Iterations, stack, state.Limit, out operations)
+                        : state.Plan.TryApplyAffineCycle(state.Pc, state.Period,
+                            state.Iterations, stack, state.Limit, out operations);
                     return (state.Pc, (accepted, operations));
                 });
 
@@ -883,6 +889,7 @@ internal static class PortableTypedTemporal
         private long virtualScalarInstructions, virtualScalarIntervals;
         private long affineIntervals, affineArithmeticOperations;
         private long affineCycleIntervals, affineCycleIterations, affineCycleInstructions;
+        private long affinePairCycleIntervals, affinePairCycleInstructions, affinePairCycleIterations;
         private bool causalContinuation;
         private long causalRegionContinuations;
         private PortableCausalRegionObservation causalVisit;
@@ -995,6 +1002,9 @@ internal static class PortableTypedTemporal
                 AffineCycleIntervals = affineCycleIntervals,
                 AffineCycleIterations = affineCycleIterations,
                 AffineCycleInstructions = affineCycleInstructions,
+                AffinePairCycleIntervals = affinePairCycleIntervals,
+                AffinePairCycleInstructions = affinePairCycleInstructions,
+                AffinePairCycleIterations = affinePairCycleIterations,
                 RegionalCertificateHits = coordinator.Identity.RegionalCertificateHits,
                 RegionalCertificateMisses = coordinator.Identity.RegionalCertificateMisses,
                 Residences = dispatch.Residences,
@@ -1043,9 +1053,9 @@ internal static class PortableTypedTemporal
         // prerequisites. Existing hot continuation proves the live frame,
         // lexical path and execution phase; neither historical heat nor a
         // region alone authorizes skipping a logical round.
-        internal bool TryRunNopRegion(bool publishVirtual, bool publishScalar, bool certified, bool affine, bool affineCycles)
+        internal bool TryRunNopRegion(bool publishVirtual, bool publishScalar, bool certified, bool affine, bool affineCycles, bool affinePairs)
         {
-            if (publishScalar && affine && affineCycles && TryRunAffineCycle()) return true;
+            if (publishScalar && affine && affineCycles && TryRunAffineCycle(affinePairs)) return true;
             if (fuel < 2 || fault is not null || !dispatch.UnchangedLocalStack ||
                 !dispatch.FastLocalCommit || !TryHotContinuation() || hotFrame is not { } frame ||
                 dispatch.Sites[frame.Plan].Regions is not { } regions)
@@ -1134,7 +1144,7 @@ internal static class PortableTypedTemporal
             return true;
         }
 
-        private bool TryRunAffineCycle()
+        private bool TryRunAffineCycle(bool allowPair)
         {
             if (fuel < 6 || fault is not null || !dispatch.FastLocalCommit || pendingReceive is not null ||
                 execution.Phase != RuntimeExecutionPhase.Running ||
@@ -1148,6 +1158,12 @@ internal static class PortableTypedTemporal
             // Initially restrict to the root lexical scope, and independently
             // prove that ordinary planning would execute, not open/close it.
             int period = plan.GetAffineCyclePeriod(pc);
+            bool pair = false;
+            if (period == 0 && allowPair)
+            {
+                period = plan.GetAffinePairCyclePeriod(pc);
+                pair = period != 0;
+            }
             if (period == 0) return false;
             var path = site.Topology.Path(pc);
             if (path.Count != 1 || path[0] != -1 ||
@@ -1157,11 +1173,11 @@ internal static class PortableTypedTemporal
                 PortableTemporalCoordinator.AffineCycleQuantum, fuel, affineCycle: true);
             int iterations = budget / period;
             if (iterations < 2) return false;
-            var (receipt, result) = frame.PrepareAffineCycle(plan, period, iterations, maxStack);
+            var (receipt, result) = frame.PrepareAffineCycle(plan, period, iterations, maxStack, pair);
             if (!result.Accepted) return false;
             frame.ValidateLocalWorkspace(receipt);
             int count = iterations * period;
-            int admitted = coordinator.TryCommitExclusiveAffineCycle(frame.Live, plan, pc, period, count, fuel);
+            int admitted = coordinator.TryCommitExclusiveAffineCycle(frame.Live, plan, pc, period, count, fuel, pair);
             if (admitted == 0) return false;
             if (admitted != count)
                 throw new InvalidOperationException("Affine cycle workspace extent disagrees with admission.");
@@ -1176,6 +1192,12 @@ internal static class PortableTypedTemporal
             affineCycleIntervals++;
             affineCycleIterations += iterations;
             affineCycleInstructions += admitted;
+            if (pair)
+            {
+                affinePairCycleIntervals++;
+                affinePairCycleInstructions += admitted;
+                affinePairCycleIterations += iterations;
+            }
             affineArithmeticOperations += result.Operations;
             return true;
         }
