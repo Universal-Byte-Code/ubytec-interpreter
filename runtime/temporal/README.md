@@ -753,3 +753,20 @@ dominance, collective coverage, repeated pair reductions and topology
 memoization are not yet implemented. Tests compare against managed radix,
 including mixed leaf union, rotation, historical roots, endpoint and
 capacity rejection. CI pending.
+
+## SH-C2c3a: exact cross-lattice pairwise dominance
+
+The bounded active composite now proves lattice coverage before
+allocating or sealing. Singleton membership and nonsingleton stride
+divisibility are checked exactly; the interval sweep jumps to the last
+covered requested quotient and rejects gaps or insufficient counters.
+The inclusive formulation supports UInt64.MaxValue without a wide
+exclusive endpoint. A covered incoming component is discarded; when
+incoming dominates existing components they are removed one at a time
+and the incoming component is installed without any fallible operation
+after mutation. No proof expands coordinates. This stage does not
+claim collective coverage, repeated fusion after a pairwise merge or
+cross-lattice cardinality fusion. Tests include 512 finite differential
+cases, gaps, full UInt64 coverage, and an eight-to-one reduction without
+arena allocation. Also fixes canonical indentation of packed-leaf
+query dispatch. CI pending.

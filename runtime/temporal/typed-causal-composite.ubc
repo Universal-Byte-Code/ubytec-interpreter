@@ -117,16 +117,82 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
         return @root + 1
     }
 
+    // Exact pairwise coverage on admitted lattices. Each requested
+    // nonsingleton progression must align with the covering lattice.
+    // Sweep covering intervals in requested quotient coordinates,
+    // jumping directly to the last covered point, never expanding.
+    // Zero means not proved; one means every requested counter covered.
+    func TemporalTypedCausalCompositeCoversCore(t_uint64 available,t_uint64 availableCount,t_uint64 availableStride,t_uint64 availableResidue,t_uint64 requested,t_uint64 requestedCount,t_uint64 requestedStride,t_uint64 requestedResidue) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 cursor 0 t_uint64 lastQ 0
+            t_uint64 point 0 t_uint64 first 0 t_uint64 last 0
+            t_uint64 remaining 0 t_uint64 covered 0 t_uint64 wanted 0
+            t_uint64 complete 0
+        }
+        while @i < @requestedCount
+            cursor = TemporalCellGet(@requested, @i * 3)
+            lastQ = TemporalCellGet(@requested, @i * 3 + 1)
+            wanted = TemporalCellGet(@requested, @i * 3 + 2)
+            point = @cursor * @requestedStride + @requestedResidue
+            if @point % @availableStride != @availableResidue || (@cursor != @lastQ && @requestedStride % @availableStride != 0)
+                return 0
+            end
+            complete = 0
+            j = 0
+            while @j < @availableCount
+                first = TemporalCellGet(@available, @j * 3) * @availableStride + @availableResidue
+                last = TemporalCellGet(@available, @j * 3 + 1) * @availableStride + @availableResidue
+                if @last >= @point
+                    if @first > @point || TemporalCellGet(@available, @j * 3 + 2) < @wanted
+                        return 0
+                    end
+                    remaining = @lastQ - @cursor
+                    covered = (@last - @point) / @requestedStride
+                    if @covered >= @remaining
+                        complete = 1
+                        break
+                    end
+                    cursor = @cursor + @covered + 1
+                    point = @cursor * @requestedStride + @requestedResidue
+                end
+                ++j
+            end
+            if @complete == 0
+                return 0
+            end
+            ++i
+        end
+        return 1
+    }
+
+    // Shift live components only; uninitialized padding is not read.
+    func TemporalTypedCausalCompositeRemove(t_uint64 state,t_uint64 index,t_uint64 parts) -> t_void
+    {
+        local
+        {
+            t_uint64 slot 0 t_uint64 nextSlot 0
+        }
+        while @index + 1 < @parts
+            slot = TemporalTypedCausalCompositeSlot(@state, @index)
+            nextSlot = TemporalTypedCausalCompositeSlot(@state, @index + 1)
+            call TemporalTypedCausalCompositeReplace(@slot, TemporalCellAddress(@nextSlot, 3), TemporalCellGet(@nextSlot, 0), TemporalCellGet(@nextSlot, 1), TemporalCellGet(@nextSlot, 2))
+            ++index
+        end
+        call TemporalCellSet(@state, 1, @parts - 1)
+    }
+
     // Same-lattice components fuse when their result fits sixteen runs.
     // Otherwise retain another component, rotating only when all eight
     // slots are occupied. Status 1 active, 2 rotated, 3 large fallback,
-    // 0 rejection. Collective/cross-lattice dominance is a later pass.
+    // 0 rejection. Pairwise dominance is exact; collective proof is separate.
     func TemporalTypedCausalCompositeJoin(t_uint64 state,t_uint64 stateExtent,t_uint64 arena,t_uint64 extent,t_uint64 strips,t_uint64 stripExtent,t_uint64 count,t_uint64 stride,t_uint64 residue,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
     {
         local
         {
             t_uint64 parts 0 t_uint64 i 0 t_uint64 slot 0 t_uint64 runs 0
-            t_uint64 activeStrips 0 t_uint64 needed 0 t_uint64 status 1
+            t_uint64 activeStrips 0 t_uint64 needed 0 t_uint64 status 1 t_uint64 originalParts 0
         }
         if !TemporalTypedCausalCompositeValid(@state, @stateExtent, @arena, @extent) || !TemporalTypedCausalActiveLattice(@strips, @stripExtent, @count, @stride, @residue) || !TemporalTypedJournalDisjoint(@state, @stateExtent, @strips, @stripExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @strips, @stripExtent)
             return 0
@@ -138,6 +204,35 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
             return 3
         end
         parts = TemporalCellGet(@state, 1)
+        originalParts = @parts
+        // If any existing component covers the entire incoming surface,
+        // the union is unchanged, with no scratch or arena allocation.
+        while @i < @parts
+            slot = TemporalTypedCausalCompositeSlot(@state, @i)
+            if TemporalTypedCausalCompositeCoversCore(TemporalCellAddress(@slot, 3), TemporalCellGet(@slot, 0), TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2), @strips, @count, @stride, @residue)
+                return 1
+            end
+            ++i
+        end
+        // Otherwise detect incoming dominance. Once one component can
+        // be removed, the incoming surface is guaranteed to fit a slot.
+        // No fallible operation follows the first mutation in this path.
+        i = 0
+        while @i < @parts
+            slot = TemporalTypedCausalCompositeSlot(@state, @i)
+            if TemporalTypedCausalCompositeCoversCore(@strips, @count, @stride, @residue, TemporalCellAddress(@slot, 3), TemporalCellGet(@slot, 0), TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2))
+                call TemporalTypedCausalCompositeRemove(@state, @i, @parts)
+                --parts
+            else
+                ++i
+            end
+        end
+        if @parts != @originalParts
+            call TemporalTypedCausalCompositeReplace(TemporalTypedCausalCompositeSlot(@state, @parts), @strips, @count, @stride, @residue)
+            call TemporalCellSet(@state, 1, @parts + 1)
+            return 1
+        end
+        i = 0
         while @i < @parts
             slot = TemporalTypedCausalCompositeSlot(@state, @i)
             if @stride == TemporalCellGet(@slot, 1) && @residue == TemporalCellGet(@slot, 2)

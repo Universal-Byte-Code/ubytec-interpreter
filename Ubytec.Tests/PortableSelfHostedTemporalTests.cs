@@ -8543,6 +8543,77 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalCompositeDominancePrunesOnlyProvenCoveredLattices()
+    {
+        const int extent = 1024;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), state = Marshal.AllocHGlobal(410 * 8),
+            input = Marshal.AllocHGlobal(48 * 8), scratch = Marshal.AllocHGlobal(512 * 8),
+            other = Marshal.AllocHGlobal(48 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausal" + name], args.AsSpan());
+            void Put(nint p, int i, ulong value) => Marshal.WriteInt64(p, i * 8, unchecked((long)value));
+            ulong Add(ulong first, ulong last, ulong value, ulong stride, ulong residue)
+            {
+                Put(input, 0, first); Put(input, 1, last); Put(input, 2, value);
+                return Invoke("CompositeJoin", Addr(state), 410, Addr(arena), extent, Addr(input), 48, 1, stride, residue, Addr(scratch), 512);
+            }
+            ulong Parts() => unchecked((ulong)Marshal.ReadInt64(state, 8));
+            ulong Counter(ulong d) => Invoke("CompositeCounter", Addr(state), 410, Addr(arena), extent, d, Addr(scratch), 512);
+            Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), extent));
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            for (ulong i = 0; i < 8; i++) Assert.Equal(1UL, Add(0, 40, i + 1, 8, i));
+            Assert.Equal(8UL, Parts());
+            Assert.Equal(1UL, Add(0, 327, 9, 1, 0));
+            Assert.Equal(1UL, Parts());
+            Assert.Equal(1UL, Add(1, 20, 8, 8, 3));
+            Assert.Equal(1UL, Parts());
+            Assert.Equal(1UL, Add(1, 20, 10, 8, 3));
+            Assert.Equal(2UL, Parts());
+            Assert.Equal(2UL, Invoke("HierarchyUsed", Addr(arena), extent));
+            for (ulong d = 0; d < 340; d++)
+                Assert.Equal(d >= 11 && d <= 163 && d % 8 == 3 ? 10UL : d <= 327 ? 9UL : 0UL, Counter(d));
+            Assert.Equal(1UL, Add(0, ulong.MaxValue, 11, 1, 0));
+            Assert.Equal(1UL, Parts());
+            Assert.Equal(11UL, Counter(ulong.MaxValue));
+            Assert.Equal(1UL, Add(0, ulong.MaxValue / 2, 10, 2, 1));
+            Assert.Equal(1UL, Parts());
+
+            // Gaps in the covering surface are allowed only if none of
+            // the requested progression's points fall inside them.
+            ulong[] available = [0, 3, 5, 6, 9, 6];
+            for (int i = 0; i < available.Length; i++) Put(input, i, available[i]);
+            Put(other, 0, 0); Put(other, 1, 3); Put(other, 2, 5);
+            Assert.Equal(1UL, Invoke("CompositeCoversCore", Addr(input), 2, 1, 0, Addr(other), 1, 3, 0));
+            Assert.Equal(0UL, Invoke("CompositeCoversCore", Addr(input), 2, 1, 0, Addr(other), 1, 2, 0));
+            Put(other, 2, 6);
+            Assert.Equal(0UL, Invoke("CompositeCoversCore", Addr(input), 2, 1, 0, Addr(other), 1, 3, 0));
+            var random = new Random(9327);
+            for (int trial = 0; trial < 512; trial++)
+            {
+                ulong aStep = (ulong)random.Next(1, 10), bStep = (ulong)random.Next(1, 10);
+                ulong aResidue = (ulong)random.Next((int)aStep), bResidue = (ulong)random.Next((int)bStep);
+                ulong aFirst = (ulong)random.Next(0, 8), bFirst = (ulong)random.Next(0, 8);
+                ulong aLast = aFirst + (ulong)random.Next(0, 12), bLast = bFirst + (ulong)random.Next(0, 12);
+                ulong aValue = (ulong)random.Next(1, 8), bValue = (ulong)random.Next(1, 8);
+                Put(input, 0, aFirst); Put(input, 1, aLast); Put(input, 2, aValue);
+                Put(other, 0, bFirst); Put(other, 1, bLast); Put(other, 2, bValue);
+                bool expected = aValue >= bValue;
+                for (ulong q = bFirst; q <= bLast && expected; q++)
+                {
+                    ulong d = q * bStep + bResidue;
+                    expected = d % aStep == aResidue && d / aStep >= aFirst && d / aStep <= aLast;
+                }
+                Assert.Equal(expected ? 1UL : 0UL, Invoke("CompositeCoversCore", Addr(input), 1, aStep, aResidue, Addr(other), 1, bStep, bResidue));
+            }
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(state); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); Marshal.FreeHGlobal(other); }
+    }
+
+    [Fact]
     public void NativeCausalCompositeCoalescesEightLatticesAndSealsOneLeaf()
     {
         const int extent = 4096;
