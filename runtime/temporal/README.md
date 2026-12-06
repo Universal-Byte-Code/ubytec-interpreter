@@ -702,3 +702,18 @@ no universal logarithmic join or cross-arena union is claimed.
 Differential tests cover carry-rearranged and shared-suffix branches,
 idempotence, reverse-order semantic equality, exact leaf count and
 capacity failures. CI pending.
+
+## SH-C2c1: exact modular projection and occupied affine hull
+
+Each immutable hierarchy node now carries a 64-bit exact occupied
+residue projection. Leaf projection scans at most one modular period
+per quotient strip; branch projection is bitwise union. Finite singleton
+runs contribute no stride constraint to the affine hull, so disjoint
+singletons may share a stronger modulus than their declared lattice.
+The leaf retains its original stride for exact quotient lookup.
+Queries prune by bounds, ceiling, residue and hull without materializing
+coordinates. The private node layout grows by one cell; there is no
+persistent-format compatibility claim. Capacity accounting includes
+the new node width in both append and union. Differential fixtures
+cover random finite residues, full UInt64 intervals, singleton hulls,
+historical roots and branch mask union. CI pending.

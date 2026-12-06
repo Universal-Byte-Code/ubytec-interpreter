@@ -4,7 +4,7 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
     // Header: extent, next free cell. Handles are cell offsets; zero is
     // the empty forest. Immutable root lists and nodes survive later carries.
     // Root: tag 3, tree, next. Node: tag, height, min, max, ceiling,
-    // modulus, left/count, right; leaf (tag 1) has inline quotient strips.
+    // hull modulus, left/count, right/stride, residue mask; leaves have inline quotient strips.
     // Branch (tag 2) combines two equal-height trees. No address is retained.
     // Only owner-issued handles in the same live arena are admitted.
     // This is not an untrusted serialized graph validator or authority receipt.
@@ -52,6 +52,33 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
         return @a
     }
 
+    // Exact occupied residues modulo 64, at most one period.
+    // Difference is inclusive; avoids forming length 2^64.
+    func TemporalTypedCausalHierarchyRunMask(t_uint64 firstQ,t_uint64 lastQ,t_uint64 stride,t_uint64 residue) -> t_uint64
+    {
+        local
+        {
+            t_uint64 mask 0 t_uint64 step 0 t_uint64 bitIndex 0
+            t_uint64 initial 0 t_uint64 distance 0
+        }
+        step = @stride & 63
+        bitIndex = ((@firstQ & 63) * @step + (@residue & 63)) & 63
+        initial = @bitIndex
+        distance = @lastQ - @firstQ
+        while 1
+            mask = @mask | (1UL << @bitIndex)
+            if @distance == 0
+                break
+            end
+            --distance
+            bitIndex = (@bitIndex + @step) & 63
+            if @bitIndex == @initial
+                break
+            end
+        end
+        return @mask
+    }
+
     func TemporalTypedCausalHierarchyBranch(t_uint64 arena,t_uint64 dest,t_uint64 left,t_uint64 right,t_uint64 height) -> t_void
     {
         local
@@ -86,6 +113,7 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@arena, @dest + 5, @modulus)
         call TemporalCellSet(@arena, @dest + 6, @left)
         call TemporalCellSet(@arena, @dest + 7, @right)
+        call TemporalCellSet(@arena, @dest + 8, TemporalCellGet(@arena, @left + 8) | TemporalCellGet(@arena, @right + 8))
     }
 
     // Append a nonempty canonical lattice block. Coordinates in strips
@@ -99,6 +127,7 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
             t_uint64 used 0 t_uint64 i 0 t_uint64 min 0 t_uint64 max 0
             t_uint64 ceiling 0 t_uint64 value 0 t_uint64 rest 0
             t_uint64 height 0 t_uint64 tree 0 t_uint64 dest 0 t_uint64 needed 0
+            t_uint64 mask 0 t_uint64 hull 0 t_uint64 firstQ 0 t_uint64 lastQ 0
         }
         used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
         if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @root) || @count == 0 || @stride == 0 || @residue >= @stride
@@ -114,6 +143,15 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
         min = TemporalCellGet(@strips, 0) * @stride + @residue
         max = @max * @stride + @residue
         while @i < @count
+            firstQ = TemporalCellGet(@strips, @i * 3)
+            lastQ = TemporalCellGet(@strips, @i * 3 + 1)
+            hull = TemporalTypedCausalHierarchyGcd(@hull, @firstQ * @stride + @residue - @min)
+            if @lastQ > @firstQ
+                hull = TemporalTypedCausalHierarchyGcd(@hull, @stride)
+            end
+            if @mask != 0xFFFF_FFFF_FFFF_FFFF
+                mask = @mask | TemporalTypedCausalHierarchyRunMask(@firstQ, @lastQ, @stride, @residue)
+            end
             value = TemporalCellGet(@strips, @i * 3 + 2)
             if @value > @ceiling
                 ceiling = @value
@@ -129,7 +167,7 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
             ++height
             rest = TemporalCellGet(@arena, @rest + 2)
         end
-        needed = 11 + @count * 3 + @height * 8
+        needed = 12 + @count * 3 + @height * 9
         if @needed > @extent - @used
             return 0
         end
@@ -139,22 +177,23 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@arena, @tree + 2, @min)
         call TemporalCellSet(@arena, @tree + 3, @max)
         call TemporalCellSet(@arena, @tree + 4, @ceiling)
-        call TemporalCellSet(@arena, @tree + 5, @stride)
+        call TemporalCellSet(@arena, @tree + 5, @hull)
         call TemporalCellSet(@arena, @tree + 6, @count)
-        call TemporalCellSet(@arena, @tree + 7, 0)
+        call TemporalCellSet(@arena, @tree + 7, @stride)
+        call TemporalCellSet(@arena, @tree + 8, @mask)
         i = 0
         while @i < @count * 3
-            call TemporalCellSet(@arena, @tree + 8 + @i, TemporalCellGet(@strips, @i))
+            call TemporalCellSet(@arena, @tree + 9 + @i, TemporalCellGet(@strips, @i))
             ++i
         end
-        dest = @used + 8 + @count * 3
+        dest = @used + 9 + @count * 3
         rest = @root
         i = 0
         while @i < @height
             ++i
             call TemporalTypedCausalHierarchyBranch(@arena, @dest, TemporalCellGet(@arena, @rest + 1), @tree, @i)
             tree = @dest
-            dest = @dest + 8
+            dest = @dest + 9
             rest = TemporalCellGet(@arena, @rest + 2)
         end
         call TemporalCellSet(@arena, @dest, 3)
@@ -176,11 +215,13 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
             t_uint64 used 0 t_uint64 known 0 t_uint64 top 0 t_uint64 tree 0
             t_uint64 min 0 t_uint64 modulus 0 t_uint64 value 0
             t_uint64 left 0 t_uint64 right 0 t_uint64 temporaryChild 0
+            t_uint64 residueBit 0 t_uint64 stride 0
         }
         used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
         if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @root) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent)
             return 0
         end
+        residueBit = 1UL << (@dimension & 63)
         while @root != 0
             call TemporalCellSet(@scratch, 0, TemporalCellGet(@arena, @root + 1))
             top = 1
@@ -188,11 +229,12 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
                 --top
                 tree = TemporalCellGet(@scratch, @top)
                 min = TemporalCellGet(@arena, @tree + 2)
-                if @dimension >= @min && @dimension <= TemporalCellGet(@arena, @tree + 3) && TemporalCellGet(@arena, @tree + 4) > @known
+                if @dimension >= @min && @dimension <= TemporalCellGet(@arena, @tree + 3) && TemporalCellGet(@arena, @tree + 4) > @known && (TemporalCellGet(@arena, @tree + 8) & @residueBit) != 0
                     modulus = TemporalCellGet(@arena, @tree + 5)
-                    if (@dimension - @min) % @modulus == 0
+                    if @modulus <= 1 || (@dimension - @min) % @modulus == 0
                         if TemporalCellGet(@arena, @tree) == 1
-                            value = TemporalTypedCausalStripsCounterCore(TemporalCellAddress(@arena, @tree + 8), TemporalCellGet(@arena, @tree + 6), @dimension / @modulus)
+                            stride = TemporalCellGet(@arena, @tree + 7)
+                            value = TemporalTypedCausalStripsCounterCore(TemporalCellAddress(@arena, @tree + 9), TemporalCellGet(@arena, @tree + 6), @dimension / @stride)
                             if @value > @known
                                 known = @value
                             end
@@ -292,7 +334,7 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
             ++height
             call TemporalTypedCausalHierarchyBranch(@arena, @dest, @oldTree, @tree, @height)
             tree = @dest
-            dest = @dest + 8
+            dest = @dest + 9
             root = TemporalCellGet(@arena, @root + 2)
         end
         call TemporalCellSet(@arena, @dest, 3)
@@ -378,10 +420,10 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
             available = @available - 3
             bits = @blocks
             while (@bits & 1) != 0
-                if @available < 8
+                if @available < 9
                     return 0
                 end
-                available = @available - 8
+                available = @available - 9
                 bits = @bits / 2
             end
             ++blocks

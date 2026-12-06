@@ -8543,6 +8543,56 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalHierarchyResiduesAndFiniteHullsAreExact()
+    {
+        const int extent = 1024;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), input = Marshal.AllocHGlobal(9 * 8),
+            scratch = Marshal.AllocHGlobal(64 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausalHierarchy" + name], args.AsSpan());
+            ulong Read(ulong cell) => unchecked((ulong)Marshal.ReadInt64(arena, checked((int)cell * 8)));
+            void Write(int cell, ulong value) => Marshal.WriteInt64(input, cell * 8, unchecked((long)value));
+            var random = new Random(71065);
+            for (int i = 0; i < 256; i++)
+            {
+                ulong stride = (ulong)random.Next(1, 150), residue = (ulong)random.Next((int)stride);
+                ulong first = (ulong)random.Next(100), length = (ulong)random.Next(1, 180);
+                ulong expected = 0;
+                for (ulong j = 0; j < length; j++)
+                    expected |= 1UL << (int)(((first + j) * stride + residue) & 63);
+                Assert.Equal(expected, Invoke("RunMask", first, first + length - 1, stride, residue));
+            }
+            Assert.Equal(ulong.MaxValue, Invoke("RunMask", 0, ulong.MaxValue, 1, 0));
+            Assert.Equal(1UL << 63, Invoke("RunMask", ulong.MaxValue, ulong.MaxValue, 1, 0));
+            Assert.Equal(1UL, Invoke("Init", Addr(arena), extent));
+            ulong[] triples = [1, 1, 7, 258, 258, 9, 515, 515, 11];
+            for (int i = 0; i < triples.Length; i++) Write(i, triples[i]);
+            ulong root = Invoke("Append", Addr(arena), extent, 0, Addr(input), 9, 3, 1, 0);
+            Assert.NotEqual(0UL, root);
+            ulong leaf = Read(root + 1);
+            Assert.Equal(257UL, Read(leaf + 5));
+            Assert.Equal((1UL << 1) | (1UL << 2) | (1UL << 3), Read(leaf + 8));
+            for (ulong d = 0; d < 600; d++)
+            {
+                ulong expected = d == 1 ? 7UL : d == 258 ? 9UL : d == 515 ? 11UL : 0UL;
+                Assert.Equal(expected, Invoke("Counter", Addr(arena), extent, root, d, Addr(scratch), 64));
+            }
+            Write(0, ulong.MaxValue); Write(1, ulong.MaxValue); Write(2, 19);
+            ulong joined = Invoke("Append", Addr(arena), extent, root, Addr(input), 9, 1, 1, 0);
+            Assert.NotEqual(0UL, joined);
+            ulong branch = Read(joined + 1);
+            Assert.Equal(Read(leaf + 8) | (1UL << 63), Read(branch + 8));
+            Assert.Equal(19UL, Invoke("Counter", Addr(arena), extent, joined, ulong.MaxValue, Addr(scratch), 64));
+            Assert.Equal(0UL, Invoke("Counter", Addr(arena), extent, root, ulong.MaxValue, Addr(scratch), 64));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeCausalHierarchyJoinsDivergentRootsWithoutCopyingSharedLeaves()
     {
         const int extent = 8192, scratchCells = 1024;
@@ -8599,7 +8649,7 @@ public sealed class PortableSelfHostedTemporalTests
                 Assert.NotEqual(0UL, joined);
                 ulong merged = joined - 1;
                 Assert.Equal((ulong)commonCount + 6, Blocks(merged));
-                Assert.InRange(Used() - used, 9UL, 9UL + 8UL * 8);
+                Assert.InRange(Used() - used, 9UL, 9UL + 9UL * 8);
                 var expected = lhs.Join(rhs);
                 foreach (ulong dimension in Enumerable.Range(0, 160).Select(i => (ulong)i))
                 {
@@ -8616,14 +8666,14 @@ public sealed class PortableSelfHostedTemporalTests
                 for (ulong d = 0; d < 160; d++)
                     Assert.Equal(Counter(merged, d), Counter(reverse - 1, d));
             }
-            // Two independent leaves occupy 30 cells. Their union needs
+            // Two independent leaves occupy 32 cells. Their union needs
             // an additional branch and root descriptor, so must fail closed.
-            Assert.Equal(1UL, Invoke("Init", Addr(arena), 30));
-            ulong a = Append(0, 10, 1, 30), b = Append(0, 20, 2, 30);
+            Assert.Equal(1UL, Invoke("Init", Addr(arena), 32));
+            ulong a = Append(0, 10, 1, 32), b = Append(0, 20, 2, 32);
             Assert.NotEqual(0UL, a); Assert.NotEqual(0UL, b);
-            Assert.Equal(30UL, Used(30));
-            Assert.Equal(0UL, Join(a, b, 30));
-            Assert.Equal(30UL, Used(30));
+            Assert.Equal(30UL, Used(32));
+            Assert.Equal(0UL, Join(a, b, 32));
+            Assert.Equal(30UL, Used(32));
         }
         finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
     }
@@ -8683,14 +8733,14 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(0UL, Append(multi, 0, 0, 0, 0, 1));
             Assert.Equal(used, Used());
             // Exactly one leaf fits; the next carry must fail without mutation.
-            Assert.Equal(1UL, Invoke("Init", Addr(arena), 16));
+            Assert.Equal(1UL, Invoke("Init", Addr(arena), 17));
             Write(0, 1); Write(1, 2); Write(2, 7);
-            ulong small = Invoke("Append", Addr(arena), 16, 0, Addr(input), 6, 1, 1, 0);
+            ulong small = Invoke("Append", Addr(arena), 17, 0, Addr(input), 6, 1, 1, 0);
             Assert.NotEqual(0UL, small);
-            Assert.Equal(16UL, Invoke("Used", Addr(arena), 16));
-            Assert.Equal(0UL, Invoke("Append", Addr(arena), 16, small, Addr(input), 6, 1, 1, 0));
-            Assert.Equal(16UL, Invoke("Used", Addr(arena), 16));
-            Assert.Equal(7UL, Invoke("Counter", Addr(arena), 16, small, 2, Addr(scratch), 64));
+            Assert.Equal(17UL, Invoke("Used", Addr(arena), 17));
+            Assert.Equal(0UL, Invoke("Append", Addr(arena), 17, small, Addr(input), 6, 1, 1, 0));
+            Assert.Equal(17UL, Invoke("Used", Addr(arena), 17));
+            Assert.Equal(7UL, Invoke("Counter", Addr(arena), 17, small, 2, Addr(scratch), 64));
         }
         finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
     }
