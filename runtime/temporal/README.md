@@ -664,3 +664,21 @@ binary-search the selected phase without reconstructing the row.
 This subset requires a constant positive strip count across phases;
 empty and variable-width phases, residuals, and VBPB/VBP8 wire formats
 remain unported. No scheduler admission or archive ownership is implied.
+
+## SH-C2a: persistent hierarchy of sealed lattice roots
+
+The private UBC arena stores immutable quotient-strip leaves and binomial
+carry nodes, referenced by cell offsets. Each append returns a new root
+list; older handles remain valid while the owner retains the arena. Leaves
+copy their canonical input; capacity and coordinate-overflow checks precede
+mutation. Exact pointwise max queries use a bounded disjoint DFS scratch
+buffer, coordinate envelopes, counter ceilings and gcd congruence pruning.
+Neither appends nor queries expand the represented dimension intervals.
+A session owns the entire arena; handles are private, not authenticated
+external receipts. No allocator reclamation, cross-arena union, active-block
+coalescing, residue-mask/topology memo, scheduler integration or persisted
+archive format is claimed. SH-C2b must reconcile divergent-root union and
+shared suffixes before this hierarchy can replace the managed working path.
+The native differential fixture covers historical roots, forked appends,
+lattices, multi-strip leaves, UInt64 endpoints and capacity rejection.
+CI pending.

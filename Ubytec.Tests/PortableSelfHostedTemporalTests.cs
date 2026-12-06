@@ -8543,6 +8543,73 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalHierarchyPersistsCarryRootsAndMatchesManagedLattices()
+    {
+        const int extent = 4096;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), input = Marshal.AllocHGlobal(6 * 8),
+            scratch = Marshal.AllocHGlobal(64 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            void Write(int i, ulong value) => Marshal.WriteInt64(input, i * 8, unchecked((long)value));
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausalHierarchy" + name], args.AsSpan());
+            ulong Used() => Invoke("Used", Addr(arena), extent);
+            ulong Append(ulong root, ulong stride, ulong residue, ulong first, ulong last, ulong value)
+            {
+                Write(0, first); Write(1, last); Write(2, value);
+                return Invoke("Append", Addr(arena), extent, root, Addr(input), 6, 1, stride, residue);
+            }
+            ulong Counter(ulong root, ulong d) => Invoke("Counter", Addr(arena), extent, root, d, Addr(scratch), 64);
+            Assert.Equal(1UL, Invoke("Init", Addr(arena), extent));
+            Assert.Equal(0UL, Counter(0, ulong.MaxValue));
+            var session = Guid.NewGuid();
+            var states = new List<(ulong Root, PortableCausalBoundary Surface)> { (0, PortableCausalBoundary.Empty(session)) };
+            for (int i = 0; i < 65; i++)
+            {
+                ulong stride = (ulong)(i % 7 + 1), residue = (ulong)i % stride;
+                ulong first = (ulong)(i % 13), last = first + 12, value = (ulong)(i + 1);
+                var previous = states[^1];
+                ulong root = Append(previous.Root, stride, residue, first, last, value);
+                Assert.NotEqual(0UL, root);
+                var expected = previous.Surface.JoinSymbolic(stride, residue, [new(first, (UInt128)last + 1, value)]);
+                states.Add((root, expected));
+            }
+            // Branch from an older root after later carries have allocated.
+            var fork = states[13];
+            ulong forkRoot = Append(fork.Root, 1, 0, ulong.MaxValue - 3, ulong.MaxValue, ulong.MaxValue);
+            Assert.NotEqual(0UL, forkRoot);
+            states.Add((forkRoot, fork.Surface.JoinSymbolic(1, 0, [new(ulong.MaxValue - 3, (UInt128)ulong.MaxValue + 1, ulong.MaxValue)])));
+            foreach (var state in states)
+                foreach (ulong dimension in Enumerable.Range(0, 256).Select(x => (ulong)x).Concat(new[] { ulong.MaxValue - 4, ulong.MaxValue - 3, ulong.MaxValue }))
+                    Assert.Equal(state.Surface.Counter(dimension), Counter(state.Root, dimension));
+            // Exact two-strip leaf and input ownership: overwrite source afterwards.
+            Write(0, 0); Write(1, 1); Write(2, 17); Write(3, 5); Write(4, 6); Write(5, 23);
+            ulong multi = Invoke("Append", Addr(arena), extent, 0, Addr(input), 6, 2, 3, 2);
+            Assert.NotEqual(0UL, multi);
+            Write(2, 99);
+            Assert.Equal(17UL, Counter(multi, 5));
+            Assert.Equal(0UL, Counter(multi, 8));
+            Assert.Equal(23UL, Counter(multi, 17));
+            ulong used = Used();
+            Assert.Equal(0UL, Append(multi, 2, 1, ulong.MaxValue, ulong.MaxValue, 1));
+            Assert.Equal(0UL, Append(multi, 0, 0, 0, 0, 1));
+            Assert.Equal(used, Used());
+            // Exactly one leaf fits; the next carry must fail without mutation.
+            Assert.Equal(1UL, Invoke("Init", Addr(arena), 16));
+            Write(0, 1); Write(1, 2); Write(2, 7);
+            ulong small = Invoke("Append", Addr(arena), 16, 0, Addr(input), 6, 1, 1, 0);
+            Assert.NotEqual(0UL, small);
+            Assert.Equal(16UL, Invoke("Used", Addr(arena), 16));
+            Assert.Equal(0UL, Invoke("Append", Addr(arena), 16, small, Addr(input), 6, 1, 1, 0));
+            Assert.Equal(16UL, Invoke("Used", Addr(arena), 16));
+            Assert.Equal(7UL, Invoke("Counter", Addr(arena), 16, small, 2, Addr(scratch), 64));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativePeriodicStripsFitAllPhasesAndMatchManagedRadix()
     {
         const int count = 97, period = 3, strips = 2, extent = count * strips * 3;
