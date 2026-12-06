@@ -13,7 +13,7 @@ import argparse,re,subprocess
 from pathlib import Path
 IMPORT=re.compile(r'^\s*import\s+(\w+)\s+from\s+\w+\.\w+\s*\(([^)]*)\)\s*->\s*(\w+)\s*$',re.M)
 REPO=Path(__file__).resolve().parents[2]
-FORMATTER_DLL=REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll'
+FORMATTER_DLL=REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll'
 FORMATTER_INPUTS=(
     REPO/'Directory.Build.props',
     REPO/'Ubytec/Ubytec.csproj',

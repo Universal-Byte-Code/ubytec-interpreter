@@ -8,6 +8,8 @@ on:
   pull_request:
     branches: [ "main", "integration/**" ]
     paths:
+      - 'Directory.Build.props'
+      - 'global.json'
       - 'benchmarks/performance/region-research/**'
       - '.github/workflows/region-receipts.yml'
       - 'Ubytec/Language/Portable/PortableTypedTemporal.cs'
@@ -20,7 +22,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 10.0.x
+      - run: dotnet --info
       - name: Build unmodified baseline
         shell: bash
         run: |

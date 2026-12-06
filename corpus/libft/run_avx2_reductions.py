@@ -16,7 +16,7 @@ def main():
     parser.add_argument('--verify-only',action='store_true',help='Validate without running timing measurements')
     parser.add_argument('--output',type=Path,default=ROOT/'build/avx2-reductions');a=parser.parse_args()
     out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
-    compiler=a.compiler or REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll'
+    compiler=a.compiler or REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll'
     files=['Ubytec/Language/Tools/Optimization/BlockByteReductionPlan.cs',
            'Ubytec/Language/Tools/Optimization/ByteReductionPlan.cs','Ubytec/Language/Tools/Optimization/FunctionValueIR.cs',
            'Ubytec/Language/Operations/FunctionEmitter.cs','Ubytec/Language/AST/SourceCompiler.cs',

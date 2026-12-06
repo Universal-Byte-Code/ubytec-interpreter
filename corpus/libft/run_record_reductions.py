@@ -65,7 +65,7 @@ def measure_text(a,compiler,out,report):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dotnet',default='dotnet');p.add_argument('--compiler',type=Path)
     p.add_argument('--verify-only',action='store_true');p.add_argument('--output',type=Path,default=ROOT/'build/record-reductions');a=p.parse_args()
-    out=a.output.resolve();out.mkdir(parents=True,exist_ok=True);compiler=a.compiler or REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll'
+    out=a.output.resolve();out.mkdir(parents=True,exist_ok=True);compiler=a.compiler or REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll'
     files=['Ubytec/Language/Tools/Optimization/RecordReductionPlan.cs','Ubytec.Tests/RecordReductionTests.cs',
            'corpus/libft/run_record_reductions.py','corpus/libft/record-reduction-faults.c','corpus/libft/record-reduction-compare.c',
            'corpus/libft/record-reduction-reference.c']

@@ -33,13 +33,13 @@ def main():
                 # Preserve the exact compiled bytes (including host line endings).
                 shutil.copyfile(a.assembly_directory/(n+'.ubc'),out/(n+'.ubc'));report['composed_source_sha256'][n]=digest(out/(n+'.ubc'))
                 shutil.copyfile(a.assembly_directory/(n+'.nasm'),asm)
-            else:command(['dotnet',REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',out/(n+'.ubc'),'--library','-o',asm])
+            else:command(['dotnet',REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',out/(n+'.ubc'),'--library','-o',asm])
             report['assembly_sha256'][n]=digest(asm);command(['nasm','-f','elf64',asm,'-o',out/(n+'.o')])
         if a.assembly_directory:
             provenance=json.loads((a.assembly_directory/'strings-provenance.json').read_text(encoding='utf-8-sig'))
             if provenance['assembly_sha256']!=report['assembly_sha256'] or provenance['composed_source_sha256']!=report['composed_source_sha256']:raise RuntimeError('Staged compiler provenance mismatch')
             shutil.copyfile(a.assembly_directory/'strings-provenance.json',out/'strings-provenance.json');report['compiler_sha256']=provenance['compiler_sha256']
-        else:report['compiler_sha256']=digest(REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll')
+        else:report['compiler_sha256']=digest(REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll')
         report['environment']={cc:command([cc,'--version']).splitlines()[0] for cc in ('gcc','clang')};report['environment']['nasm']=command(['nasm','-v']).strip()
         for cc in ('gcc','clang','sanitized'):
             exe=out/('strings-'+cc);flags=['-O2'] if cc!='sanitized' else ['-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer']

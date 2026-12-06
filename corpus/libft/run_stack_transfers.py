@@ -31,7 +31,7 @@ def main():
                 if name.endswith('optimized') or a.frame_values:flags+=['--stack-transfers']
                 if name.endswith('optimized') and a.frame_values:flags+=['--frame-values']
                 for export in bench.EXPORTS if name.startswith('diag-native') else diag.KERNELS:flags+=['--host-export',export+'=ubytec_host_contract_'+export]
-                bench.command([a.dotnet,REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',src,*flags,'-o',asm])
+                bench.command([a.dotnet,REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',src,*flags,'-o',asm])
             report['assembly_sha256'][name]=bench.sha(asm);report['composed_source_sha256'][name]=bench.sha(src)
             report['assembly_analysis'][name]={fname:{'push_pop_static':len(re.findall(r'^\s*(?:push|pop)\b',body,re.M)),'frame_reads_static':len(re.findall(r'mov \w+, qword \[rbp [+-] \d+\]',body)),'retained_stack_stores':len(re.findall(r'mov qword \[rsp - 8\]',body))} for fname,_,body in diag.functions(asm.read_text())}
         if a.assembly_directory:
@@ -39,7 +39,7 @@ def main():
             assert proof.get('frame_values',False)==a.frame_values
             for key in ('source_sha256','assembly_sha256','composed_source_sha256'):assert proof[key]==report[key],key
             report['compiler_sha256']=proof['compiler_sha256']
-        else:report['compiler_sha256']=bench.sha(REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll')
+        else:report['compiler_sha256']=bench.sha(REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll')
         proof={k:report[k] for k in ('source_sha256','assembly_sha256','composed_source_sha256','compiler_sha256','frame_values')}
         (out/'stack-provenance.json').write_text(json.dumps(proof,indent=2)+'\n')
         if a.compile_only:return

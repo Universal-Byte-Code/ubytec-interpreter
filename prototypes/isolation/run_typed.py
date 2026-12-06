@@ -31,7 +31,7 @@ def main():
         if body not in (ROOT/"ubytec/typed/memory.ubc").read_text():raise RuntimeError("ft_memcpy drift")
         report["compilation"]={"mode":"precompiled-assembly-handoff" if args.assembly_directory else "source-compiled-in-runner"}
         if not args.assembly_directory:
-            dll=REPO/"Ubytec/bin/Release/net9.0/Ubytec.dll"
+            dll=REPO/"Ubytec/bin/Release/net10.0/Ubytec.dll"
             command(["dotnet","build",REPO/"Ubytec/Ubytec.csproj","-c","Release","-p:EnableDocFxOnBuild=false","-p:GenerateDocumentationFile=false","--nologo"])
             report["compilation"]["compiler_sha256"]=digest(dll)
         for name in ("caller","memory"):

@@ -8,6 +8,8 @@ on:
   pull_request:
     branches: [ "main", "integration/**" ]
     paths:
+      - 'Directory.Build.props'
+      - 'global.json'
       - 'benchmarks/performance/RuntimeProfile/**'
       - '.github/workflows/runtime-profile.yml'
       - 'Ubytec/Language/Portable/**'
@@ -27,7 +29,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 10.0.x
+      - run: dotnet --info
       - name: Verify journal and TJIT integration
         run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false --filter "FullyQualifiedName~PortablePublicationShapeBenchmarkTests|FullyQualifiedName~PortableTypedReferenceTests|FullyQualifiedName~PortableTypedProcessSourceTests|FullyQualifiedName~PortableTypedFlowTests|FullyQualifiedName~PortableCausalBoundaryTopologyMemoTests|FullyQualifiedName~RuntimeActivationsTests|FullyQualifiedName~PortableAffinePairTests" --logger "console;verbosity=normal"
   sample:
@@ -41,24 +44,25 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 10.0.x
+      - run: dotnet --info
       - name: Build exact revision and install pinned profiler
         run: |
           dotnet build benchmarks/performance/RuntimeProfile/RuntimeProfile.csproj -c Release -p:EnableDocFxOnBuild=false
-          dotnet tool install --tool-path "$RUNNER_TEMP/trace-tools" dotnet-trace --version 9.0.652701
+          dotnet tool install --tool-path "$RUNNER_TEMP/trace-tools" dotnet-trace --version 10.0.750501
       - name: Measure without instrumentation
         shell: bash
         run: |
           set -o pipefail
           mkdir -p artifacts/profile
-          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net10.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" "${{ matrix.workload }}" measure adaptive | tee artifacts/profile/measure.csv
       - name: Verify virtual event prefix research
         if: matrix.workload == 'long-loop'
         shell: bash
         run: |
           set -o pipefail
-          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net10.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" region-prefix | tee artifacts/profile/region-prefix.csv
           grep -q '^verified,32768,' artifacts/profile/region-prefix.csv
       - name: Measure certified regional execution end to end
@@ -66,7 +70,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net10.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" regional-nop | tee artifacts/profile/regional-nop.csv
           grep -q '^paired_regional_virtual_summary,long-loop,' artifacts/profile/regional-nop.csv
           grep -q '^virtual_nop_coverage,' artifacts/profile/regional-nop.csv
@@ -75,7 +79,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net10.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" regional-scalar | tee artifacts/profile/regional-scalar.csv
           grep -q '^virtual_scalar_coverage,' artifacts/profile/regional-scalar.csv
           grep -q '^paired_regional_scalar_summary,scalar-region-loop,' artifacts/profile/regional-scalar.csv
@@ -85,7 +89,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net10.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" regional-certificates | tee artifacts/profile/regional-certificates.csv
           grep -q '^paired_regional_certificates_summary,long-loop,' artifacts/profile/regional-certificates.csv
           grep -q '^paired_regional_certificates_summary,scalar-region-loop,' artifacts/profile/regional-certificates.csv
@@ -94,7 +98,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net10.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" regional-affine | tee artifacts/profile/regional-affine.csv
           grep -q '^paired_regional_affine_summary,affine-add-loop,' artifacts/profile/regional-affine.csv
           grep -q '^paired_regional_affine_summary,affine-mix-loop,' artifacts/profile/regional-affine.csv
@@ -105,7 +109,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net10.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" regional-affine-cycles | tee artifacts/profile/regional-affine-cycles.csv
           grep -q '^paired_affine_cycles_summary,affine-add-loop,' artifacts/profile/regional-affine-cycles.csv
           grep -q '^paired_affine_cycles_summary,affine-mix-loop,' artifacts/profile/regional-affine-cycles.csv
@@ -116,7 +120,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net10.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" regional-affine-pairs | tee artifacts/profile/regional-affine-pairs.csv
           grep -q '^affine_pair_coverage,' artifacts/profile/regional-affine-pairs.csv
           grep -q '^paired_affine_pairs_summary,affine-pair-loop,' artifacts/profile/regional-affine-pairs.csv
@@ -126,28 +130,28 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net10.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" inline-stack-kernel | tee artifacts/profile/inline-stack.csv
       - name: Matched binary admission and execution policies
         if: matrix.workload == 'scalar' || matrix.workload == 'two-serial' || matrix.workload == 'two-parallel' || matrix.workload == 'pipes'
         shell: bash
         run: |
           set -o pipefail
-          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net10.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" "${{ matrix.workload }}" binary-ablation | tee artifacts/profile/binary-ablation.csv
       - name: Matched-runner causal and journal ablation
         shell: bash
         run: |
           set -o pipefail
-          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net10.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" "${{ matrix.workload }}" ablation adaptive | tee artifacts/profile/ablation.csv
       - name: Sample managed execution stacks
         shell: bash
         run: |
           set -o pipefail
-          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net10.0/Ubytec.RuntimeProfile.dll
           trace="$RUNNER_TEMP/trace-tools/dotnet-trace"
-          "$trace" collect --profile cpu-sampling --output artifacts/profile/cpu.nettrace --show-child-io -- dotnet exec "$app" "${{ matrix.workload }}" trace adaptive | tee artifacts/profile/cpu-run.txt
+          "$trace" collect --profile dotnet-sampled-thread-time --providers "Microsoft-Windows-DotNETRuntime:0x14C14FCCBD:4" --output artifacts/profile/cpu.nettrace --show-child-io -- dotnet exec "$app" "${{ matrix.workload }}" trace adaptive | tee artifacts/profile/cpu-run.txt
           grep -q '^trace_completed,' artifacts/profile/cpu-run.txt
           "$trace" report artifacts/profile/cpu.nettrace topN -n 40 | tee artifacts/profile/cpu-exclusive.txt
           "$trace" report artifacts/profile/cpu.nettrace topN -n 40 --inclusive | tee artifacts/profile/cpu-inclusive.txt
@@ -155,7 +159,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net10.0/Ubytec.RuntimeProfile.dll
           trace="$RUNNER_TEMP/trace-tools/dotnet-trace"
           "$trace" collect --profile gc-verbose --output artifacts/profile/gc.nettrace --show-child-io -- dotnet exec "$app" "${{ matrix.workload }}" trace adaptive | tee artifacts/profile/gc-run.txt
           grep -q '^trace_completed,' artifacts/profile/gc-run.txt
@@ -165,9 +169,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net10.0/Ubytec.RuntimeProfile.dll
           trace="$RUNNER_TEMP/trace-tools/dotnet-trace"
-          "$trace" collect --profile cpu-sampling --output artifacts/profile/inline-cpu.nettrace --show-child-io -- dotnet exec "$app" "${{ matrix.workload }}" trace inline-operand-stack | tee artifacts/profile/inline-cpu-run.txt
+          "$trace" collect --profile dotnet-sampled-thread-time --providers "Microsoft-Windows-DotNETRuntime:0x14C14FCCBD:4" --output artifacts/profile/inline-cpu.nettrace --show-child-io -- dotnet exec "$app" "${{ matrix.workload }}" trace inline-operand-stack | tee artifacts/profile/inline-cpu-run.txt
           grep -q '^trace_completed,' artifacts/profile/inline-cpu-run.txt
           "$trace" report artifacts/profile/inline-cpu.nettrace topN -n 40 | tee artifacts/profile/inline-cpu-exclusive.txt
           "$trace" report artifacts/profile/inline-cpu.nettrace topN -n 40 --inclusive | tee artifacts/profile/inline-cpu-inclusive.txt

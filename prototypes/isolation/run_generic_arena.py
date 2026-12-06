@@ -47,8 +47,8 @@ def main():
             else:
                 if n in ('pair-caller','dynamic-text'):
                     template='pair-source' if n=='pair-caller' else 'dynamic-text-source'
-                    command(['dotnet',REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',ROOT/('ubytec/arena/'+template+'.ubc'),'--arena-imports','--generated-source',out/('cli-'+n+'.ubc'),'-o',asm])
-                else:command(['dotnet',REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',paths[n],'--library','-o',asm])
+                    command(['dotnet',REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',ROOT/('ubytec/arena/'+template+'.ubc'),'--arena-imports','--generated-source',out/('cli-'+n+'.ubc'),'-o',asm])
+                else:command(['dotnet',REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',paths[n],'--library','-o',asm])
             if n in ('pair-caller','dynamic-text'):
                 cli_source=out/('cli-'+n+'.ubc')
                 if a.assembly_directory:shutil.copyfile(a.assembly_directory/('cli-'+n+'.ubc'),cli_source)

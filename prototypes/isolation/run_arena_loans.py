@@ -17,7 +17,7 @@ def main():
         for name in NAMES:
             asm=out/(name+'.nasm')
             if a.assembly_directory:shutil.copyfile(a.assembly_directory/(name+'.nasm'),asm)
-            else:command(['dotnet',REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',ROOT/('ubytec/arena/'+name+'.ubc'),'--library',*(['--module-calls'] if name=='loan-caller' else []),'-o',asm])
+            else:command(['dotnet',REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',ROOT/('ubytec/arena/'+name+'.ubc'),'--library',*(['--module-calls'] if name=='loan-caller' else []),'-o',asm])
             report['assembly_sha256'][name]=digest(asm);command(['nasm','-f','elf64',asm,'-o',out/(name+'.o')])
         runtime=out/'runtime.o';command(['gcc','-O2','-ffreestanding','-fno-builtin','-fno-stack-protector','-fno-pic','-mcmodel=large','-mno-red-zone','-c',ROOT/'linux/bridge-runtime.c','-o',runtime])
         for name,entry in (('loan-caller','LoanMain'),('loan-receiver','Touch')):command(['ld','-T',ROOT/'linux/module.ld','-e','ubytec_host_contract_'+entry,'-z','noexecstack',out/(name+'.o'),*([runtime] if name=='loan-caller' else []),'-o',out/(name+'.elf')])

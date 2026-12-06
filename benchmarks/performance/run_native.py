@@ -172,7 +172,7 @@ def main():
     a=p.parse_args()
     if a.samples<1 or a.warmups<0: raise ValueError("invalid sample counts")
     out=a.output.resolve(); out.mkdir(parents=True,exist_ok=True)
-    compiler=ROOT/"Ubytec/bin/Release/net9.0/Ubytec.dll"
+    compiler=ROOT/"Ubytec/bin/Release/net10.0/Ubytec.dll"
     report={"accepted":False,"commit":run(["git","-C",ROOT,"rev-parse","HEAD"]).strip(),
             "platform":platform.platform(),"cpu":run(["lscpu"]),
             "versions":{x:run([x,"--version"]).splitlines()[0] for x in ["dotnet","gcc","clang","rustc","nasm"]},

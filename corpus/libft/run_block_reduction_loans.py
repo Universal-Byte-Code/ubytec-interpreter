@@ -104,5 +104,5 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--dotnet',default='dotnet');parser.add_argument('--compiler',type=Path)
     parser.add_argument('--native-block-reductions',action='store_true')
     parser.add_argument('--output',type=Path,default=ROOT/'build/block-loans');args=parser.parse_args()
-    run(args.dotnet,args.compiler or REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',args.output,args.native_block_reductions)
+    run(args.dotnet,args.compiler or REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',args.output,args.native_block_reductions)
 if __name__=='__main__':main()

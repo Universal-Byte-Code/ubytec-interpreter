@@ -180,14 +180,14 @@ def main():
                 flags=['--host-io']
                 if name.startswith('bench-') and name!='bench-transfer':
                     for export in EXPORTS:flags+=['--host-export',export+'=ubytec_host_contract_'+export]
-                command([args.dotnet,REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',src,*flags,'-o',asm])
+                command([args.dotnet,REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',src,*flags,'-o',asm])
             report['assembly_sha256'][name]=sha(asm);report['composed_source_sha256'][name]=sha(src)
         if args.assembly_directory:
             proof=json.loads((args.assembly_directory/'benchmark-provenance.json').read_text(encoding='utf-8-sig'))
             for key in ('source_sha256','assembly_sha256','composed_source_sha256'):
                 if proof[key]!=report[key]:raise RuntimeError('Provenance mismatch: '+key)
             report['compiler_sha256']=proof['compiler_sha256']
-        else:report['compiler_sha256']=sha(REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll')
+        else:report['compiler_sha256']=sha(REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll')
         (out/'benchmark-provenance.json').write_text(json.dumps({k:report[k] for k in ('source_sha256','assembly_sha256','composed_source_sha256','compiler_sha256')},indent=2)+'\n',encoding='utf-8')
         if args.compile_only:return
         report['environment']={cc:command([cc,'--version']).splitlines()[0] for cc in ('gcc','clang')}

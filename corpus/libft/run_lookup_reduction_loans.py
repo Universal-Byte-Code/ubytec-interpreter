@@ -56,7 +56,7 @@ return;
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dotnet',default='dotnet');p.add_argument('--compiler',type=Path)
     p.add_argument('--output',type=Path,default=ROOT/'build/lookup-loans');a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
-    compiler=a.compiler or REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll'
+    compiler=a.compiler or REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll'
     files=[ROOT/'run_lookup_reduction_loans.py',ROOT/'lookup-loan-fixture.c',ROOT/'run_block_reduction_loans.py',ROOT/'diagnose-kernels.ubc',
            PROTO/'linux/program.c',PROTO/'linux/bridge-runtime.c',PROTO/'linux/module.ld',*(PROTO/'linux').glob('*.h')]
     report={'accepted':False,'compiler_sha256':sha(compiler),'source_sha256':{f.relative_to(REPO).as_posix():sha(f) for f in files},

@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent;REPO=ROOT.parents[1]
 def main():
     p=argparse.ArgumentParser();p.add_argument('--dotnet',default='dotnet');p.add_argument('--output',type=Path,required=True);a=p.parse_args()
-    dll=REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll';rows=[]
+    dll=REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll';rows=[]
     module='module (name:"cli_test",version:"0.1",author:"Ubytec") {\nfunc Main() -> t_int64 {\npush 0;\nreturn;\n}\n}\n'
     source='import X from memory.X (t_loan_ro) -> t_int64\n'+module
     with tempfile.TemporaryDirectory(prefix='ubytec-cli-check-') as t:

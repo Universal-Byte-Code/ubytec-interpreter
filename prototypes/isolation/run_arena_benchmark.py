@@ -24,7 +24,7 @@ def main():
             if source.read_text()!=benchmark_source(library.read_text()):raise RuntimeError('Benchmark source drift: '+name)
             asm=out/(name+'.nasm')
             if a.assembly_directory:shutil.copyfile(a.assembly_directory/(name+'.nasm'),asm)
-            else:command(['dotnet',REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',source,'--library','-o',asm])
+            else:command(['dotnet',REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',source,'--library','-o',asm])
             report['assembly_sha256'][name]=digest(asm);command(['nasm','-f','elf64',asm,'-o',out/(name+'.o')])
         command(['objcopy','--prefix-symbols=baseline_',out/'bench-baseline.o',out/'baseline-prefixed.o'])
         executable=out/'arena-benchmark';command(['gcc','-std=c11','-O2','-Wall','-Wextra','-Werror','-no-pie',ROOT/'linux/arena-benchmark.c',out/'bench-current.o',out/'baseline-prefixed.o','-o',executable])

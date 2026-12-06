@@ -1,6 +1,6 @@
 # Ubytec interpreter
 
-Prototype compiler for Universal Byte Code, implemented in C#/.NET 9.
+Prototype compiler for Universal Byte Code, implemented in C#/.NET 10.
 The current backend emits NASM for Linux x86-64.
 
 Implemented and tested: integer stack operations, arithmetic, bits, comparisons,

@@ -8,6 +8,8 @@ on:
   pull_request:
     branches: [ "main", "integration/**" ]
     paths:
+      - 'Directory.Build.props'
+      - 'global.json'
       - 'benchmarks/**'
       - 'Ubytec.Tests/PortableExecutionBenchmarkTests.cs'
       - 'Ubytec.Tests/PortableSelfHostedCausalHistoryBenchmarkTests.cs'
@@ -29,7 +31,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 10.0.x
+      - run: dotnet --info
       - name: Install native tools
         run: sudo apt-get update && sudo apt-get install -y nasm gcc clang time binutils
       - name: Build exact revision
@@ -58,7 +61,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 10.0.x
+      - run: dotnet --info
       - run: sudo apt-get update && sudo apt-get install -y nasm gcc clang lld time
       - run: dotnet build Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false
       - name: Causal representation correctness and recovery

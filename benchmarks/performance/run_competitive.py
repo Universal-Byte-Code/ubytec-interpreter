@@ -323,7 +323,7 @@ const fs = require("node:fs");
     }
 })().catch(e=>{console.error(e);process.exit(1);});
 '''
-CSPROJ = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net9.0</TargetFramework><Optimize>true</Optimize></PropertyGroup></Project>'
+CSPROJ = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Optimize>true</Optimize></PropertyGroup></Project>'
 
 def run(args, env=None):
     p = subprocess.run([str(x) for x in args], capture_output=True, text=True,
@@ -411,7 +411,7 @@ def main():
          "-Wl,--export=batch",out/"kernel.c","-o",wasm])
     commands["wasm-v8"]=["node",out/"wasm.cjs",wasm]
     run(["dotnet","build",out/"bench.csproj","-c","Release","--nologo"])
-    commands["dotnet-jit"]=["dotnet",out/"bin/Release/net9.0/bench.dll"]
+    commands["dotnet-jit"]=["dotnet",out/"bin/Release/net10.0/bench.dll"]
     env=dict(os.environ,DOTNET_TieredCompilation="0")
     report={"revision":run(["git","rev-parse","HEAD"]).strip(),
             "cpu":run(["lscpu"]),"platform":platform.platform(),
