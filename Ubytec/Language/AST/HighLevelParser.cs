@@ -896,28 +896,10 @@ public static partial class HighLevelParser
             SkipTrivia(t, ref i);
             if (!LookAhead(t, i, MetaBlock, "{"))
             {
-                int line = i < t.Length ? t[i].Line : -1;
-                var expressionParts = new List<SyntaxToken>();
-                while (i < t.Length && t[i].Line == line && t[i].Source is not (";" or "}"))
-                {
-                    var token = t[i++];
-                    if (string.IsNullOrWhiteSpace(token.Source) ||
-                        token.Scopes.DataSource.Any(scope => scope.StartsWith("comment."))) continue;
-                    // TextMate can include a statement terminator in a reference token.
-                    int separator = token.Source.IndexOf(';');
-                    if (separator < 0) { expressionParts.Add(token); continue; }
-                    if (!string.IsNullOrWhiteSpace(token.Source[(separator + 1)..]))
-                        throw new FormatException("Unexpected text after inline return terminator.");
-                    if (separator != 0)
-                        expressionParts.Add(new SyntaxToken(token.Source[..separator], token.Line,
-                            token.StartColumn, token.StartColumn + separator, [.. token.Scopes.DataSource]));
-                    break;
-                }
-                var expressionTokens = expressionParts.ToArray();
+                var expressionTokens = ASTCompiler.ReadStatement(t, ref i, inlineReturn: true).ToArray();
                 var expression = Ubytec.Language.Operations.ScalarExpressions.Parse(expressionTokens);
                 var (inlineTree, _) = ASTCompiler.CompileSyntax(
                     [new Ubytec.Language.Operations.CoreOperations.RETURN { Expression = expression }], expressionTokens);
-                if (i < t.Length && t[i].Source == ";") i++;
                 return inlineTree.RootSentence;
             }
         }
