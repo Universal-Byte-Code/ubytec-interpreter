@@ -20,10 +20,11 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
 
     func TemporalTypedCausalHierarchyUsed(t_uint64 arena,t_uint64 extent) -> t_uint64
     {
+        t_uint64 used = 0
         if !TemporalTypedVectorExtent(@arena, @extent) || @extent < 2 || TemporalCellGet(@arena, 0) != @extent
             return 0
         end
-        t_uint64 used = TemporalCellGet(@arena, 1)
+        used = TemporalCellGet(@arena, 1)
         if @used < 2 || @used > @extent
             return 0
         end
@@ -174,7 +175,7 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
         {
             t_uint64 used 0 t_uint64 known 0 t_uint64 top 0 t_uint64 tree 0
             t_uint64 min 0 t_uint64 modulus 0 t_uint64 value 0
-            t_uint64 left 0 t_uint64 right 0 t_uint64 swap 0
+            t_uint64 left 0 t_uint64 right 0 t_uint64 temporaryChild 0
         }
         used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
         if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @root) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent)
@@ -199,9 +200,9 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
                             left = TemporalCellGet(@arena, @tree + 6)
                             right = TemporalCellGet(@arena, @tree + 7)
                             if TemporalCellGet(@arena, @left + 4) < TemporalCellGet(@arena, @right + 4)
-                                swap = @left
+                                temporaryChild = @left
                                 left = @right
-                                right = @swap
+                                right = @temporaryChild
                             end
                             call TemporalCellSet(@scratch, @top, @right)
                             call TemporalCellSet(@scratch, @top + 1, @left)
