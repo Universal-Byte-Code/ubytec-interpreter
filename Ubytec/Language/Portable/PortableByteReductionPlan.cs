@@ -89,7 +89,7 @@ internal sealed record PortableByteReductionPlan(StackBinding Data, StackBinding
         // image or frame contents before the alias guard. XGETBV is issued
         // only after OSXSAVE+AVX have been established. R11 is otherwise
         // unused by the complete byte reduction.
-        string dispatch = adaptiveAvx2 ? $"""
+        string dispatch = adaptiveAvx2 ? $$"""
             ; portable-byte-dispatch: runtime AVX2 with SSE2 fallback
             mov r11, rbx
             xor eax, eax
@@ -122,7 +122,7 @@ internal sealed record PortableByteReductionPlan(StackBinding Data, StackBinding
         if (adaptiveAvx2)
         {
             string avx = BlockByteReductionPlan.EmitAvx2(prefix + "_avx");
-            kernel = $"""
+            kernel = $$"""
                 test r11d, r11d
                 jz {{prefix}}_sse2
                 {{avx}}
