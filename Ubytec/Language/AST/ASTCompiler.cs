@@ -51,14 +51,14 @@ namespace Ubytec.Language.AST
         /// </returns>
         public static IOpCode[] Parse(SyntaxToken[] code) => Parse(code, null);
 
-        internal static IOpCode[] Parse(SyntaxToken[] code, Func<string, Guid>? nominalResolver)
+        internal static IOpCode[] Parse(SyntaxToken[] code, Func<string, Guid>? nominalResolver, bool requireStatementTerminators = false)
         {
             List<IOpCode> opCodes = [];
 
             // Holds the currently 'open' blocks or conditional structures
             Stack<IBlockOpCode> blockStack = new();
 
-            foreach (var currLine in ReadStatements(code))
+            foreach (var currLine in ReadStatements(code, requireStatementTerminators))
             {
                 var currToken = currLine[0];
                 IBlockOpCode? currentBlock = blockStack.Count > 0 ? blockStack.Peek() : null;
@@ -320,21 +320,22 @@ namespace Ubytec.Language.AST
         // Physical newlines delimit complete legacy instructions, not incomplete
         // expressions. Use exactly the same logical statements for parsing and
         // AST source attribution; never rewrite the tokens' physical coordinates.
-        private static IEnumerable<List<SyntaxToken>> ReadStatements(SyntaxToken[] code)
+        private static IEnumerable<List<SyntaxToken>> ReadStatements(SyntaxToken[] code, bool requireStatementTerminators = false)
         {
             int index = 0;
             while (index < code.Length)
             {
-                var statement = ReadStatement(code, ref index);
+                var statement = ReadStatement(code, ref index, requireStatementTerminators: requireStatementTerminators);
                 if (statement.Count != 0) yield return statement;
             }
         }
 
-        internal static List<SyntaxToken> ReadStatement(SyntaxToken[] code, ref int index, bool inlineReturn = false)
+        internal static List<SyntaxToken> ReadStatement(SyntaxToken[] code, ref int index, bool inlineReturn = false, bool requireStatementTerminators = false)
         {
             var statement = new List<SyntaxToken>();
             int depth = 0;
             int line = -1;
+            bool terminated = false;
             while (index < code.Length)
             {
                 var token = code[index];
@@ -346,25 +347,26 @@ namespace Ubytec.Language.AST
                     continue;
                 }
 
-                if (statement.Count != 0 && token.Line != line &&
+                if (!requireStatementTerminators && statement.Count != 0 && token.Line != line &&
                     depth == 0 && !NeedsContinuation(statement[^1]))
                     break;
 
                 index++;
-                if (token.Source == ";") break;
                 bool quoted = token.Scopes.DataSource.Any(scope => scope.StartsWith("string.") ||
                     scope.StartsWith("constant.character")) || ScalarLiterals.IsCharacter(token.Source);
-                if (inlineReturn && !quoted)
+                if (!quoted && token.Source == ";") { terminated = true; break; }
+                if (!quoted && (inlineReturn || requireStatementTerminators))
                 {
                     // TextMate may attach a terminator to a reference token.
                     int separator = token.Source.IndexOf(';');
                     if (separator >= 0)
                     {
                         if (!string.IsNullOrWhiteSpace(token.Source[(separator + 1)..]))
-                            throw new FormatException("Unexpected text after inline return terminator.");
+                            throw new FormatException("Unexpected text after statement terminator.");
                         if (separator != 0)
                             statement.Add(new SyntaxToken(token.Source[..separator], token.Line,
                                 token.StartColumn, token.StartColumn + separator, [.. token.Scopes.DataSource]));
+                        terminated = true;
                         break;
                     }
                 }
@@ -377,6 +379,8 @@ namespace Ubytec.Language.AST
                         else if (ch is ')' or ']') depth = Math.Max(0, depth - 1);
                     }
             }
+            if (requireStatementTerminators && statement.Count != 0 && !terminated)
+                throw new FormatException($"Expected ';' after statement starting at line {statement[0].Line + 1}.");
             return statement;
         }
 
@@ -547,6 +551,9 @@ namespace Ubytec.Language.AST
 
         /// <summary>Builds an ordered tree without moving statements ahead of nested blocks.</summary>
         public static (SyntaxTree tree, List<CompileSyntaxError> errors) CompileSyntax(IOpCode[] opCodes, SyntaxToken[] tokens)
+            => CompileSyntax(opCodes, tokens, false);
+
+        internal static (SyntaxTree tree, List<CompileSyntaxError> errors) CompileSyntax(IOpCode[] opCodes, SyntaxToken[] tokens, bool requireStatementTerminators, bool singleStatement = false)
         {
             var root = new SyntaxSentence();
             var container = new SyntaxNode((IOpCode?)null) { Children = [] };
@@ -556,7 +563,7 @@ namespace Ubytec.Language.AST
             active.Push(container);
             var elseSeen = new HashSet<SyntaxNode>();
             var errors = new List<CompileSyntaxError>();
-            var rows = ReadStatements(tokens).ToArray();
+            var rows = singleStatement ? new[] { tokens.ToList() } : ReadStatements(tokens, requireStatementTerminators).ToArray();
 
             for (int i = 0; i < opCodes.Length; i++)
             {
