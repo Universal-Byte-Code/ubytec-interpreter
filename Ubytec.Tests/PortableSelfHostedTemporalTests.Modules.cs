@@ -1,0 +1,109 @@
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+using System.Text;
+using Ubytec.Language.Portable;
+using Xunit;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+using Op = Ubytec.Language.Portable.PortableTypedOperation;
+
+namespace Ubytec.Tests;
+
+public sealed partial class PortableSelfHostedTemporalTests
+{
+    [Fact]
+    public void NativeConventionalModuleContractProjectionMatchesManagedWire()
+    {
+        PortableEntityTypeEntry I(int depth = 0) => new(PrimitiveType.Int64, TypeModifiers.None, depth);
+        PortableTypedInstruction Push(ulong value) => new(Op.Push, LiteralType: I(), LiteralBits: value);
+        var consumer = new PortableTypedBinaryPlan(0,
+            [new([I()], 0, I(), [Push(42), new(Op.Initialize, 0), new(Op.Designate, 0),
+                new(Op.Call, 1), new(Op.Evaluate), new(Op.Return)]),
+             new([I(1)], 1, I(1), [new(Op.Trap)])],
+            [new(1, "provider", "change", new([PortableLoanAccess.Read | PortableLoanAccess.Write], [0]))],
+            [new("main", 0)]);
+        var provider = new PortableTypedBinaryPlan(PortableTypedBinary.NoEntry,
+            [new([I(1)], 1, I(1), [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)])],
+            [], [new("change", 0)]);
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        int entry = runtime.AuthorityEntries["TemporalTypedReadModuleContracts"];
+        foreach (var plan in new[] { consumer, provider })
+        {
+            byte[] bytes = PortableTypedBinary.EncodePayload(plan);
+            var decoded = PortableTypedBinary.DecodePayload(bytes);
+            var allocations = new List<nint>();
+            nint Alloc(int cells)
+            {
+                nint p = Marshal.AllocHGlobal(checked(cells * 8));
+                allocations.Add(p);
+                return p;
+            }
+            try
+            {
+                nint wire = Alloc(bytes.Length), registry = Alloc(binding.Length),
+                    types = Alloc(64), functions = Alloc(64), contracts = Alloc(65);
+                Marshal.Copy(binding, 0, registry, binding.Length);
+                ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+                ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+                ulong Parse(byte[] payload, ulong extent = 64)
+                {
+                    Marshal.Copy(payload, 0, wire, payload.Length);
+                    ulong[] args = [Addr(wire), (ulong)payload.Length, Addr(types), 64,
+                        Addr(functions), 64, Addr(contracts), extent, Addr(registry), (ulong)binding.Length];
+                    return runtime.Image.Invoke(entry, args.AsSpan());
+                }
+                string Name(int offsetCell, int sizeCell) => Encoding.UTF8.GetString(bytes,
+                    checked((int)Read(contracts, offsetCell)), checked((int)Read(contracts, sizeCell)));
+                Marshal.WriteInt64(contracts, 64 * 8, 7654321);
+                Assert.Equal(1UL, Parse(bytes));
+                Assert.Equal(1UL, Read(contracts, 0));
+                Assert.Equal((ulong)decoded.Functions.Count, Read(functions, 0));
+                Assert.Equal(unchecked((ulong)(uint)decoded.Entry), Read(types, 1));
+                var imports = decoded.Imports ?? [];
+                var exports = decoded.Exports ?? [];
+                Assert.Equal((ulong)imports.Count, Read(contracts, 1));
+                Assert.Equal((ulong)exports.Count, Read(contracts, 2));
+                int accessOffset = 0, originOffset = 0;
+                for (int i = 0; i < imports.Count; i++)
+                {
+                    int row = 3 + i * 7;
+                    Assert.Equal((ulong)imports[i].Stub, Read(contracts, row));
+                    Assert.Equal(imports[i].Module, Name(row + 1, row + 2));
+                    Assert.Equal(imports[i].Symbol, Name(row + 3, row + 4));
+                    accessOffset = checked((int)Read(contracts, row + 5));
+                    originOffset = checked((int)Read(contracts, row + 6));
+                    Assert.Equal((byte)imports[i].Limit.Access[0], bytes[accessOffset]);
+                    Assert.Equal(imports[i].Limit.ReturnArguments.Count, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(originOffset)));
+                    Assert.Equal(imports[i].Limit.ReturnArguments[0], BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(originOffset + 4)));
+                }
+                int exportRow = 3 + imports.Count * 7;
+                Assert.Equal(exports[0].Symbol, Name(exportRow, exportRow + 1));
+                Assert.Equal((ulong)exports[0].Function, Read(contracts, exportRow + 2));
+                int exportOffset = checked((int)(Read(contracts, exportRow) + Read(contracts, exportRow + 1)));
+                void Reject(byte[] payload, ulong extent = 64)
+                {
+                    Assert.Equal(0UL, Parse(payload, extent));
+                    Assert.Equal(0UL, Read(contracts, 0));
+                    Assert.Equal(7654321L, Marshal.ReadInt64(contracts, 64 * 8));
+                }
+                Reject(bytes, (ulong)(3 + imports.Count * 7 + exports.Count * 3 - 1));
+                var mutation = bytes.ToArray();
+                mutation[^1] ^= 1;
+                Reject(mutation);
+                Reject(bytes[..^1]);
+                if (imports.Count != 0)
+                {
+                    mutation = bytes.ToArray(); mutation[accessOffset] = 4;
+                    Reject(mutation);
+                    mutation = bytes.ToArray(); BinaryPrimitives.WriteInt32LittleEndian(mutation.AsSpan(originOffset + 4), 1);
+                    Reject(mutation);
+                    mutation = bytes.ToArray(); BinaryPrimitives.WriteInt32LittleEndian(mutation.AsSpan(exportOffset), 1);
+                    Reject(mutation); // a stub cannot be exported
+                }
+                Assert.Equal(1UL, Parse(bytes));
+                Assert.Equal(7654321L, Marshal.ReadInt64(contracts, 64 * 8));
+            }
+            finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }
+        }
+    }
+}

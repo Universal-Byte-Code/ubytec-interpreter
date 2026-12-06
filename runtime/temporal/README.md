@@ -1081,3 +1081,7 @@ build option: the matched UBC and x64 form variants in CI at
 specialization merely to apply a certified powered form.
 The new combined scheduler is measured independently with equal
 128-turn observation windows; no performance claim precedes its CI.
+
+### Bidirectional parity consolidation
+
+The [runtime parity ledger](PARITY.md) is the P1/P2 closure worklist. Missing counterpart functionality in either runtime is in scope. General application performance optimization is subordinate to parity. The initial native conventional-module wire projection is a structural diagnostic only, never a guest admission receipt.
