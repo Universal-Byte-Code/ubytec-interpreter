@@ -926,3 +926,20 @@ No persistent arena allocation, generated machine code, shared
 promotion cache or scheduler wiring. Tests exercise cold/hot transitions,
 common scaling, changed key, empty/dense plans, unsupported DAG fallback
 and catalog reset. CI pending.
+
+## SH-C2d4a: shared prepared meet catalog
+
+An optional 733-cell owner-serialized catalog holds eight geometry-only
+prepared meet entries (including dense rejections), with exact key
+comparison and bounded round-robin replacement. Independent execution
+handles consult it only at their local promotion threshold, copy only
+initialized plan fields, and retain their own hotness, attempt state
+and immutable local preparation. Hits avoid CRT compilation. A local
+preparation survives shared replacement or reset. Saturating counters
+record hits, misses, publications and replacements. No causal counters,
+absolute placement or authority enter the catalog. Both the shared
+catalog and local handles must reset with the arena lifetime; concurrent
+publication is not admitted without external serialization. The legacy
+adaptive API remains a wrapper without a shared catalog. Tests cover
+scaled reuse across contexts, dense rejection reuse, independent
+thresholds, eviction, reset and exact fallback. CI pending.

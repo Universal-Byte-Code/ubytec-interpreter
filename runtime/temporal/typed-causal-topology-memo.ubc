@@ -817,10 +817,17 @@ module (name:"temporal_typed_causal_topology_memo",version:"0.1",author:"Ubytec"
     // resident key. Only the execution owner may mutate this handle.
     func TemporalTypedCausalTopologyMeetAdaptiveCounter(t_uint64 arena,t_uint64 extent,t_uint64 lhs,t_uint64 rhs,t_uint64 dimension,t_uint64 adaptive,t_uint64 adaptiveExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
     {
+        return TemporalTypedCausalTopologyMeetAdaptiveSharedCounter(@arena, @extent, @lhs, @rhs, @dimension, @adaptive, @adaptiveExtent, @scratch, @scratchExtent, 0, 0)
+    }
+
+    // The catalog is shared only under serialized owner custody.
+    // Local contexts retain their own preparation and hotness.
+    func TemporalTypedCausalTopologyMeetAdaptiveSharedCounter(t_uint64 arena,t_uint64 extent,t_uint64 lhs,t_uint64 rhs,t_uint64 dimension,t_uint64 adaptive,t_uint64 adaptiveExtent,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 shared,t_uint64 sharedExtent) -> t_uint64
+    {
         local
         {
             t_uint64 used 0 t_uint64 leftTree 0 t_uint64 rightTree 0 t_uint64 prepared 0
-            t_uint64 threshold 0 t_uint64 uses 0 t_uint64 status 0
+            t_uint64 threshold 0 t_uint64 uses 0 t_uint64 status 0 t_uint64 cached 0
         }
         used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
         if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @lhs) || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @rhs) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent)
@@ -828,6 +835,11 @@ module (name:"temporal_typed_causal_topology_memo",version:"0.1",author:"Ubytec"
         end
         if @adaptiveExtent < 95 || !TemporalTypedVectorExtent(@adaptive, @adaptiveExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @adaptive, @adaptiveExtent) || !TemporalTypedJournalDisjoint(@adaptive, @adaptiveExtent, @scratch, @scratchExtent)
             return 0
+        end
+        if @shared != 0
+            if @sharedExtent < 733 || !TemporalTypedVectorExtent(@shared, @sharedExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @shared, @sharedExtent) || !TemporalTypedJournalDisjoint(@adaptive, @adaptiveExtent, @shared, @sharedExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @shared, @sharedExtent)
+                return 0
+            end
         end
         threshold = TemporalCellGet(@adaptive, 0)
         if @threshold == 0 || @lhs == 0 || @rhs == 0 || @lhs == @rhs || TemporalCellGet(@arena, @lhs + 2) != 0 || TemporalCellGet(@arena, @rhs + 2) != 0
@@ -849,12 +861,121 @@ module (name:"temporal_typed_causal_topology_memo",version:"0.1",author:"Ubytec"
             end
             if @uses >= @threshold
                 call TemporalCellSet(@adaptive, 2, 1)
-                status = TemporalTypedCausalTopologyMeetPrepare(@arena, @extent, @lhs, @rhs, @prepared, 91)
+                if @shared != 0
+                    cached = TemporalTypedCausalTopologyMeetSharedLookup(@shared, @prepared)
+                end
+                if @cached != 0
+                    call TemporalTypedCausalTopologyMeetSharedCopy(@prepared, @cached)
+                    status = TemporalCellGet(@prepared, 0)
+                else
+                    status = TemporalTypedCausalTopologyMeetPrepare(@arena, @extent, @lhs, @rhs, @prepared, 91)
+                    if @shared != 0 && (@status == 1 || @status == 2)
+                        call TemporalTypedCausalTopologyMeetSharedPublish(@shared, @prepared)
+                    end
+                end
             end
         end
         if @status == 1
             return TemporalTypedCausalTopologyMeetPreparedCounter(@arena, @extent, @lhs, @rhs, @dimension, @prepared, 91, @scratch, @scratchExtent)
         end
         return TemporalTypedCausalHierarchyMeetCounter(@arena, @extent, @lhs, @rhs, @dimension, @scratch, @scratchExtent)
+    }
+
+    // Eight bounded geometry-only entries. Header: round-robin victim,
+    // successful lookups, misses, publications, replacements.
+    // Entries are 91-cell prepared plans. Initialize in each arena
+    // lifetime; the same trusted owner serializes all access.
+    func TemporalTypedCausalTopologyMeetSharedInit(t_uint64 shared,t_uint64 sharedExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0
+        }
+        if @sharedExtent < 733 || !TemporalTypedVectorExtent(@shared, @sharedExtent)
+            return 0
+        end
+        while @i < 5
+            call TemporalCellSet(@shared, @i, 0)
+            ++i
+        end
+        i = 0
+        while @i < 8
+            call TemporalCellSet(@shared, 5 + @i * 91, 0)
+            ++i
+        end
+        return 1
+    }
+
+    func TemporalTypedCausalTopologyMeetSharedIncrement(t_uint64 shared,t_uint64 index) -> t_void
+    {
+        t_uint64 value = TemporalCellGet(@shared, @index)
+        if @value != 0xFFFF_FFFF_FFFF_FFFF
+            call TemporalCellSet(@shared, @index, @value + 1)
+        end
+    }
+
+    // Only initialized plan fields are copied. The compile-only
+    // workspace and unused sparse rows are never read. Publish status
+    // last. A local copy survives replacement of the shared slot.
+    func TemporalTypedCausalTopologyMeetSharedCopy(t_uint64 destination,t_uint64 source) -> t_void
+    {
+        local
+        {
+            t_uint64 status 0 t_uint64 count 0 t_uint64 i 1 t_uint64 cells 8
+        }
+        status = TemporalCellGet(@source, 0)
+        if @status == 1
+            count = TemporalCellGet(@source, 7)
+            cells = 8 + @count * 5
+        end
+        call TemporalCellSet(@destination, 0, 0)
+        while @i < @cells
+            call TemporalCellSet(@destination, @i, TemporalCellGet(@source, @i))
+            ++i
+        end
+        call TemporalCellSet(@destination, 0, @status)
+    }
+
+    // Exact six-cell key comparison, not hash equality. No values,
+    // placement-specific results or execution counters participate.
+    func TemporalTypedCausalTopologyMeetSharedLookup(t_uint64 shared,t_uint64 prepared) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 entry 0 t_uint64 status 0
+        }
+        while @i < 8
+            entry = TemporalCellAddress(@shared, 5 + @i * 91)
+            status = TemporalCellGet(@entry, 0)
+            if @status == 1 || @status == 2
+                j = 1
+                while @j < 7 && TemporalCellGet(@entry, @j) == TemporalCellGet(@prepared, @j)
+                    ++j
+                end
+                if @j == 7
+                    call TemporalTypedCausalTopologyMeetSharedIncrement(@shared, 1)
+                    return @entry
+                end
+            end
+            ++i
+        end
+        call TemporalTypedCausalTopologyMeetSharedIncrement(@shared, 2)
+        return 0
+    }
+
+    func TemporalTypedCausalTopologyMeetSharedPublish(t_uint64 shared,t_uint64 prepared) -> t_void
+    {
+        local
+        {
+            t_uint64 index 0 t_uint64 entry 0
+        }
+        index = TemporalCellGet(@shared, 0) & 7
+        entry = TemporalCellAddress(@shared, 5 + @index * 91)
+        if TemporalCellGet(@entry, 0) != 0
+            call TemporalTypedCausalTopologyMeetSharedIncrement(@shared, 4)
+        end
+        call TemporalTypedCausalTopologyMeetSharedCopy(@entry, @prepared)
+        call TemporalTypedCausalTopologyMeetSharedIncrement(@shared, 3)
+        call TemporalCellSet(@shared, 0, (@index + 1) & 7)
     }
 }

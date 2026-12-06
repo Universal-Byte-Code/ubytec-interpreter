@@ -8543,6 +8543,86 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalTopologySharedMeetCatalogReusesPlansWithoutSharingLocalProfiles()
+    {
+        const int extent = 16384;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), catalog = Marshal.AllocHGlobal(34 * 8),
+            input = Marshal.AllocHGlobal(16 * 8), scratch = Marshal.AllocHGlobal(128 * 8),
+            first = Marshal.AllocHGlobal(95 * 8), second = Marshal.AllocHGlobal(95 * 8),
+            shared = Marshal.AllocHGlobal(733 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausal" + name], args.AsSpan());
+            ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+            void Write(int i, ulong value) => Marshal.WriteInt64(input, i * 8, unchecked((long)value));
+            ulong Append(ulong origin, ulong factor, ulong spacing, ulong value, bool dense = false)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    ulong lo = origin + (dense ? 0UL : (ulong)i * spacing * factor);
+                    Write(i * 4, lo);
+                    Write(i * 4 + 1, dense ? origin + 12 * factor : lo);
+                    Write(i * 4 + 2, factor);
+                    Write(i * 4 + 3, value + (ulong)i);
+                }
+                ulong root = Invoke("TopologyMemoAppend", Addr(arena), extent, 0, Addr(input), 16, 4, Addr(catalog), 34, Addr(scratch), 128);
+                Assert.NotEqual(0UL, root);
+                return root;
+            }
+            ulong Query(nint local, ulong lhs, ulong rhs, ulong d)
+            {
+                ulong expected = Invoke("HierarchyMeetCounter", Addr(arena), extent, lhs, rhs, d, Addr(scratch), 128);
+                ulong actual = Invoke("TopologyMeetAdaptiveSharedCounter", Addr(arena), extent, lhs, rhs, d, Addr(local), 95, Addr(scratch), 128, Addr(shared), 733);
+                Assert.Equal(expected, actual);
+                return actual;
+            }
+            Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), extent));
+            Assert.Equal(1UL, Invoke("TopologyMemoInit", Addr(catalog), 34));
+            Assert.Equal(1UL, Invoke("TopologyMeetSharedInit", Addr(shared), 733));
+            Assert.Equal(1UL, Invoke("TopologyMeetAdaptiveInit", Addr(first), 95, 1));
+            Assert.Equal(1UL, Invoke("TopologyMeetAdaptiveInit", Addr(second), 95, 2));
+            ulong lhs = Append(100, 1, 4, 10), rhs = Append(100, 1, 6, 20);
+            ulong a = Append(1000, 7, 4, 30), b = Append(1000, 7, 6, 40);
+            ulong used = Invoke("HierarchyUsed", Addr(arena), extent);
+            Assert.Equal(10UL, Query(first, lhs, rhs, 100));
+            Assert.Equal(1UL, Read(shared, 2)); Assert.Equal(1UL, Read(shared, 3));
+            Assert.Equal(30UL, Query(second, a, b, 1000));
+            Assert.Equal(1UL, Read(second, 1)); Assert.Equal(0UL, Read(second, 4));
+            Assert.Equal(0UL, Read(shared, 1));
+            Assert.Equal(33UL, Query(second, a, b, 1084));
+            Assert.Equal(1UL, Read(shared, 1)); Assert.Equal(1UL, Read(shared, 3));
+            Assert.Equal(1UL, Read(second, 4)); Assert.Equal(2UL, Read(second, 1));
+            Assert.Equal(1UL, Read(first, 1));
+            Assert.Equal(used, Invoke("HierarchyUsed", Addr(arena), extent));
+            ulong denseA = Append(0, 1, 1, 50, true), denseB = Append(0, 1, 1, 60, true);
+            Assert.Equal(53UL, Query(first, denseA, denseB, 6));
+            Assert.Equal(2UL, Read(first, 4));
+            Assert.Equal(1UL, Invoke("TopologyMeetAdaptiveInit", Addr(first), 95, 1));
+            Assert.Equal(53UL, Query(first, denseA, denseB, 6));
+            Assert.Equal(2UL, Read(first, 4)); Assert.Equal(2UL, Read(shared, 1));
+            Assert.Equal(2UL, Read(shared, 3));
+            // Force replacement with distinct relative placements.
+            for (ulong i = 1; i <= 8; i++)
+            {
+                ulong shifted = Append(100 + i, 1, 6, 20);
+                Query(first, lhs, shifted, 112);
+            }
+            Assert.True(Read(shared, 4) > 0);
+            ulong hits = Read(shared, 1), publications = Read(shared, 3);
+            // The context-local copy survives eviction and index reset.
+            Assert.Equal(33UL, Query(second, a, b, 1084));
+            Assert.Equal(hits, Read(shared, 1)); Assert.Equal(publications, Read(shared, 3));
+            Assert.Equal(1UL, Invoke("TopologyMeetSharedInit", Addr(shared), 733));
+            Assert.Equal(30UL, Query(second, a, b, 1000));
+            Assert.Equal(0UL, Read(shared, 3));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(catalog); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); Marshal.FreeHGlobal(first); Marshal.FreeHGlobal(second); Marshal.FreeHGlobal(shared); }
+    }
+
+    [Fact]
     public void NativeCausalTopologyAdaptiveMeetPromotesOncePerNormalizedKey()
     {
         const int extent = 8192;
