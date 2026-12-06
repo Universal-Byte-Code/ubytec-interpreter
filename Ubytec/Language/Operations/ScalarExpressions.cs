@@ -80,13 +80,26 @@ internal static class ScalarExpressions
     internal static ScalarExpressionFragment Parse(SyntaxToken[] tokens)
     {
         if (tokens.Length == 0) throw Invalid("Empty scalar expression.");
-        int origin = tokens[0].StartColumn;
         var source = new StringBuilder();
-        foreach (var token in tokens)
+        var offsets = new (int Start, int End)[tokens.Length];
+        int line = tokens[0].Line;
+        int column = tokens[0].StartColumn;
+        for (int i = 0; i < tokens.Length; i++)
         {
-            int gap = token.StartColumn - origin - source.Length;
+            var token = tokens[i];
+            if (token.Line != line)
+            {
+                // A physical newline is whitespace, never lexical adjacency.
+                source.Append(' ');
+                line = token.Line;
+                column = token.StartColumn;
+            }
+            int gap = token.StartColumn - column;
             if (gap > 0) source.Append(' ', gap);
+            int start = source.Length;
             source.Append(token.Source);
+            offsets[i] = (start, source.Length);
+            column = token.StartColumn + token.Source.Length;
         }
         string text = source.ToString();
         var parts = new List<Part>();
@@ -105,8 +118,8 @@ internal static class ScalarExpressions
         }
         int cursor = 0;
         string Peek() => cursor < parts.Count ? parts[cursor].Text : "";
-        SyntaxToken[] Slice(int start, int end) => tokens.Where(t =>
-            t.EndColumn > origin + parts[start].Start && t.StartColumn < origin + parts[end - 1].End).ToArray();
+        SyntaxToken[] Slice(int start, int end) => tokens.Where((_, i) =>
+            offsets[i].End > parts[start].Start && offsets[i].Start < parts[end - 1].End).ToArray();
         ScalarExpressionFragment Node(string op, string? value, int start, params ScalarExpressionFragment[] children) =>
             new(op, value, children) { Tokens = Slice(start, cursor) };
 
