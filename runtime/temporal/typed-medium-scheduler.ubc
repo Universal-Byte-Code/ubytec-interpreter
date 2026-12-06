@@ -1344,7 +1344,86 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // R6c uses unpublished window storage as transient proof scratch.
     // On rejection no execution state changes; unused output cells are
     // unspecified. On success every published row overwrites scratch.
+    // Existing materialized ABI remains unchanged.
     func TemporalTypedMediumExecuteAffinePairCycle(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent) -> t_uint64
+    {
+        return TemporalTypedMediumExecuteAffinePairCycleCore(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 0)
+    }
+
+    // Opt-in trusted coordinator ABI: 6 = pending virtual region.
+    // The caller supplies 234 private scratch cells, independent of the
+    // number of turns. Only the first eight cells form the descriptor.
+    // No scalar or materialized scheduler may resume until virtual ack.
+    func TemporalTypedMediumExecuteAffinePairVirtual(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent) -> t_uint64
+    {
+        return TemporalTypedMediumExecuteAffinePairCycleCore(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 1)
+    }
+
+    // Descriptor layout: version, prior ordinal, count, activation,
+    // function, first PC, period, initial fuel. This is a private exact
+    // row codec, not an admission proof or an authenticated wire format.
+    func TemporalTypedMediumVirtualValid(t_uint64 descriptor,t_uint64 extent) -> t_uint64
+    {
+        if @extent != 8 || !TemporalTypedVectorExtent(@descriptor, @extent) || TemporalCellGet(@descriptor, 0) != 1
+            return 0
+        end
+        t_uint64 prior = TemporalCellGet(@descriptor, 1)
+        t_uint64 count = TemporalCellGet(@descriptor, 2)
+        t_uint64 period = TemporalCellGet(@descriptor, 6)
+        if @prior == 0 || @count == 0 || @count > 128 || @period == 0 || @period > @count / 2 || @count % @period != 0
+            return 0
+        end
+        if @count > 0xFFFF_FFFF_FFFF_FFFF - @prior || TemporalCellGet(@descriptor, 3) == 0 || TemporalCellGet(@descriptor, 7) < @count || TemporalCellGet(@descriptor, 5) > 0xFFFF_FFFF_FFFF_FFFF - (@period - 1)
+            return 0
+        end
+        return 1
+    }
+
+    // Reconstruct exactly one canonical 39-cell row by zero-based index.
+    // Invalid requests leave the output unchanged.
+    func TemporalTypedMediumVirtualRow(t_uint64 descriptor,t_uint64 extent,t_uint64 index,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if !TemporalTypedMediumVirtualValid(@descriptor, @extent) || @index >= TemporalCellGet(@descriptor, 2) || @outputExtent != 39 || !TemporalTypedVectorExtent(@output, @outputExtent) || !TemporalTypedJournalDisjoint(@descriptor, @extent, @output, @outputExtent)
+            return 0
+        end
+        t_uint64 prior = TemporalCellGet(@descriptor, 1) + @index
+        t_uint64 i = 0
+        while @i < 39
+            call TemporalCellSet(@output, @i, 0)
+            ++i
+        end
+        call TemporalCellSet(@output, 0, @prior)
+        call TemporalCellSet(@output, 1, 1)
+        call TemporalCellSet(@output, 2, @prior + 1)
+        call TemporalCellSet(@output, 3, @prior + 1)
+        call TemporalCellSet(@output, 4, @prior + 1)
+        call TemporalCellSet(@output, 5, 1)
+        call TemporalCellSet(@output, 6, TemporalCellGet(@descriptor, 3))
+        call TemporalCellSet(@output, 7, TemporalCellGet(@descriptor, 4))
+        call TemporalCellSet(@output, 8, TemporalCellGet(@descriptor, 5) + @index % TemporalCellGet(@descriptor, 6))
+        call TemporalCellSet(@output, 9, TemporalCellGet(@descriptor, 7) - @index - 1)
+        call TemporalCellSet(@output, 13, @prior)
+        return 1
+    }
+
+    // Trusted acknowledgement after exact descriptor publication.
+    // Deliberately separate from materialized-row acknowledgement.
+    func TemporalTypedMediumVirtualAcknowledge(t_uint64 control,t_uint64 extent,t_uint64 lastOrdinal) -> t_uint64
+    {
+        if @control == 0 || @extent != 20 || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 6 || TemporalCellGet(@control, 19) != 0 || TemporalCellGet(@control, 1) != @lastOrdinal
+            return 0
+        end
+        t_uint64 descriptor = TemporalCellGet(@control, 17)
+        if !TemporalTypedMediumVirtualValid(@descriptor, 8) || TemporalCellGet(@descriptor, 2) != TemporalCellGet(@control, 18) || TemporalCellGet(@descriptor, 1) + TemporalCellGet(@descriptor, 2) != @lastOrdinal
+            return 0
+        end
+        call TemporalCellSet(@control, 17, 0)
+        call TemporalCellSet(@control, 18, 0)
+        call TemporalCellSet(@control, 0, 1)
+        return 1
+    }
+
+    func TemporalTypedMediumExecuteAffinePairCycleCore(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent,t_uint64 virtualMode) -> t_uint64
     {
         local
         {
@@ -1361,7 +1440,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if @budget > 128
             budget = 128
         end
-        if @budget > @windowExtent / 39
+        if !@virtualMode && @budget > @windowExtent / 39
             budget = @windowExtent / 39
         end
         limit = TemporalTypedMediumCertifiedLocalPrefix(@control, @extent, @expectedOrdinal, @budget, 3)
@@ -1371,6 +1450,9 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         run = TemporalCellGet(@control, 5)
         receipt = TemporalCellGet(@run, 1)
         cells = @limit * 39
+        if @virtualMode
+            cells = 234
+        end
         if !TemporalTypedMediumCheckpointOutput(@control, @window, @cells) || !TemporalTypedJournalDisjoint(@window, @cells, @run, 11) || !TemporalTypedJournalDisjoint(@window, @cells, @receipt, 18)
             return 0
         end
@@ -1430,6 +1512,28 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@state, 6, 0)
         call TemporalCellSet(@state, 7, 0)
         call TemporalCellSet(@state, 9, 0)
+        if @virtualMode
+            // A private descriptor is the exact canonical row recipe.
+            // Publish only after the certified value transformation.
+            call TemporalCellSet(@window, 0, 1)
+            call TemporalCellSet(@window, 1, @expectedOrdinal)
+            call TemporalCellSet(@window, 2, @count)
+            call TemporalCellSet(@window, 3, @activation)
+            call TemporalCellSet(@window, 4, @fn)
+            call TemporalCellSet(@window, 5, @pc)
+            call TemporalCellSet(@window, 6, @period)
+            call TemporalCellSet(@window, 7, @fuel)
+            call TemporalCellSet(@state, 1, @fuel - @count)
+            call TemporalCellSet(@state, 2, @expectedOrdinal + @count)
+            call TemporalCellSet(@state, 3, @expectedOrdinal + @count)
+            call TemporalCellSet(@state, 10, @expectedOrdinal + @count)
+            call TemporalTypedMediumSuspend(@control, @expectedOrdinal + @count, @round + @count, 1, 1)
+            drop 0
+            call TemporalCellSet(@control, 17, @window)
+            call TemporalCellSet(@control, 18, @count)
+            call TemporalCellSet(@control, 0, 6)
+            return 6
+        end
         i = 0
         while @i < @count
             call TemporalCellSet(@state, 1, @fuel - @i - 1)

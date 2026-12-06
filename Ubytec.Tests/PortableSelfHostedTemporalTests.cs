@@ -4855,6 +4855,44 @@ public sealed partial class PortableSelfHostedTemporalTests
                 ScalarTurn(current + 1); // last fuel, partial cycle
                 Assert.Equal(0L, Execute(current + 1, 128, 128 * 39));
             }
+
+            // Virtual publication uses constant scratch and reconstructs
+            // every canonical row, including fuel and causal predecessor.
+            Start();
+            nint descriptor = Alloc(234), reconstructed = Alloc(39);
+            long Virtual(long ordinal) => Invoke("TemporalTypedMediumExecuteAffinePairVirtual",
+                Address(control), "20", ordinal.ToString(), "128", Address(descriptor), "234");
+            long VirtualAck(long ordinal) => Invoke("TemporalTypedMediumVirtualAcknowledge",
+                Address(control), "20", ordinal.ToString());
+            long Row(int index) => Invoke("TemporalTypedMediumVirtualRow", Address(descriptor),
+                "8", index.ToString(), Address(reconstructed), "39");
+            Assert.Equal(6L, Virtual(3));
+            Assert.Equal(64L, Marshal.ReadInt64(descriptor, 2 * 8));
+            Assert.Equal(0L, Ack(67));
+            Assert.Equal(0L, VirtualAck(66));
+            Assert.Equal(0L, Virtual(67));
+            Assert.Equal(0L, Paged());
+            var rebuilt = new long[39];
+            for (int i = turns - 1; i >= 0; i--)
+            {
+                Assert.Equal(1L, Row(i));
+                Marshal.Copy(reconstructed, rebuilt, 0, 39);
+                Assert.Equal(scalarRows.Skip(i * 39).Take(39), rebuilt);
+            }
+            Assert.Equal(0L, Row(turns));
+            Assert.Equal(0L, Invoke("TemporalTypedMediumVirtualRow", Address(descriptor),
+                "8", "0", Address(descriptor), "39"));
+            Assert.Equal(1L, VirtualAck(67));
+            Assert.Equal(0L, VirtualAck(67));
+            Assert.Equal(scalarBits[^1], ReadStack());
+            var virtualState = new long[11]; var virtualControl = new long[20]; var virtualFrames = new long[13];
+            Marshal.Copy(state, virtualState, 0, 11);
+            Marshal.Copy(control, virtualControl, 0, 20);
+            Marshal.Copy(frames, virtualFrames, 0, 13);
+            Assert.Equal(scalarState, virtualState);
+            Assert.Equal(scalarControl, virtualControl);
+            Assert.Equal(scalarFrames, virtualFrames);
+            ScalarTurn(68);
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
