@@ -5170,8 +5170,11 @@ public sealed partial class PortableSelfHostedTemporalTests
             // Compare the exact reference conjunction against its
             // specialized root boundary before touching any live state.
             Start();
-            long Prefix(long ordinal, int mode) => Invoke("TemporalTypedMediumCertifiedLocalPrefix",
-                Address(control), "20", ordinal.ToString(), "64", mode.ToString());
+            long Prefix(long ordinal, int mode) => mode == 4
+                ? Invoke("TemporalTypedMediumCertifiedPairRootPrefix", Address(control), "20", ordinal.ToString(), "64")
+                : Invoke("TemporalTypedMediumCertifiedLocalPrefix", Address(control), "20", ordinal.ToString(), "64", mode.ToString());
+            Assert.Equal(0L, Invoke("TemporalTypedMediumCertifiedLocalPrefix", Address(control), "20", "3", "64", "4"));
+            Assert.Equal(0L, Invoke("TemporalTypedMediumExecuteLocalRegion", Address(control), "20", "3", "64", Address(regional), (128 * 39).ToString(), "4"));
             Assert.Equal(64L, Prefix(3, 3));
             Assert.Equal(Prefix(3, 3), Prefix(3, 4));
             foreach (int cell in new[] { 0, 1, 2, 3, 4, 9, 10, 13, 15, 16, 17, 18, 19 })

@@ -1103,6 +1103,19 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
 
     func TemporalTypedMediumCertifiedLocalPrefix(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 unary) -> t_uint64
     {
+        if @unary > 3
+            return 0
+        end
+        return TemporalTypedMediumCertifiedLocalPrefixCore(@control, @extent, @expectedOrdinal, @budget, @unary)
+    }
+
+    func TemporalTypedMediumCertifiedPairRootPrefix(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget) -> t_uint64
+    {
+        return TemporalTypedMediumCertifiedLocalPrefixCore(@control, @extent, @expectedOrdinal, @budget, 4)
+    }
+
+    func TemporalTypedMediumCertifiedLocalPrefixCore(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 unary) -> t_uint64
+    {
         local
         {
             t_uint64 run 0 t_uint64 receipt 0 t_uint64 state 0 t_uint64 frames 0
@@ -1665,7 +1678,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             budget = @windowExtent / 39
         end
         if @fused == 2
-            limit = TemporalTypedMediumCertifiedLocalPrefix(@control, @extent, @expectedOrdinal, @budget, 4)
+            limit = TemporalTypedMediumCertifiedPairRootPrefix(@control, @extent, @expectedOrdinal, @budget)
         else
             limit = TemporalTypedMediumCertifiedLocalPrefix(@control, @extent, @expectedOrdinal, @budget, 3)
         end
