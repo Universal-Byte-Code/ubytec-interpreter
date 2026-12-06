@@ -623,3 +623,19 @@ temporal publication. Allocated bytes, reserved native bytes, and external
 whole-process RSS are different metrics. The optimized paged/virtual
 scheduler, actual array sorting, and equivalent durable history are
 separate future comparison rows, not claims made by this suite.
+
+The separate finite paged-program comparison runs the opt-in optimized
+scheduler through normal completion, resolving dependency rows from its
+own in-memory archive and advancing the compact causal index before
+acknowledging each window. Virtual regions retain their eight-cell
+descriptors and reconstruct dependency rows on demand. A first warmup
+checks every logical row against an independently executed materialized
+baseline (outside measured time); all samples check terminal result,
+logical event count and causal frontier. Reports include ordinary/virtual
+row coverage, descriptor count, history payload, causal index used bytes,
+and certificate/power memo hits. This is not a durable-storage benchmark:
+the host intentionally reserves a dense row address range for ordinary
+history and uses managed descriptor metadata. Reserved bytes include that
+range and native scratch; payload bytes exclude host metadata and the
+validation-only baseline. The baseline row array and host allocation
+costs are not a native runtime memory footprint.

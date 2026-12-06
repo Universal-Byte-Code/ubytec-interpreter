@@ -90,7 +90,13 @@ jobs:
         env:
           UBYTEC_PROGRAM_BENCH: '1'
         run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableSelfHostedTemporalTests.FiniteGcdProgramComparison --logger "console;verbosity=detailed" --logger "trx;LogFileName=finite-program.trx" --results-directory artifacts/programs
+      - name: Optimized paged scheduler on finite programs
+        if: success() || failure()
+        env:
+          UBYTEC_PROGRAM_BENCH: '1'
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableSelfHostedTemporalTests.FinitePagedProgramComparison --logger "console;verbosity=detailed" --logger "trx;LogFileName=finite-paged-program.trx" --results-directory artifacts/programs
       - name: External runtime value-kernel and finite-program comparison (same runner as UBC temporal)
+        if: success() || failure()
         run: python3 benchmarks/performance/run_competitive.py --output artifacts/competitive
       - name: Causal representation workload
         if: always()

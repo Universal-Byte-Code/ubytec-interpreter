@@ -11,11 +11,18 @@ public sealed partial class PortableSelfHostedTemporalTests
     // a data-dependent Euclidean loop, calls and a final checksum.
     // No hand-provided closed form or fuel-exhaustion result.
     [Fact]
-    public void FiniteGcdProgramComparison()
+    public void FiniteGcdProgramComparison() => FiniteProgramComparison(paged: false);
+
+    [Fact]
+    public void FinitePagedProgramComparison() => FiniteProgramComparison(paged: true);
+
+    private static void FiniteProgramComparison(bool paged)
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PROGRAM_BENCH") != "1") return;
         Console.WriteLine("finite-program,backend,pairs,sample,prepare_ns,execute_ns,events,managed_allocated_bytes,native_reserved_bytes,checksum");
         Console.WriteLine("program-suite,backend,workload,size,sample,prepare_ns,execute_ns,events,managed_allocated_bytes,native_reserved_bytes,checksum");
+        if (paged)
+            Console.WriteLine("program-paged-history,workload,size,sample,ordinary_rows,virtual_rows,virtual_windows,history_payload_bytes,causal_index_used_bytes,memo_hits,power_hits");
         foreach ((string workload, int pairs) in new (string, int)[]
             { ("gcd-program", 128), ("gcd-program", 512), ("packed-sort", 16), ("packed-sort", 64),
               ("matrix-generated", 4), ("matrix-generated", 8), ("mandelbrot-fixed", 8), ("mandelbrot-fixed", 16) })
@@ -110,6 +117,154 @@ public sealed partial class PortableSelfHostedTemporalTests
                     Addr(effect), 24, Addr(events), (ulong)(39 * eventCapacity)];
                 double Ns(long start) => Stopwatch.GetElapsedTime(start).TotalNanoseconds;
                 int entry = batch.Entries[0];
+                if (paged)
+                {
+                    // Establish exact materialized history before the timed runs.
+                    Assert.Equal(1UL, runtime.Image.Invoke(admitEntry, admit.AsSpan()));
+                    Assert.Equal(1UL, runtime.Image.Invoke(prepareEntry, prepare.AsSpan()));
+                    ulong baselineCount = runtime.Image.Invoke(scheduleEntry, schedule.AsSpan());
+                    Assert.InRange(baselineCount, 1UL, (ulong)eventCapacity);
+                    Assert.Equal(2UL, Read(states, 0));
+                    Assert.Equal(expected, Read(states, 5));
+                    long[] baselineRows = new long[checked((int)baselineCount * 39)];
+                    Marshal.Copy(events, baselineRows, 0, baselineRows.Length);
+                    const int windowCells = 128 * 39, ownerCells = 871, causalCells = 4096, scratchCells = 512;
+                    nint control = Alloc(20), window = Alloc(windowCells), owner = Alloc(ownerCells),
+                        causalArena = Alloc(causalCells), scratch = Alloc(scratchCells), memo = Alloc(25),
+                        depScratch = Alloc(4 * 39), descriptorScratch = Alloc(8);
+                    ulong Call(int function, ulong[] args) => runtime.Image.Invoke(function, args.AsSpan());
+                    int init = Entry("MediumPagedInit"), causalInit = Entry("MediumCausalCompactIntervalInit"),
+                        optimized = Entry("ScheduleMediumPagedVirtualOptimized"), resolveEntry = Entry("MediumPagedResolve"),
+                        catchEntry = Entry("MediumPagedCausalCatchUp"), virtualCatch = Entry("MediumVirtualCausalCatchUpFused"),
+                        ackEntry = Entry("MediumPagedAcknowledge"), virtualAck = Entry("MediumVirtualAcknowledge"),
+                        reconstruct = Entry("MediumVirtualRow");
+                    ulong[] controlArgs = [Addr(control), 20];
+                    ulong[] causalArgs = [Addr(owner), ownerCells, Addr(causalArena), causalCells, 1, 3];
+                    ulong[] optimizedArgs = [Addr(run), (ulong)fuel, Addr(states), 11, Addr(scalarQueue), 12, 1,
+                        Addr(effect), 24, Addr(window), windowCells, Addr(control), 20, 128,
+                        Addr(owner), ownerCells, Addr(causalArena), causalCells, Addr(memo), 25];
+                    ulong[] resolveArgs = [Addr(control), 20, Addr(window), 0, 0, 0, 0];
+                    ulong[] catchArgs = [Addr(control), 20, Addr(owner), ownerCells, Addr(causalArena), causalCells,
+                        Addr(scratch), scratchCells, 0];
+                    ulong[] virtualCatchArgs = [Addr(control), 20, Addr(owner), ownerCells, Addr(causalArena), causalCells];
+                    ulong[] ackArgs = [Addr(control), 20, 0];
+                    ulong[] rowArgs = [Addr(descriptorScratch), 8, 0, 0, 39];
+                    int[] dependencyFields = [12, 14, 21, 22];
+                    long[] copy = new long[windowCells], zeros = new long[25];
+                    var descriptors = new List<(ulong First, ulong Last, long[] Cells)>();
+                    nint OrdinaryRow(ulong ordinal) => events + checked((int)((ordinal - 1) * 39 * 8));
+                    int FindDescriptor(ulong ordinal)
+                    {
+                        int lo = 0, hi = descriptors.Count - 1;
+                        while (lo <= hi)
+                        {
+                            int mid = lo + (hi - lo) / 2;
+                            var descriptor = descriptors[mid];
+                            if (ordinal < descriptor.First) hi = mid - 1;
+                            else if (ordinal > descriptor.Last) lo = mid + 1;
+                            else return mid;
+                        }
+                        return -1;
+                    }
+                    nint Dependency(ulong ordinal, int slot)
+                    {
+                        if (ordinal == 0) return 0;
+                        int index = FindDescriptor(ordinal);
+                        if (index < 0) return OrdinaryRow(ordinal);
+                        var descriptor = descriptors[index];
+                        nint destination = depScratch + slot * 39 * 8;
+                        Marshal.Copy(descriptor.Cells, 0, descriptorScratch, 8);
+                        rowArgs[2] = ordinal - descriptor.First;
+                        rowArgs[3] = Addr(destination);
+                        Assert.Equal(1UL, Call(reconstruct, rowArgs));
+                        return destination;
+                    }
+                    for (int sample = -2; sample < 7; sample++)
+                    {
+                        descriptors.Clear();
+                        long before = GC.GetTotalAllocatedBytes(precise: true);
+                        long start = Stopwatch.GetTimestamp();
+                        Assert.Equal(1UL, Call(admitEntry, admit));
+                        Assert.Equal(1UL, Call(prepareEntry, prepare));
+                        Assert.Equal(1UL, Call(init, controlArgs));
+                        Assert.Equal(1UL, Call(causalInit, causalArgs));
+                        Marshal.Copy(zeros, 0, memo, 25);
+                        double preparation = Ns(start);
+                        ulong accepted = 0, ordinaryRows = 0, virtualRows = 0;
+                        start = Stopwatch.GetTimestamp();
+                        for (int attempts = 0; ; attempts++)
+                        {
+                            Assert.True(attempts <= eventCapacity);
+                            ulong status = Call(optimized, optimizedArgs);
+                            if (status == 2) break;
+                            if (status == 4)
+                            {
+                                for (int slot = 0; slot < dependencyFields.Length; slot++)
+                                {
+                                    ulong dependency = Read(window, dependencyFields[slot]);
+                                    Assert.True(dependency <= accepted);
+                                    resolveArgs[3 + slot] = Addr(Dependency(dependency, slot));
+                                }
+                                status = Call(resolveEntry, resolveArgs);
+                            }
+                            ulong last = Read(control, 1), count = Read(control, 18);
+                            Assert.True(last > accepted && last <= baselineCount && count == last - accepted);
+                            ackArgs[2] = last;
+                            if (status == 5)
+                            {
+                                Assert.InRange(count, 1UL, 128UL);
+                                Assert.Equal(1UL, Call(catchEntry, catchArgs));
+                                int cells = checked((int)count * 39);
+                                Marshal.Copy(window, copy, 0, cells);
+                                Marshal.Copy(copy, 0, OrdinaryRow(accepted + 1), cells);
+                                ordinaryRows += count;
+                                Assert.Equal(1UL, Call(ackEntry, ackArgs));
+                            }
+                            else
+                            {
+                                Assert.True(status is 6 or 7, $"Unexpected scheduler status {status}");
+                                if (status == 6) Assert.Equal(1UL, Call(virtualCatch, virtualCatchArgs));
+                                var descriptor = new long[8];
+                                Marshal.Copy(window, descriptor, 0, 8);
+                                Assert.Equal(accepted, unchecked((ulong)descriptor[1]));
+                                Assert.Equal(count, unchecked((ulong)descriptor[2]));
+                                descriptors.Add((accepted + 1, last, descriptor));
+                                virtualRows += count;
+                                // In-memory retention only, not a durable provider acknowledgement.
+                                Assert.Equal(1UL, Call(virtualAck, ackArgs));
+                            }
+                            accepted = last;
+                        }
+                        double execution = Ns(start);
+                        long allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+                        Assert.Equal(baselineCount, accepted);
+                        Assert.Equal(accepted, ordinaryRows + virtualRows);
+                        Assert.Equal(accepted, Read(owner, 2));
+                        Assert.Equal(accepted, Read(control, 1));
+                        Assert.Equal(2UL, Read(states, 0));
+                        Assert.Equal(expected, Read(states, 5));
+                        // Outside the measured interval, compare every ordinary and reconstructed
+                        // virtual row on the first warmup, not merely the final value.
+                        if (sample == -2)
+                        {
+                            for (ulong ordinal = 1; ordinal <= accepted; ordinal++)
+                            {
+                                Marshal.Copy(Dependency(ordinal, 0), copy, 0, 39);
+                                Assert.True(copy.AsSpan(0, 39).SequenceEqual(
+                                    baselineRows.AsSpan(checked((int)(ordinal - 1) * 39), 39)),
+                                    $"Paged history mismatch at {workload}/{pairs}/{ordinal}");
+                            }
+                        }
+                        if (sample >= 0)
+                        {
+                            Console.WriteLine(FormattableString.Invariant($"program-suite,ubytec-self-hosted-paged-optimized,{workload},{pairs},{sample},{preparation:F0},{execution:F0},{accepted},{allocated},{reserved},{expected}"));
+                            ulong payload = ordinaryRows * 39 * 8 + (ulong)descriptors.Count * 64;
+                            ulong indexBytes = (867 + Read(owner, 866) * 4 + Read(causalArena, 1)) * 8;
+                            Console.WriteLine(FormattableString.Invariant($"program-paged-history,{workload},{pairs},{sample},{ordinaryRows},{virtualRows},{descriptors.Count},{payload},{indexBytes},{Read(memo, 16)},{Read(memo, 24)}"));
+                        }
+                    }
+                    continue;
+                }
                 for (int sample = -2; sample < 7; sample++)
                 for (int variant = 0; variant < 2; variant++)
                 {
