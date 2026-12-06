@@ -611,4 +611,35 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         return TemporalTypedMediumCausalCompactProject(@owner, @ownerExtent, @arena, @extent, @row, 39, @scratch, @scratchExtent)
     }
 
+    // Private resolved-row batch projection. The owner authenticates the
+    // immutable input. This is prefix-committing: return the number of
+    // successfully projected rows, stopping at the first rejection.
+    // It does not execute guest instructions or acknowledge a journal.
+    func TemporalTypedMediumCausalProjectBatch(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 rows,t_uint64 rowExtent,t_uint64 count,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 eager) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 result 0
+        }
+        if @eager > 1 || @count == 0 || @count > @rowExtent / 39 || @rowExtent != @count * 39 || !TemporalTypedVectorExtent(@rows, @rowExtent) || !TemporalTypedVectorExtent(@owner, @ownerExtent) || !TemporalTypedVectorExtent(@arena, @extent) || !TemporalTypedVectorExtent(@scratch, @scratchExtent)
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@rows, @rowExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @arena, @extent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @scratch, @scratchExtent)
+            return 0
+        end
+        while @i < @count
+            row = TemporalTypedMediumEvent(@rows, @i)
+            if @eager != 0
+                result = TemporalTypedMediumCausalProject(@owner, @ownerExtent, @arena, @extent, @row, 39, @scratch, @scratchExtent)
+            else
+                result = TemporalTypedMediumCausalCompactProject(@owner, @ownerExtent, @arena, @extent, @row, 39, @scratch, @scratchExtent)
+            end
+            if @result == 0
+                return @i
+            end
+            ++i
+        end
+        return @i
+    }
+
 }

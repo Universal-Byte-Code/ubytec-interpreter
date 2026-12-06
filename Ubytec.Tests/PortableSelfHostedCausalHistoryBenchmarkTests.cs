@@ -31,7 +31,7 @@ public sealed partial class PortableSelfHostedTemporalTests
         ulong Addr(nint p) => unchecked((ulong)(nuint)p);
         ulong Read(nint p, int cell) => unchecked((ulong)Marshal.ReadInt64(p, cell * 8));
         double Elapsed(long start, int count) => Stopwatch.GetElapsedTime(start).TotalNanoseconds / count;
-        output("native-history,pattern,events,mode,sample,admit_ns,event_with_remote,query_ns,meet_ns,arena_used_cells,directory_used_cells,live_bytes_per_event,owner_reserved_bytes,arena_reserved_bytes");
+        output("native-history,pattern,events,mode,sample,admit_ns,event_with_remote,query_ns,meet_ns,arena_used_cells,directory_used_cells,live_bytes_per_event,owner_reserved_bytes,arena_reserved_bytes,scratch_reserved_bytes");
         foreach (int events in new[] { 1024, 4096 })
         foreach (string pattern in patterns)
         {
@@ -80,7 +80,12 @@ public sealed partial class PortableSelfHostedTemporalTests
             {
                 string mode = modes[(position + sample + 1) % modes.Length];
                 bool eager = mode == "eager";
-                const int scratchCells = 512;
+                // The join identity table uses one slot per divergent left leaf,
+                // plus traversal and projection scratch. Each admitted event
+                // contributes at most one new leaf in these traces.
+                // Keep the original local budget; provision remote workloads
+                // for a load factor below 1/2, equally for all five modes.
+                int scratchCells = remoteCount == 0 ? 512 : checked(2 * events + 80);
                 int arenaCells = checked(events * 1024 + 2);
                 int ownerCells = mode switch
                 {
@@ -112,15 +117,16 @@ public sealed partial class PortableSelfHostedTemporalTests
                     Assert.Equal(1UL, runtime.Image.Invoke(Entry(initName), init.AsSpan()));
 
                     int projectEntry = Entry(prefix + "Project"), counterEntry = Entry(prefix + "Counter"), meetEntry = Entry(prefix + "Meet");
-                    ulong[] project = [Addr(owner), (ulong)ownerCells, Addr(arena), (ulong)arenaCells, 0, 39, Addr(scratch), scratchCells];
-                    ulong[] counter = [Addr(owner), (ulong)ownerCells, Addr(arena), (ulong)arenaCells, 0, 0, Addr(scratch), scratchCells];
-                    ulong[] meet = [Addr(owner), (ulong)ownerCells, Addr(arena), (ulong)arenaCells, 0, 0, 0, Addr(scratch), scratchCells];
+                    ulong[] project = [Addr(owner), (ulong)ownerCells, Addr(arena), (ulong)arenaCells, 0, 39, Addr(scratch), (ulong)scratchCells];
+                    ulong[] counter = [Addr(owner), (ulong)ownerCells, Addr(arena), (ulong)arenaCells, 0, 0, Addr(scratch), (ulong)scratchCells];
+                    ulong[] meet = [Addr(owner), (ulong)ownerCells, Addr(arena), (ulong)arenaCells, 0, 0, 0, Addr(scratch), (ulong)scratchCells];
                     long start = Stopwatch.GetTimestamp();
                     for (int i = 0; i < events; i++)
                     {
                         project[4] = Addr(rows + i * 39 * 8);
                         if (runtime.Image.Invoke(projectEntry, project.AsSpan()) == 0)
-                            throw new InvalidOperationException($"Native admission rejected {pattern}/{mode} at ordinal {i + 1}.");
+                            throw new InvalidOperationException(
+                                $"Native admission rejected {pattern}/{mode} at ordinal {i + 1}; published={Read(owner, 2)}, arena={Read(arena, 1)}/{arenaCells}, scratch={scratchCells}.");
                     }
                     double admitNs = Elapsed(start, events);
                     Assert.Equal((ulong)events, Read(owner, 2));
@@ -171,7 +177,53 @@ public sealed partial class PortableSelfHostedTemporalTests
                         }
                     }
                     if (sample >= 0)
-                        output(FormattableString.Invariant($"native-history,{pattern},{events},{mode},{sample},{admitNs:F1},{remoteCount},{queryNs:F1},{meetNs:F1},{arenaUsed},{directoryUsed},{8.0 * (arenaUsed + directoryUsed) / events:F3},{8L * ownerCells},{8L * arenaCells}"));
+                        output(FormattableString.Invariant($"native-history,{pattern},{events},{mode},{sample},{admitNs:F1},{remoteCount},{queryNs:F1},{meetNs:F1},{arenaUsed},{directoryUsed},{8.0 * (arenaUsed + directoryUsed) / events:F3},{8L * ownerCells},{8L * arenaCells},{8L * scratchCells}"));
+
+                    // Repeat the exact admission trace with one managed/native
+                    // crossing per batch, retaining all per-row validity checks.
+                    // This is a measurement of boundary overhead, not a TJIT
+                    // regional fast path or a journal acknowledgement.
+                    Assert.Equal(1UL, runtime.Image.Invoke(Entry(initName), init.AsSpan()));
+                    ulong[] batch = [Addr(owner), (ulong)ownerCells, Addr(arena), (ulong)arenaCells,
+                        Addr(rows), (ulong)rowData.Length, (ulong)events, Addr(scratch), (ulong)scratchCells, eager ? 1UL : 0UL];
+                    int batchEntry = Entry("MediumCausalProjectBatch");
+                    start = Stopwatch.GetTimestamp();
+                    ulong admitted = runtime.Image.Invoke(batchEntry, batch.AsSpan());
+                    double batchNs = Elapsed(start, events);
+                    Assert.Equal((ulong)events, admitted);
+                    Assert.Equal((ulong)events, Read(owner, 2));
+                    Assert.Equal(arenaUsed, Read(arena, 1));
+                    if (mode is "affine" or "periodic" or "adaptive")
+                    {
+                        ulong rowWidth = mode == "affine" ? 4UL : mode == "periodic" ? 4UL * period : 5UL;
+                        ulong header = mode == "periodic" ? 868UL : 867UL;
+                        Assert.Equal(directoryUsed, header + rowWidth * Read(owner, 866));
+                    }
+                    // Verify the batched path independently against the oracle.
+                    ulong batchChecksum = 0;
+                    foreach (var q in queries)
+                    {
+                        counter[4] = (ulong)q.Left; counter[5] = (ulong)q.Dimension;
+                        batchChecksum += runtime.Image.Invoke(counterEntry, counter.AsSpan());
+                    }
+                    Assert.Equal(queryExpected, batchChecksum);
+                    if (sample == 0)
+                    {
+                        for (int i = 1; i <= events; i++)
+                        for (int d = 1; d <= dimensions; d++)
+                        {
+                            counter[4] = (ulong)i; counter[5] = (ulong)d;
+                            Assert.Equal(expected[i, d], runtime.Image.Invoke(counterEntry, counter.AsSpan()));
+                        }
+                        // A repeated ordinal is invalid. No new prefix may
+                        // be published and no arena allocation may survive.
+                        ulong usedBefore = Read(arena, 1);
+                        Assert.Equal(0UL, runtime.Image.Invoke(batchEntry, batch.AsSpan()));
+                        Assert.Equal((ulong)events, Read(owner, 2));
+                        Assert.Equal(usedBefore, Read(arena, 1));
+                    }
+                    if (sample >= 0)
+                        output(FormattableString.Invariant($"native-history-batch,{pattern},{events},{mode},{sample},{batchNs:F1},{admitNs / batchNs:F3}"));
 
                     // Isolated adaptive detector: the private action only stages scratch.
                     // Compare a two-cycle hit and a cold miss on the identical five-row
