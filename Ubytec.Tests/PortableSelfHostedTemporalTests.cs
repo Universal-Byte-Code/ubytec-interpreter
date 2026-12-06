@@ -4469,6 +4469,7 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(0L, Plan(2, 32));
             Assert.Equal(0L, Marshal.ReadInt64(frames, 7 * 8));
             Assert.Equal(32L, Marshal.ReadInt64(state, 8));
+            var scalarRows = new long[4 * 39];
             for (long ordinal = 2; ordinal <= 5; ordinal++)
             {
                 Assert.Equal(4L, Paged());
@@ -4476,12 +4477,73 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Assert.Equal(5L, Invoke("TemporalTypedMediumPagedResolve", Address(control), "20",
                     Address(window), "0", "0", "0", "0"));
                 Assert.Equal(0L, Plan(ordinal, 32));
+                Marshal.Copy(window, scalarRows, (int)(ordinal - 2) * 39, 39);
                 Assert.Equal(1L, Ack(ordinal));
                 Assert.Equal(5L - ordinal, Plan(ordinal, 32));
                 Assert.Equal(ordinal - 1, Marshal.ReadInt64(frames, 7 * 8));
                 Assert.Equal(33L - ordinal, Marshal.ReadInt64(state, 8));
             }
             Assert.Equal(0L, Plan(5, 32)); // PUSH is not a NOP region.
+            var scalarState = new long[11];
+            var scalarControl = new long[20];
+            var scalarFrames = new long[13];
+            Marshal.Copy(state, scalarState, 0, 11);
+            Marshal.Copy(control, scalarControl, 0, 20);
+            Marshal.Copy(frames, scalarFrames, 0, 13);
+            nint regionalWindow = Alloc(4 * 39), causalOwner = Alloc(871),
+                causalArena = Alloc(4096), causalScratch = Alloc(512);
+            long Execute(long ordinal, long budget, nint dest, int cells) =>
+                Invoke("TemporalTypedMediumExecuteNopRegion", Address(control), "20",
+                    ordinal.ToString(), budget.ToString(), Address(dest), cells.ToString());
+            long CatchUp() => Invoke("TemporalTypedMediumPagedCausalCatchUp", Address(control), "20",
+                Address(causalOwner), "871", Address(causalArena), "4096", Address(causalScratch), "512", "0");
+            for (int cut = 1; cut <= 4; cut++)
+            {
+                Assert.Equal(1L, Admit());
+                Assert.Equal(1L, Prepare());
+                Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
+                Assert.Equal(1L, Invoke("TemporalTypedMediumCausalCompactIntervalInit",
+                    Address(causalOwner), "871", Address(causalArena), "4096", "1", "3"));
+                Assert.Equal(0L, Execute(1, 4, regionalWindow, 156));
+                Assert.Equal(5L, Paged());
+                Assert.Equal(0L, Execute(1, 4, regionalWindow, 156));
+                Assert.Equal(1L, CatchUp());
+                Assert.Equal(1L, Ack(1));
+                Assert.Equal(0L, Execute(2, 4, regionalWindow, 156));
+                Assert.Equal(0L, Execute(1, 4, regionalWindow, 38));
+                Assert.Equal(0L, Execute(1, 4, control, 156));
+                Assert.Equal(0L, Marshal.ReadInt64(frames, 7 * 8));
+                long current = 1;
+                while (current < 5)
+                {
+                    int remaining = (int)(5 - current);
+                    int n = Math.Min(cut, remaining);
+                    Assert.Equal(5L, Execute(current, 32, regionalWindow, n * 39));
+                    Assert.Equal((long)n, Marshal.ReadInt64(control, 18 * 8));
+                    long[] actual = new long[n * 39];
+                    Marshal.Copy(regionalWindow, actual, 0, actual.Length);
+                    Assert.Equal(scalarRows.Skip((int)(current - 1) * 39).Take(n * 39), actual);
+                    Assert.Equal(1L, Invoke("TemporalTypedJournalProviderRoute", Address(control), "20"));
+                    Assert.Equal(0L, Execute(current + n, 4, regionalWindow, 156));
+                    Assert.Equal(1L, CatchUp());
+                    Assert.Equal(1L, CatchUp()); // idempotent while pending
+                    current += n;
+                    Assert.Equal(1L, Ack(current));
+                }
+                Assert.Equal(0L, Execute(5, 4, regionalWindow, 156));
+                Assert.Equal(1L, Marshal.ReadInt64(causalOwner, 866 * 8));
+                Assert.Equal(2L, Marshal.ReadInt64(causalArena, 8));
+                for (int i = 1; i <= 5; i++)
+                    Assert.Equal((long)i, Invoke("TemporalTypedMediumCausalCompactCounter", Address(causalOwner),
+                        "871", Address(causalArena), "4096", i.ToString(), "1", Address(causalScratch), "512"));
+                var actualState = new long[11]; var actualControl = new long[20]; var actualFrames = new long[13];
+                Marshal.Copy(state, actualState, 0, 11);
+                Marshal.Copy(control, actualControl, 0, 20);
+                Marshal.Copy(frames, actualFrames, 0, 13);
+                Assert.Equal(scalarState, actualState);
+                Assert.Equal(scalarControl, actualControl);
+                Assert.Equal(scalarFrames, actualFrames);
+            }
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }

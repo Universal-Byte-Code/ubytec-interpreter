@@ -1043,6 +1043,71 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return @count
     }
 
+    // SH-TJIT2: execute a verified NOP prefix as one public pending
+    // window. The trusted coordinator supplies the observation budget;
+    // all logical rows remain exact and must be durably acknowledged
+    // through the existing provider. No guest-supplied certificate,
+    // implicit acknowledgement, confidential path or replay shortcut.
+    // 5 = resolved window; 0 = no regional commit (scalar fallback).
+    func TemporalTypedMediumExecuteNopRegion(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 count 0 t_uint64 run 0 t_uint64 receipt 0 t_uint64 state 0
+            t_uint64 frame 0 t_uint64 pc 0 t_uint64 fn 0 t_uint64 activation 0
+            t_uint64 i 0 t_uint64 fuel 0 t_uint64 round 0 t_uint64 cells 0
+        }
+        if @windowExtent < 39 || !TemporalTypedVectorExtent(@window, @windowExtent)
+            return 0
+        end
+        if @budget > 128
+            budget = 128
+        end
+        if @budget > @windowExtent / 39
+            budget = @windowExtent / 39
+        end
+        count = TemporalTypedMediumCertifiedNopPrefix(@control, @extent, @expectedOrdinal, @budget)
+        if @count == 0
+            return 0
+        end
+        cells = @count * 39
+        if !TemporalTypedMediumCheckpointOutput(@control, @window, @cells)
+            return 0
+        end
+        run = TemporalCellGet(@control, 5)
+        receipt = TemporalCellGet(@run, 1)
+        if !TemporalTypedJournalDisjoint(@window, @cells, @run, 11) || !TemporalTypedJournalDisjoint(@window, @cells, @receipt, 18)
+            return 0
+        end
+        // Remaining admission/image buffers are immutable, privately
+        // owned and disjoint by the same trusted scheduler ABI.
+        state = TemporalCellGet(@control, 6)
+        frame = TemporalTypedActivationTop(TemporalTypedMediumContextStorage(@run, 1, 0))
+        pc = TemporalCellGet(@frame, 2)
+        fn = TemporalCellGet(@frame, 1)
+        activation = TemporalCellGet(@frame, 0)
+        fuel = TemporalCellGet(@state, 1)
+        round = TemporalCellGet(@control, 2)
+        // The entire proof precedes mutation. Root-scope NOP does not
+        // touch operands, scope identities, bindings, or shared state.
+        call TemporalCellSet(@state, 8, 1)
+        call TemporalCellSet(@state, 6, 0)
+        call TemporalCellSet(@state, 7, 0)
+        call TemporalCellSet(@state, 9, 0)
+        while @i < @count
+            call TemporalCellSet(@state, 1, @fuel - @i - 1)
+            call TemporalTypedMediumWriteRow(TemporalTypedMediumEvent(@window, @i), @expectedOrdinal + @i, @round + @i + 1, 1, @state, 1, @activation, @fn, @pc + @i, @expectedOrdinal + @i + 1, 0, 0, 0)
+            ++i
+        end
+        call TemporalCellSet(@frame, 2, @pc + @count)
+        call TemporalTypedMediumSuspend(@control, @expectedOrdinal + @count, @round + @count, 1, 1)
+        drop 0
+        call TemporalCellSet(@control, 17, @window)
+        call TemporalCellSet(@control, 18, @count)
+        call TemporalCellSet(@control, 0, 5)
+        return 5
+    }
+
     func TemporalTypedMediumCheckpointOutput(t_uint64 control,t_uint64 output,t_uint64 cells) -> t_uint64
     {
         if !TemporalTypedJournalDisjoint(@control, 20, @output, @cells) || !TemporalTypedJournalDisjoint(@output, @cells, TemporalCellGet(@control, 6), TemporalCellGet(@control, 10)) || !TemporalTypedJournalDisjoint(@output, @cells, TemporalCellGet(@control, 7), TemporalCellGet(@control, 11)) || !TemporalTypedJournalDisjoint(@output, @cells, TemporalCellGet(@control, 8), TemporalCellGet(@control, 13))
