@@ -442,6 +442,23 @@ public class PortableX64BackendTests
         Assert.Contains(67890L, result);
     }
 
+    [Theory]
+    [InlineData("push 123\npush 33\nmul\nreturn", 4059L, true)]
+    [InlineData("push 123\npush 3\nsub\nreturn", 120L, true)]
+    [InlineData("push 123\npush 2147483647\nand\nreturn", 123L, true)]
+    [InlineData("push 1\npush 2147483648\nadd\nreturn", 2147483649L, false)]
+    [InlineData("push 1\npush 4294967295\nadd\nreturn", 4294967296L, false)]
+    [InlineData("push 123\npush 123\neq\nreturn", 1L, true)]
+    public void ScalarImmediateLoweringPreservesExactCellBits(string body, long expected, bool usesImmediate)
+    {
+        byte[] bytes = EncodeIndexed(SourceCompiler.Compile(ExportedMain(body), emitProcessEntryPoint: false));
+        var original = PortableX64Backend.Compile(bytes, optimizeScalarRegions: true);
+        var optimized = PortableX64Backend.Compile(bytes, optimizeScalarImmediates: true);
+        Assert.Equal(expected, RunNoArguments(original.Assembly, original.GetFunctionLabel(0)));
+        Assert.Equal(expected, RunNoArguments(optimized.Assembly, optimized.GetFunctionLabel(0)));
+        Assert.Equal(usesImmediate, optimized.Assembly.Contains("; scalar-immediate", StringComparison.Ordinal));
+    }
+
     private static string ExportedMain(string body) => $$"""
         export Main as Execute () -> t_int64
         module (name:"portable-differential", version:"0.1", author:"Ubytec")

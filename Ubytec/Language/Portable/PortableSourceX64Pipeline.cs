@@ -32,7 +32,8 @@ public static class PortableSourceX64Pipeline
         IReadOnlyList<PortableRequestedExport>? requestedExports = null,
         PortableExecutionProfile executionProfile = PortableExecutionProfile.UnsafeCells,
         bool optimizeScalarRegions = false,
-        bool optimizeScalarFrameRegisters = false)
+        bool optimizeScalarFrameRegisters = false,
+        bool optimizeScalarImmediates = false)
     {
         SourceSemanticCompilation frontend = SourceCompiler.CompileSemantic(
             source,
@@ -79,7 +80,7 @@ public static class PortableSourceX64Pipeline
         }
 
         PortableProcessEntrypoint.Verify(moduleBytes);
-        PortableX64Compilation native = PortableProcessX64Backend.Compile(moduleBytes, optimizeTailCalls, optimizeScalarRegions, optimizeScalarFrameRegisters);
+        PortableX64Compilation native = PortableProcessX64Backend.Compile(moduleBytes, optimizeTailCalls, optimizeScalarRegions, optimizeScalarFrameRegisters, optimizeScalarImmediates);
         native = PortableX64RuntimeImports.Attach(moduleBytes, native);
         if (!processImage)
         {

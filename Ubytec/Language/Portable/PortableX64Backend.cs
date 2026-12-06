@@ -91,16 +91,16 @@ public static class PortableX64Backend
 {
 
     /// <summary>Verifies, decodes, and compiles canonical UBCM bytes to Linux x86-64 NASM.</summary>
-    public static PortableX64Compilation Compile(ReadOnlySpan<byte> bytes, bool optimizeTailCalls = false, bool optimizeScalarRegions = false, bool optimizeScalarFrameRegisters = false)
+    public static PortableX64Compilation Compile(ReadOnlySpan<byte> bytes, bool optimizeTailCalls = false, bool optimizeScalarRegions = false, bool optimizeScalarFrameRegisters = false, bool optimizeScalarImmediates = false)
     {
         PortableBinaryVerifier.Verify(bytes);
-        return Compile(PortableBinaryCodec.Decode(bytes), optimizeTailCalls, optimizeScalarRegions, optimizeScalarFrameRegisters);
+        return Compile(PortableBinaryCodec.Decode(bytes), optimizeTailCalls, optimizeScalarRegions, optimizeScalarFrameRegisters, optimizeScalarImmediates);
     }
 
     /// <summary>Compiles a typed portable module to Linux x86-64 NASM.</summary>
     [CLSCompliant(false)]
-    public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false, bool optimizeScalarRegions = false, bool optimizeScalarFrameRegisters = false) =>
-        CompileCore(module, optimizeTailCalls, null, 0, null, null, optimizeScalarRegions || optimizeScalarFrameRegisters, optimizeScalarFrameRegisters);
+    public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false, bool optimizeScalarRegions = false, bool optimizeScalarFrameRegisters = false, bool optimizeScalarImmediates = false) =>
+        CompileCore(module, optimizeTailCalls, null, 0, null, null, optimizeScalarRegions || optimizeScalarFrameRegisters || optimizeScalarImmediates, optimizeScalarFrameRegisters, optimizeScalarImmediates);
 
     /// <summary>Emit unoptimized NASM with object-local marker symbols for each verified instruction
     /// and each emitted UD2. The returned map must still be resolved and bound to the assembled artifact.</summary>
@@ -112,7 +112,7 @@ public static class PortableX64Backend
         var sites = new List<PortableNativeSite>();
         var markers = traceActivations ? new List<PortableNativeActivationMarker>() : null;
         var scopeMarkers = traceActivations ? new List<PortableNativeScopeMarker>() : null;
-        var compilation = CompileCore(PortableBinaryCodec.Decode(bytes), false, sites, maxInstructions, markers, scopeMarkers, false, false);
+        var compilation = CompileCore(PortableBinaryCodec.Decode(bytes), false, sites, maxInstructions, markers, scopeMarkers, false, false, false);
         string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compilation.Assembly)));
         return new PortableX64Provenance(compilation, digest, sites.AsReadOnly())
         {
@@ -123,7 +123,7 @@ public static class PortableX64Backend
 
     private static PortableX64Compilation CompileCore(PortableBinaryModule module, bool optimizeTailCalls,
         List<PortableNativeSite>? sites, int maxInstructions, List<PortableNativeActivationMarker>? markers,
-        List<PortableNativeScopeMarker>? scopeMarkers, bool optimizeScalarRegions, bool optimizeScalarFrameRegisters)
+        List<PortableNativeScopeMarker>? scopeMarkers, bool optimizeScalarRegions, bool optimizeScalarFrameRegisters, bool optimizeScalarImmediates)
     {
         ArgumentNullException.ThrowIfNull(module);
         if (module.Executable is not { } executable)
@@ -163,7 +163,7 @@ public static class PortableX64Backend
 
         for (int index = 0; index < executable.Functions.Count; index++)
             EmitFunction(output, executable, index, functionLabels, moduleScope, optimizeTailCalls, ref dispatchBudget,
-                occurrences?.GetValueOrDefault((uint)index) ?? Array.Empty<PortableInstructionOccurrence>(), sites, markers, scopeMarkers, optimizeScalarRegions, optimizeScalarFrameRegisters);
+                occurrences?.GetValueOrDefault((uint)index) ?? Array.Empty<PortableInstructionOccurrence>(), sites, markers, scopeMarkers, optimizeScalarRegions, optimizeScalarFrameRegisters, optimizeScalarImmediates);
 
         for (int index = 0; index < executable.Exports.Count; index++)
         {
@@ -233,7 +233,7 @@ public static class PortableX64Backend
         ref int dispatchBudget,
         IReadOnlyList<PortableInstructionOccurrence> occurrences,
         List<PortableNativeSite>? sites, List<PortableNativeActivationMarker>? markers,
-        List<PortableNativeScopeMarker>? scopeMarkers, bool optimizeScalarRegions, bool optimizeScalarFrameRegisters)
+        List<PortableNativeScopeMarker>? scopeMarkers, bool optimizeScalarRegions, bool optimizeScalarFrameRegisters, bool optimizeScalarImmediates)
     {
         PortableExecutableFunction function = executable.Functions[functionIndex];
         UType returnType = ResolveType(executable, function.ReturnTypeIndex);
@@ -349,7 +349,7 @@ public static class PortableX64Backend
         {
             if (regions is not null && regions.TryGetValue(index, out var region))
             {
-                if (TryEmitScalarRegion(region, frame, promoted) is string lowered)
+                if (TryEmitScalarRegion(region, frame, promoted, optimizeScalarImmediates) is string lowered)
                 {
                     output.AppendLine($"  ; scalar-region f{functionIndex} site{index} count{region.InstructionCount}");
                     AppendIndented(output, lowered);
@@ -431,12 +431,32 @@ public static class PortableX64Backend
     // value IDs. No spills, no code motion, no elimination of frame effects.
     // Reject the entire candidate before emitting anything if unsupported.
     private static string? TryEmitScalarRegion(PortableScalarValueRegion region, ScopeContext frame,
-        IReadOnlyDictionary<int, (string Register, int SaveOffset)> promoted)
+        IReadOnlyDictionary<int, (string Register, int SaveOffset)> promoted, bool optimizeScalarImmediates)
     {
         string[] available = ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"];
         if (region.InstructionCount < 2 || region.LiveIns.Count > available.Length)
             return null;
         var registers = new Dictionary<int, string>();
+        // Value IDs are single-use in this linear stack graph. Defer only
+        // a literal consumed as the RHS of an explicitly supported op.
+        // x64 sign-extends imm32; do not truncate unsigned large literals.
+        var immediateValues = new Dictionary<int, int>();
+        if (optimizeScalarImmediates)
+        {
+            var rightOperands = region.Nodes.Where(node =>
+                node.Kind == PortableScalarValueKind.Scalar && node.Inputs.Count == 2 &&
+                node.Opcode is 0x20 or 0x21 or 0x22 or 0x30 or 0x31 or 0x32 or >= 0x40 and <= 0x49)
+                .Select(node => node.Inputs[1]).ToHashSet();
+            foreach (var node in region.Nodes)
+            {
+                if (node.Kind != PortableScalarValueKind.Constant ||
+                    node.Result is not int id || !rightOperands.Contains(id)) continue;
+                ulong bits = StackCode.DecodeImmediate(node.Immediate.ToArray());
+                int encoded = unchecked((int)bits);
+                if (unchecked((ulong)(long)encoded) == bits)
+                    immediateValues.Add(id, encoded);
+            }
+        }
         var lines = new List<string>();
         string? Allocate(int id)
         {
@@ -457,6 +477,7 @@ public static class PortableX64Backend
         {
             if (node.Kind == PortableScalarValueKind.Constant)
             {
+                if (immediateValues.ContainsKey(node.Result!.Value)) continue;
                 string? reg = Allocate(node.Result!.Value);
                 if (reg is null) return null;
                 ulong bits = StackCode.DecodeImmediate(node.Immediate.ToArray());
@@ -491,7 +512,11 @@ public static class PortableX64Backend
                 return null;
             if (node.Inputs.Count == 2)
             {
-                if (!registers.Remove(node.Inputs[1], out string? right))
+                bool immediate = immediateValues.Remove(node.Inputs[1], out int literal);
+                string? right;
+                if (immediate)
+                    right = literal.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                else if (!registers.Remove(node.Inputs[1], out right))
                     return null;
                 string? mnemonic = node.Opcode switch
                 {
@@ -499,7 +524,13 @@ public static class PortableX64Backend
                     0x30 => "and", 0x31 => "or", 0x32 => "xor", _ => null
                 };
                 if (mnemonic is not null)
-                    lines.Add($"{mnemonic} {left}, {right}");
+                {
+                    if (immediate)
+                        lines.Add("  ; scalar-immediate");
+                    lines.Add(immediate && node.Opcode == 0x22
+                        ? $"imul {left}, {left}, {right}"
+                        : $"{mnemonic} {left}, {right}");
+                }
                 else
                 {
                     string? condition = node.Opcode switch
@@ -514,6 +545,7 @@ public static class PortableX64Backend
                         "rax" => ("al", "eax"), "rcx" => ("cl", "ecx"), "rdx" => ("dl", "edx"),
                         _ => (left + "b", left + "d")
                     };
+                    if (immediate) lines.Add("  ; scalar-immediate");
                     lines.Add($"cmp {left}, {right}");
                     lines.Add($"set{condition} {low}");
                     lines.Add($"movzx {low32}, {low}");
@@ -536,7 +568,7 @@ public static class PortableX64Backend
             if (!registers.Remove(id, out string? reg)) return null;
             lines.Add($"push {reg}");
         }
-        if (registers.Count != 0) return null;
+        if (registers.Count != 0 || immediateValues.Count != 0) return null;
         return string.Join("\n", lines);
     }
 
