@@ -8543,6 +8543,100 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeGeometricStripsMatchManagedRadixWithoutExpandingDimensions()
+    {
+        const int extent = 384;
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc() { nint p = Marshal.AllocHGlobal(extent * 8); buffers.Add(p); return p; }
+        try
+        {
+            var session = Guid.NewGuid();
+            nint lhs = Alloc(), rhs = Alloc(), output = Alloc();
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausalStrips" + name], args.AsSpan());
+            var rng = new Random(55071);
+            PortableCausalBoundary.UniformInterval[] Strips(ulong[] values)
+            {
+                var runs = new List<PortableCausalBoundary.UniformInterval>();
+                for (int i = 0; i < values.Length;)
+                {
+                    int first = i++;
+                    ulong value = values[first];
+                    while (i < values.Length && values[i] == value) i++;
+                    if (value != 0) runs.Add(new((UInt128)first, (UInt128)i, value));
+                }
+                return runs.ToArray();
+            }
+            void Write(nint p, PortableCausalBoundary.UniformInterval[] strips)
+            {
+                for (int i = 0; i < strips.Length; ++i)
+                {
+                    Marshal.WriteInt64(p, i * 24, unchecked((long)(ulong)strips[i].Start));
+                    Marshal.WriteInt64(p, i * 24 + 8, unchecked((long)(ulong)(strips[i].End - 1)));
+                    Marshal.WriteInt64(p, i * 24 + 16, unchecked((long)strips[i].Counter));
+                }
+            }
+            void Check(PortableCausalBoundary.UniformInterval[] a, PortableCausalBoundary.UniformInterval[] b,
+                IEnumerable<ulong> dimensions)
+            {
+                Write(lhs, a); Write(rhs, b);
+                var left = PortableCausalBoundary.FromUniformIntervals(session, a);
+                var right = PortableCausalBoundary.FromUniformIntervals(session, b);
+                var joined = left.Join(right);
+                ulong[] args = [Addr(lhs), extent, (ulong)a.Length, Addr(rhs), extent, (ulong)b.Length];
+                ulong relation = left.Compare(right) switch {
+                    CausalRelation.Equal => 1UL, CausalRelation.Before => 2UL,
+                    CausalRelation.After => 3UL, CausalRelation.Concurrent => 4UL,
+                    _ => throw new InvalidOperationException()
+                };
+                Assert.Equal(relation, Invoke("Compare", args));
+                var expected = joined.TryUniformIntervals(extent / 3)!;
+                Assert.NotNull(expected);
+                Assert.Equal((ulong)expected.Length + 1, Invoke("JoinSize", args));
+                Assert.Equal((ulong)expected.Length + 1, Invoke("Join", [..args, Addr(output), extent]));
+                Assert.Equal(1UL, Invoke("Validate", Addr(output), extent, (ulong)expected.Length));
+                for (int i = 0; i < expected.Length; ++i)
+                {
+                    Assert.Equal(expected[i].Start, (UInt128)Read(output, i * 3));
+                    Assert.Equal(expected[i].End, (UInt128)Read(output, i * 3 + 1) + 1);
+                    Assert.Equal(expected[i].Counter, Read(output, i * 3 + 2));
+                }
+                foreach (ulong dimension in dimensions)
+                    Assert.Equal(joined.Counter(dimension), Invoke("CounterCore", Addr(output), (ulong)expected.Length, dimension));
+                Assert.Equal(0UL, Invoke("Join", [..args, Addr(lhs), extent]));
+            }
+            for (int trial = 0; trial < 96; ++trial)
+            {
+                ulong[] a = new ulong[48], b = new ulong[48];
+                for (int i = 0; i < a.Length; ++i)
+                {
+                    a[i] = i % 4 == 0 ? (ulong)rng.Next(5) : i == 0 ? 0 : a[i-1];
+                    b[i] = i % 3 == 0 ? (ulong)rng.Next(5) : i == 0 ? 0 : b[i-1];
+                }
+                Check(Strips(a), Strips(b), Enumerable.Range(0,49).Select(i => (ulong)i));
+            }
+            UInt128 end = (UInt128)1 << 64;
+            Check([], [], [0UL,ulong.MaxValue]);
+            Check([new(0,end,7)], [new(1,end-1,9)], [0UL,1UL,1UL<<63,ulong.MaxValue-1,ulong.MaxValue]);
+            Check([new(0,1,7)], [new(end-1,end,7)], [0UL,1UL,ulong.MaxValue]);
+            Check([new(0,end/2,1)], [new(end/2,end,1)], [0UL,1UL<<63,ulong.MaxValue]);
+            // Rejected extent or noncanonical adjacent equal runs cannot
+            // mutate the output, including its untouched guard cell.
+            Write(lhs, [new(0,1,1),new(1,2,1)]);
+            Marshal.WriteInt64(output, 0, 1234567);
+            Assert.Equal(0UL, Invoke("Join", Addr(lhs), extent, 2, Addr(rhs), extent, 0, Addr(output), extent));
+            Assert.Equal(1234567UL, Read(output, 0));
+            Write(lhs, [new(0,end,1)]);
+            Assert.Equal(0UL, Invoke("Join", Addr(lhs), extent, 1, Addr(rhs), extent, 0, Addr(output), 2));
+            Assert.Equal(1234567UL, Read(output, 0));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
     public void NativeCausalFrontierMatchesManagedAntichainAtEveryAdmittedPrefix()
     {
         const int lanes = 40, extent = 3 + 2 * lanes, edgeExtent = 12;

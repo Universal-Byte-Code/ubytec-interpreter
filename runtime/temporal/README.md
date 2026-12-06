@@ -615,3 +615,21 @@ The native differential fixture compares every prefix of a generated graph
 with the managed antichain, including a million-occurrence interval whose
 local predecessor was already dominated. Rejected gaps, aliases, overflow,
 and future edges must leave the entire directory unchanged.
+
+## SH-C1a: exact geometric strips
+
+`typed-causal-strips.ubc` implements the uniform-interval projection of
+the managed radix boundary as canonical triples (first dimension, inclusive
+last dimension, nonzero counter). Inclusive endpoints cover the full u64
+domain without representing the exclusive endpoint 2^64 as a u64.
+Adjacent equal strips coalesce. Missing coordinates are exactly zero in
+this finite admitted regime, not a claim about unknown historical data.
+
+Point queries on admitted immutable strips are O(log strips); join and
+comparison sweep actual boundaries in O(lhs strips + rhs strips), without
+enumerating dimensions. Join sizes before writing and rejects alias,
+insufficient capacity and malformed input. The private representation
+uses 24 bytes per occupied strip, even for the full dimension domain.
+No persistence, symbolic lattices, compressed radix fallback, or scheduler
+integration is claimed. C# radix operations remain the independent
+differential oracle.

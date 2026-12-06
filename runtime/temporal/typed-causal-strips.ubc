@@ -1,0 +1,177 @@
+module (name:"temporal_typed_causal_strips",version:"0.1",author:"Ubytec")
+{
+    // Private canonical geometric surface: sorted nonzero disjoint
+    // triples (first dimension, inclusive last dimension, counter).
+    // Zero regions are implicit. Equal adjacent strips must coalesce.
+    // Inclusive bounds represent even [0,2^64) without wide integers.
+    // Session and immutable buffer ownership are established externally.
+    func TemporalTypedCausalStripsValidate(t_uint64 strips,t_uint64 extent,t_uint64 count) -> t_uint64
+    {
+        if !TemporalTypedVectorExtent(@strips, @extent) || @count > @extent / 3
+            return 0
+        end
+        local
+        {
+            t_uint64 i 0 t_uint64 first 0 t_uint64 last 0
+            t_uint64 counter 0 t_uint64 previous 0 t_uint64 previousCounter 0
+        }
+        while @i < @count
+            first = TemporalCellGet(@strips, @i * 3)
+            last = TemporalCellGet(@strips, @i * 3 + 1)
+            counter = TemporalCellGet(@strips, @i * 3 + 2)
+            if @first > @last || @counter == 0
+                return 0
+            end
+            if @i != 0
+                if @first <= @previous
+                    return 0
+                end
+                if @first - @previous == 1 && @counter == @previousCounter
+                    return 0
+                end
+            end
+            previous = @last
+            previousCounter = @counter
+            ++i
+        end
+        return 1
+    }
+
+    // Only admitted canonical immutable triples. O(log occupied strips)
+    // without materializing lanes or allocating an address-sized vector.
+    func TemporalTypedCausalStripsCounterCore(t_uint64 strips,t_uint64 count,t_uint64 dimension) -> t_uint64
+    {
+        t_uint64 lo = 0
+        t_uint64 hi = @count
+        while @lo < @hi
+            t_uint64 mid = @lo + (@hi - @lo) / 2
+            if TemporalCellGet(@strips, @mid * 3 + 1) < @dimension
+                lo = @mid + 1
+            else
+                hi = @mid
+            end
+        end
+        if @lo < @count && TemporalCellGet(@strips, @lo * 3) <= @dimension
+            return TemporalCellGet(@strips, @lo * 3 + 2)
+        end
+        return 0
+    }
+
+    // Sweep only actual strip boundaries, never dimension coordinates.
+    // In compare mode: 1 equal, 2 before, 3 after, 4 concurrent.
+    // In join mode: pointwise max, returning canonical strip count+1.
+    // A zero output address sizes without writing. Both input arrays
+    // have already been validated; the destination is disjoint and sized.
+    func TemporalTypedCausalStripsSweep(t_uint64 lhs,t_uint64 lhsCount,t_uint64 rhs,t_uint64 rhsCount,t_uint64 output,t_uint64 compareOnly) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 cursor 0
+            t_uint64 bound 0 t_uint64 lhsEnd 0 t_uint64 rhsEnd 0
+            t_uint64 a 0 t_uint64 b 0 t_uint64 first 0
+            t_uint64 less 0 t_uint64 greater 0 t_uint64 value 0
+            t_uint64 count 0 t_uint64 previous 0 t_uint64 previousCounter 0
+        }
+        while @i < @lhsCount || @j < @rhsCount
+            a = 0
+            b = 0
+            lhsEnd = 0xFFFF_FFFF_FFFF_FFFF
+            rhsEnd = 0xFFFF_FFFF_FFFF_FFFF
+            if @i < @lhsCount
+                first = TemporalCellGet(@lhs, @i * 3)
+                if @cursor < @first
+                    lhsEnd = @first - 1
+                else
+                    lhsEnd = TemporalCellGet(@lhs, @i * 3 + 1)
+                    a = TemporalCellGet(@lhs, @i * 3 + 2)
+                end
+            end
+            if @j < @rhsCount
+                first = TemporalCellGet(@rhs, @j * 3)
+                if @cursor < @first
+                    rhsEnd = @first - 1
+                else
+                    rhsEnd = TemporalCellGet(@rhs, @j * 3 + 1)
+                    b = TemporalCellGet(@rhs, @j * 3 + 2)
+                end
+            end
+            bound = @lhsEnd
+            if @rhsEnd < @bound
+                bound = @rhsEnd
+            end
+            if @compareOnly != 0
+                if @a < @b
+                    less = 1
+                end
+                if @a > @b
+                    greater = 1
+                end
+                if @less != 0 && @greater != 0
+                    return 4
+                end
+            else
+                value = @a
+                if @b > @value
+                    value = @b
+                end
+                if @value != 0
+                    if @count != 0 && @previousCounter == @value && @cursor - @previous == 1
+                        if @output != 0
+                            call TemporalCellSet(@output, (@count - 1) * 3 + 1, @bound)
+                        end
+                    else
+                        if @output != 0
+                            call TemporalCellSet(@output, @count * 3, @cursor)
+                            call TemporalCellSet(@output, @count * 3 + 1, @bound)
+                            call TemporalCellSet(@output, @count * 3 + 2, @value)
+                        end
+                        ++count
+                    end
+                    previous = @bound
+                    previousCounter = @value
+                end
+            end
+            if @a != 0 && @bound == @lhsEnd
+                ++i
+            end
+            if @b != 0 && @bound == @rhsEnd
+                ++j
+            end
+            if @bound == 0xFFFF_FFFF_FFFF_FFFF
+                break
+            end
+            cursor = @bound + 1
+        end
+        if @compareOnly != 0
+            return 1 + @less + @greater * 2
+        end
+        return @count + 1
+    }
+
+    func TemporalTypedCausalStripsCompare(t_uint64 lhs,t_uint64 lhsExtent,t_uint64 lhsCount,t_uint64 rhs,t_uint64 rhsExtent,t_uint64 rhsCount) -> t_uint64
+    {
+        if !TemporalTypedCausalStripsValidate(@lhs, @lhsExtent, @lhsCount) || !TemporalTypedCausalStripsValidate(@rhs, @rhsExtent, @rhsCount)
+            return 0
+        end
+        return TemporalTypedCausalStripsSweep(@lhs, @lhsCount, @rhs, @rhsCount, 0, 1)
+    }
+
+    func TemporalTypedCausalStripsJoinSize(t_uint64 lhs,t_uint64 lhsExtent,t_uint64 lhsCount,t_uint64 rhs,t_uint64 rhsExtent,t_uint64 rhsCount) -> t_uint64
+    {
+        if !TemporalTypedCausalStripsValidate(@lhs, @lhsExtent, @lhsCount) || !TemporalTypedCausalStripsValidate(@rhs, @rhsExtent, @rhsCount)
+            return 0
+        end
+        return TemporalTypedCausalStripsSweep(@lhs, @lhsCount, @rhs, @rhsCount, 0, 0)
+    }
+
+    // Capacity and all input checks precede any output writes. Inputs may
+    // alias each other. Failed joins do not consume a destination buffer.
+    func TemporalTypedCausalStripsJoin(t_uint64 lhs,t_uint64 lhsExtent,t_uint64 lhsCount,t_uint64 rhs,t_uint64 rhsExtent,t_uint64 rhsCount,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedCausalStripsJoinSize(@lhs, @lhsExtent, @lhsCount, @rhs, @rhsExtent, @rhsCount)
+        if @needed == 0 || !TemporalTypedVectorExtent(@output, @outputExtent) || @needed - 1 > @outputExtent / 3 || !TemporalTypedJournalDisjoint(@output, @outputExtent, @lhs, @lhsExtent) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @rhs, @rhsExtent)
+            return 0
+        end
+        return TemporalTypedCausalStripsSweep(@lhs, @lhsCount, @rhs, @rhsCount, @output, 0)
+    }
+}
