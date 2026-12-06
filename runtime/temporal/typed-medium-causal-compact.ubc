@@ -307,7 +307,7 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
                         i = 0
                         while @valid != 0 && @i < @period
                             firstOrdinal = @startOrdinal + @i
-                            otherOrdinal = firstOrdinal + @period
+                            otherOrdinal = @firstOrdinal + @period
                             a = TemporalTypedMediumCausalCompactBinding(@owner, @firstOrdinal)
                             baseRoot = TemporalCellGet(@a, 0)
                             phaseDimension = TemporalCellGet(@a, 1)
