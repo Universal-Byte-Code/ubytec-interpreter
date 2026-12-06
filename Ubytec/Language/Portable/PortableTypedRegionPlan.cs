@@ -312,6 +312,82 @@ internal sealed class PortableTypedRegionPlan
             operations, extra, trailing) : Reject();
     }
 
+    // R6b: only a complete, straight-line affine body followed by its
+    // own unconditional back edge. Its net stack change is exactly zero.
+    // The certificate is static and never authorizes a scheduler turn.
+    private readonly record struct AffineCycle(int Pc, bool Present, int Period, AffineProgram Body);
+    private AffineCycle[]? affineCycles;
+    private AffineCycle GetAffineCycle(int pc)
+    {
+        if (!TryGetRegion(pc, out var region) || region.Start != pc ||
+            region.End - pc is < 3 or > 256)
+            return default;
+        var entries = affineCycles ??= new AffineCycle[32];
+        ref var entry = ref entries[(int)((uint)pc % 32)];
+        if (entry.Present && entry.Pc == pc) return entry;
+        int bodyCount = region.End - pc - 1;
+        var body = CompileAffine(pc, bodyCount);
+        bool valid = steps[region.End - 1] is { Kind: Kind.Jump, TakenReentry: null } jump &&
+            jump.Argument == pc && GetCertifiedPrefixes(pc, bodyCount).Scalar == bodyCount &&
+            body.Valid && body.Leading == 0 && body.Trailing is null;
+        entry = new(pc, true, valid ? bodyCount + 1 : 0, body);
+        return entry;
+    }
+
+    internal int GetAffineCyclePeriod(int pc) => GetAffineCycle(pc).Period;
+
+    private static readonly string AffineBackEdgeOpcode = Convert.ToHexString(
+        PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.Jump).Encode());
+
+    internal bool MatchesAffineCycleOpcode(int pc, int offset, string opcode)
+    {
+        int period = GetAffineCyclePeriod(pc);
+        if ((uint)offset >= (uint)period) return false;
+        return offset == period - 1 ? opcode == AffineBackEdgeOpcode :
+            MatchesPublicScalarOpcode(pc + offset, opcode);
+    }
+
+    // Composition by squaring in the same unchecked 64-bit ring used by
+    // ScalarCellOperations. No division by A-1, including A=0 or A=1.
+    internal static (ulong A, ulong B) PowerAffine(ulong a, ulong b, ulong iterations)
+    {
+        ulong resultA = 1, resultB = 0;
+        while (iterations != 0)
+        {
+            if ((iterations & 1) != 0)
+            {
+                resultB = unchecked(a * resultB + b);
+                resultA = unchecked(a * resultA);
+            }
+            b = unchecked(a * b + b);
+            a = unchecked(a * a);
+            iterations >>= 1;
+        }
+        return (resultA, resultB);
+    }
+
+    internal bool TryApplyAffineCycle(int pc, int period, int iterations,
+        List<Operand> stack, int maxStack, out long operations)
+    {
+        operations = 0;
+        var cycle = GetAffineCycle(pc);
+        var body = cycle.Body;
+        if (period == 0 || cycle.Period != period || iterations < 1 ||
+            stack.Count == 0 || stack.Count > maxStack ||
+            stack[^1] is not Operand.Value input ||
+            input.Content.Visibility != PortableEventVisibility.Public ||
+            !IsAffineType(input.Content.Type) ||
+            body.Type is PrimitiveType expected && expected != input.Content.Type ||
+            body.NeedsExtraCell && stack.Count >= maxStack)
+            return false;
+        var (a, b) = PowerAffine(body.A, body.B, (ulong)iterations);
+        stack[^1] = RuntimeCellOperand.MaterializeArithmeticScalar(
+            new(input.Content.Type, unchecked((long)(a * input.Content.UnsignedBits + b))),
+            publicBooleanMemo, publicSmallIntegerMemo);
+        operations = (long)body.Operations * iterations;
+        return true;
+    }
+
     // Only private scratch may be supplied. A failed dynamic guard does
     // not modify it; the ordinary regional evaluator remains available.
     internal bool TryApplyAffineInterval(int pc, int count, List<Operand> stack,

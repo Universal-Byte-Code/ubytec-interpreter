@@ -861,6 +861,7 @@ internal class PortableDeferredInstructionSegment
     private readonly PortableTypedActivationSite activation;
     private readonly int firstPc;
     private readonly ReadOnlyMemory<string> opcodes;
+    private readonly bool periodic;
     private PortablePublishedEvent?[]? exported;
 
     internal int Start { get; }
@@ -868,17 +869,19 @@ internal class PortableDeferredInstructionSegment
 
     internal PortableDeferredInstructionSegment(int start, int count, PortableRuntimeEventId first,
         ulong logical, ulong round, PortableTypedActivationSite activation, int firstPc,
-        ReadOnlyMemory<string> opcodes)
+        ReadOnlyMemory<string> opcodes, bool periodic = false)
     {
         ArgumentNullException.ThrowIfNull(activation);
-        if (start < 0 || count is < 1 or > 256 || firstPc < 0 ||
+        int limit = periodic ? PortableTemporalCoordinator.AffineCycleQuantum : 256;
+        if (start < 0 || count < 1 || count > limit || firstPc < 0 ||
             first.Context.Session == Guid.Empty || first.Context.Ordinal == 0 ||
             first.Sequence == 0 || logical == 0 || round == 0 ||
-            !opcodes.IsEmpty && opcodes.Length != count)
+            (periodic ? opcodes.Length is < 2 or > 256 || count % opcodes.Length != 0 :
+                !opcodes.IsEmpty && opcodes.Length != count))
             throw new InvalidDataException("Invalid virtual instruction interval.");
         // Preflight all arithmetic before exposing even the first row.
         _ = checked(start + count);
-        _ = checked(firstPc + count - 1);
+        _ = checked(firstPc + (periodic ? opcodes.Length : count) - 1);
         ulong last = (uint)(count - 1);
         _ = checked(first.Sequence + last);
         _ = checked(logical + last);
@@ -891,6 +894,7 @@ internal class PortableDeferredInstructionSegment
         this.activation = activation;
         this.firstPc = firstPc;
         this.opcodes = opcodes;
+        this.periodic = periodic;
     }
 
     private void RequireSlot(int slot)
@@ -942,9 +946,10 @@ internal class PortableDeferredInstructionSegment
         var current = System.Threading.Volatile.Read(ref cache[slot]);
         if (current is not null) return current;
         var id = Id(slot);
-        int pc = firstPc + slot;
+        int offset = periodic ? slot % opcodes.Length : slot;
+        int pc = firstPc + offset;
         var typed = new PortableTypedEventData(activation, new(activation, pc,
-            opcodes.IsEmpty ? Opcode : opcodes.Span[slot]));
+            opcodes.IsEmpty ? Opcode : opcodes.Span[offset]));
         var effect = new PortableTemporalEffect(id, PortableTemporalEffectKind.TypedInstruction,
             round + (uint)slot, (ulong)pc, Array.Empty<PortableRuntimeEventId>(),
             activation.ActivationOrdinal, Typed: typed);
@@ -1995,7 +2000,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     // resident table. The caller has already checked the exact static
     // operation extent and prepared every public scalar result.
     internal bool TryPublishLocalInterval(PortableRuntimeEventId first, ulong firstRound,
-        PortableTypedActivationSite activation, int firstPc, int count, ReadOnlyMemory<string> opcodes)
+        PortableTypedActivationSite activation, int firstPc, int count, ReadOnlyMemory<string> opcodes,
+        bool periodic = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!_regionalNopPublication || _causal is not { } causal ||
@@ -2003,7 +2009,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             !_contextHeadCoordinates || _eagerOrderProjection || _eagerInstructionEvents ||
             _individualInstructionRows || _secretPages is not null || _creation.ContainsKey(first.Context))
             return false;
-        if (count is < 2 or > 256)
+        if (count < 2 || count > (periodic ? PortableTemporalCoordinator.AffineCycleQuantum : 256))
             throw new ArgumentOutOfRangeException(nameof(count));
         if (first.Context.Session != session || first.Context.Ordinal == 0)
             throw new InvalidDataException("Foreign virtual instruction interval.");
@@ -2021,7 +2027,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             return false;
         ulong logical = checked(index.CommittedLogicalTime + 1);
         var segment = new PortableDeferredInstructionSegment(start, count, first, logical, firstRound,
-            activation, firstPc, opcodes);
+            activation, firstPc, opcodes, periodic);
         bool nop = opcodes.IsEmpty;
         int nextSegments = checked((nop ? PublishedNopSegments : PublishedScalarSegments) + 1);
         long nextVirtual = checked((nop ? PublishedVirtualNops : PublishedVirtualScalarInstructions) + count);

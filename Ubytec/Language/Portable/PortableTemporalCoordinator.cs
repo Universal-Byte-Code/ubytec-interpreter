@@ -276,7 +276,10 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     // This is NOT a transferable admission receipt: the owner must recompute
     // it at the boundary immediately before executing a certified region.
     // No instruction, activation, fuel, or publication state is changed here.
-    internal int GetExclusiveTypedRegionBudget(PortableRuntimeContextId context, int requested, int remainingFuel)
+    internal const int AffineCycleQuantum = 4096;
+
+    internal int GetExclusiveTypedRegionBudget(PortableRuntimeContextId context, int requested, int remainingFuel,
+        bool affineCycle = false)
     {
         RequireBoundary();
         if (requested < 0 || remainingFuel < 0)
@@ -292,7 +295,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
 
         // Each candidate instruction consumes one primary event and one round.
         // Leave lifecycle/fault handling to the ordinary path at the next cut.
-        const int experimentalQuantum = 256;
+        int experimentalQuantum = affineCycle ? AffineCycleQuantum : 256;
         int budget = Math.Min(experimentalQuantum, Math.Min(requested, remainingFuel));
         budget = Math.Min(budget, _maxEvents - Publication.EventCount);
         ulong beforeObservation = ulong.MaxValue - Round;
@@ -816,6 +819,37 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         try
         {
             if (!Publication.TryPublishLocalInterval(first, checked(Round + 1), site, pc, count, opcodes))
+                return 0;
+            Identity.CompleteTypedNopInterval(activation, first, count);
+            Round = endRound;
+            _started = true;
+            _stableRoundParticipants = null;
+            _stableLocalCommits = 0;
+            _collectStableRound = false;
+            return count;
+        }
+        catch { _failed = true; throw; }
+        finally { _inRound = false; }
+    }
+
+    // A whole-cycle proposal may only commit its exact prepared extent.
+    // The same exclusive observation boundary applies to every virtual round.
+    internal int TryCommitExclusiveAffineCycle(PortableActivationId activation,
+        PortableTypedRegionPlan plan, int pc, int period, int requested, int remainingFuel)
+    {
+        var context = activation.Context;
+        int count = GetExclusiveTypedRegionBudget(context, requested, remainingFuel, affineCycle: true);
+        if (count != requested || period < 3 || count < period * 2 || count % period != 0 ||
+            !TypedCanProgress(context.Ordinal) || _lastNominalAdmission is not null)
+            return 0;
+        var site = Identity.PreviewTypedAffineCycle(activation, plan, pc, period, count,
+            out var first, out var opcodes);
+        ulong endRound = checked(Round + (ulong)count);
+        _inRound = true;
+        try
+        {
+            if (!Publication.TryPublishLocalInterval(first, checked(Round + 1), site, pc, count,
+                opcodes, periodic: true))
                 return 0;
             Identity.CompleteTypedNopInterval(activation, first, count);
             Round = endRound;

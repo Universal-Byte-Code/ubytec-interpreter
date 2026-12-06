@@ -132,7 +132,7 @@ public sealed class PortableRuntimeIdentity
     }
     private const int RegionalIdentitySlots = 32;
     private readonly record struct RegionalIdentityCertificate(PortableTypedRegionPlan Plan,
-        uint Function, int Pc, bool Scalar, int Length);
+        uint Function, int Pc, bool Scalar, int Length, bool Cycle = false);
     internal long RegionalCertificateHits { get; private set; }
     internal long RegionalCertificateMisses { get; private set; }
 
@@ -380,7 +380,7 @@ public sealed class PortableRuntimeIdentity
         uint hash = unchecked((uint)pc * 2654435761U ^ active.Function * 2246822519U ^ (scalar ? 1U : 0U));
         ref var entry = ref entries[(int)(hash % RegionalIdentitySlots)];
         if (ReferenceEquals(entry.Plan, plan) && entry.Function == active.Function &&
-            entry.Pc == pc && entry.Scalar == scalar && entry.Length >= count)
+            entry.Pc == pc && entry.Scalar == scalar && !entry.Cycle && entry.Length >= count)
         {
             RegionalCertificateHits++;
         }
@@ -404,6 +404,36 @@ public sealed class PortableRuntimeIdentity
         return site;
     }
 
+    internal PortableTypedActivationSite PreviewTypedAffineCycle(PortableActivationId activation,
+        PortableTypedRegionPlan plan, int pc, int period, int count, out PortableRuntimeEventId first,
+        out ReadOnlyMemory<string> regionOpcodes)
+    {
+        var active = RequireCurrentTyped(activation);
+        var loaded = Instance(active.Instance);
+        var site = TypedSite(active, loaded);
+        var opcodes = loaded.TypedOpcodes![active.Function];
+        if (period is < 3 or > 256 || count < period || count > PortableTemporalCoordinator.AffineCycleQuantum ||
+            count % period != 0 || pc < 0 || period > opcodes.Length - pc ||
+            plan.GetAffineCyclePeriod(pc) != period)
+            throw new InvalidDataException("Invalid affine cycle reservation.");
+        var entries = loaded.RegionalCertificates ??= new RegionalIdentityCertificate[RegionalIdentitySlots];
+        uint hash = unchecked((uint)pc * 2654435761U ^ active.Function * 2246822519U ^ 2U);
+        ref var entry = ref entries[(int)(hash % RegionalIdentitySlots)];
+        if (!ReferenceEquals(entry.Plan, plan) || entry.Function != active.Function ||
+            entry.Pc != pc || !entry.Cycle || entry.Length != period)
+        {
+            for (int i = 0; i < period; ++i)
+                if (!plan.MatchesAffineCycleOpcode(pc, i, opcodes[pc + i]))
+                    throw new InvalidDataException("Affine cycle opcode differs from resident identity.");
+            entry = new(plan, active.Function, pc, true, period, Cycle: true);
+        }
+        ulong previous = GetContext(activation.Context).LastEvent;
+        _ = checked(previous + (ulong)count);
+        first = new(activation.Context, checked(previous + 1));
+        regionOpcodes = opcodes.AsMemory(pc, period);
+        return site;
+    }
+
     // Only the synchronous coordinator uses this after ledger admission.
     // No guest callback or competing owner can intervene between the two.
     internal void CompleteTypedNopInterval(PortableActivationId activation,
@@ -411,7 +441,7 @@ public sealed class PortableRuntimeIdentity
     {
         _ = RequireCurrentTyped(activation);
         var context = GetContext(activation.Context);
-        if (count is < 2 or > 256 || first.Context != activation.Context ||
+        if (count < 2 || count > PortableTemporalCoordinator.AffineCycleQuantum || first.Context != activation.Context ||
             first.Sequence != checked(context.LastEvent + 1))
             throw new InvalidOperationException("Stale regional identity reservation.");
         context.LastEvent = checked(context.LastEvent + (ulong)count);
