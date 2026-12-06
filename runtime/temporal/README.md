@@ -909,3 +909,20 @@ different values, key mismatch, empty and dense plans and reset.
 The prepared buffer is private to the same arena lifetime. This
 stage covers memoized leaf pairs, not arbitrary DAG-pair compilation
 or adaptive promotion. CI pending.
+
+## SH-C2d3c: execution-local adaptive meet promotion
+
+A private 95-cell adaptive handle contains a configurable positive
+promotion threshold, a saturating use counter, one attempt flag,
+a valid-key flag and the existing 91-cell prepared plan. Cold calls
+use ordinary exact meet. The normalized pair key includes relative
+affine placement and immutable leaf plan identities; common translation
+or scaling and new counters reuse the same hotness. At the threshold
+the handle attempts sparse compilation once for the resident key.
+Dense rejection is retained until the key changes. Unsupported roots
+do not displace a resident leaf preparation. The handle is exclusive
+to its execution owner and must reset with the arena lifetime.
+No persistent arena allocation, generated machine code, shared
+promotion cache or scheduler wiring. Tests exercise cold/hot transitions,
+common scaling, changed key, empty/dense plans, unsupported DAG fallback
+and catalog reset. CI pending.

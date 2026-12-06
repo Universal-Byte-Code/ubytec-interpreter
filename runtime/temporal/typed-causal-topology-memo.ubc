@@ -757,4 +757,104 @@ module (name:"temporal_typed_causal_topology_memo",version:"0.1",author:"Ubytec"
         end
         return @known
     }
+
+    // Exclusive execution-local adaptive handle: threshold, uses,
+    // preparation attempts, key-valid flag, 91-cell prepared plan.
+    // The owner must reset it when changing arena lifetimes.
+    // No persistent authority, counter, or query result is cached.
+    func TemporalTypedCausalTopologyMeetAdaptiveInit(t_uint64 adaptive,t_uint64 adaptiveExtent,t_uint64 threshold) -> t_uint64
+    {
+        if @adaptiveExtent < 95 || !TemporalTypedVectorExtent(@adaptive, @adaptiveExtent) || @threshold == 0
+            return 0
+        end
+        call TemporalCellSet(@adaptive, 0, @threshold)
+        call TemporalCellSet(@adaptive, 1, 0)
+        call TemporalCellSet(@adaptive, 2, 0)
+        call TemporalCellSet(@adaptive, 3, 0)
+        call TemporalCellSet(@adaptive, 4, 0)
+        return 1
+    }
+
+    // Match or bind only the normalized geometry key. Return 1 for
+    // an existing key and 0 for a changed key. The prepared status
+    // is invalidated before publishing the replacement key.
+    func TemporalTypedCausalTopologyMeetAdaptiveKey(t_uint64 arena,t_uint64 leftTree,t_uint64 rightTree,t_uint64 adaptive,t_uint64 prepared) -> t_uint64
+    {
+        local
+        {
+            t_uint64 anchor 0 t_uint64 step 0 t_uint64 leftPlan 0 t_uint64 rightPlan 0
+            t_uint64 leftAnchor 0 t_uint64 rightAnchor 0 t_uint64 leftScale 0 t_uint64 rightScale 0
+        }
+        anchor = TemporalTypedCausalTopologyMeetAnchor(@arena, @leftTree, @rightTree)
+        step = TemporalTypedCausalTopologyMeetScale(@arena, @leftTree, @rightTree)
+        leftPlan = TemporalCellGet(@arena, @leftTree + 7)
+        rightPlan = TemporalCellGet(@arena, @rightTree + 7)
+        leftAnchor = (TemporalCellGet(@arena, @leftTree + 2) - @anchor) / @step
+        rightAnchor = (TemporalCellGet(@arena, @rightTree + 2) - @anchor) / @step
+        leftScale = TemporalTypedCausalTopologyMeetRelativeScale(@arena, @leftTree, @step)
+        rightScale = TemporalTypedCausalTopologyMeetRelativeScale(@arena, @rightTree, @step)
+        if TemporalCellGet(@adaptive, 3) != 0 && TemporalCellGet(@prepared, 1) == @leftPlan && TemporalCellGet(@prepared, 2) == @rightPlan && TemporalCellGet(@prepared, 3) == @leftAnchor && TemporalCellGet(@prepared, 4) == @rightAnchor && TemporalCellGet(@prepared, 5) == @leftScale && TemporalCellGet(@prepared, 6) == @rightScale
+            return 1
+        end
+        call TemporalCellSet(@prepared, 0, 0)
+        call TemporalCellSet(@prepared, 1, @leftPlan)
+        call TemporalCellSet(@prepared, 2, @rightPlan)
+        call TemporalCellSet(@prepared, 3, @leftAnchor)
+        call TemporalCellSet(@prepared, 4, @rightAnchor)
+        call TemporalCellSet(@prepared, 5, @leftScale)
+        call TemporalCellSet(@prepared, 6, @rightScale)
+        call TemporalCellSet(@prepared, 7, 0)
+        call TemporalCellSet(@adaptive, 1, 0)
+        call TemporalCellSet(@adaptive, 2, 0)
+        call TemporalCellSet(@adaptive, 3, 1)
+        return 0
+    }
+
+    // Cold queries use ordinary exact meet. On threshold, attempt
+    // sparse specialization once per resident key. Dense rejection
+    // is retained (status 2), and cannot trigger repeated compilation.
+    // Unsupported roots use the ordinary path without replacing the
+    // resident key. Only the execution owner may mutate this handle.
+    func TemporalTypedCausalTopologyMeetAdaptiveCounter(t_uint64 arena,t_uint64 extent,t_uint64 lhs,t_uint64 rhs,t_uint64 dimension,t_uint64 adaptive,t_uint64 adaptiveExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 used 0 t_uint64 leftTree 0 t_uint64 rightTree 0 t_uint64 prepared 0
+            t_uint64 threshold 0 t_uint64 uses 0 t_uint64 status 0
+        }
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
+        if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @lhs) || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @rhs) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent)
+            return 0
+        end
+        if @adaptiveExtent < 95 || !TemporalTypedVectorExtent(@adaptive, @adaptiveExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @adaptive, @adaptiveExtent) || !TemporalTypedJournalDisjoint(@adaptive, @adaptiveExtent, @scratch, @scratchExtent)
+            return 0
+        end
+        threshold = TemporalCellGet(@adaptive, 0)
+        if @threshold == 0 || @lhs == 0 || @rhs == 0 || @lhs == @rhs || TemporalCellGet(@arena, @lhs + 2) != 0 || TemporalCellGet(@arena, @rhs + 2) != 0
+            return TemporalTypedCausalHierarchyMeetCounter(@arena, @extent, @lhs, @rhs, @dimension, @scratch, @scratchExtent)
+        end
+        leftTree = TemporalCellGet(@arena, @lhs + 1)
+        rightTree = TemporalCellGet(@arena, @rhs + 1)
+        if TemporalCellGet(@arena, @leftTree) != 5 || TemporalCellGet(@arena, @rightTree) != 5
+            return TemporalTypedCausalHierarchyMeetCounter(@arena, @extent, @lhs, @rhs, @dimension, @scratch, @scratchExtent)
+        end
+        prepared = TemporalCellAddress(@adaptive, 4)
+        call TemporalTypedCausalTopologyMeetAdaptiveKey(@arena, @leftTree, @rightTree, @adaptive, @prepared)
+        status = TemporalCellGet(@prepared, 0)
+        if @status == 0 && TemporalCellGet(@adaptive, 2) == 0
+            uses = TemporalCellGet(@adaptive, 1)
+            if @uses < @threshold
+                ++uses
+                call TemporalCellSet(@adaptive, 1, @uses)
+            end
+            if @uses >= @threshold
+                call TemporalCellSet(@adaptive, 2, 1)
+                status = TemporalTypedCausalTopologyMeetPrepare(@arena, @extent, @lhs, @rhs, @prepared, 91)
+            end
+        end
+        if @status == 1
+            return TemporalTypedCausalTopologyMeetPreparedCounter(@arena, @extent, @lhs, @rhs, @dimension, @prepared, 91, @scratch, @scratchExtent)
+        end
+        return TemporalTypedCausalHierarchyMeetCounter(@arena, @extent, @lhs, @rhs, @dimension, @scratch, @scratchExtent)
+    }
 }
