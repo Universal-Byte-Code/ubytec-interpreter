@@ -80,6 +80,15 @@ jobs:
           grep -q '^virtual_scalar_coverage,' artifacts/profile/regional-scalar.csv
           grep -q '^paired_regional_scalar_summary,scalar-region-loop,' artifacts/profile/regional-scalar.csv
           grep -q '^paired_regional_scalar_summary,scalar-region-finite,' artifacts/profile/regional-scalar.csv
+      - name: Measure reusable regional static certificates
+        if: matrix.workload == 'long-loop'
+        shell: bash
+        run: |
+          set -o pipefail
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          dotnet exec "$app" regional-certificates | tee artifacts/profile/regional-certificates.csv
+          grep -q '^paired_regional_certificates_summary,long-loop,' artifacts/profile/regional-certificates.csv
+          grep -q '^paired_regional_certificates_summary,scalar-region-loop,' artifacts/profile/regional-certificates.csv
       - name: Probe experimental inline scalar backing
         if: matrix.workload == 'stack-shallow'
         shell: bash

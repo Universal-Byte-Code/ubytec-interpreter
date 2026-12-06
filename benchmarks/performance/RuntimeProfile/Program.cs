@@ -8,6 +8,34 @@ using Op = Ubytec.Language.Portable.PortableTypedOperation;
 using Outcome = Ubytec.Language.Operations.RuntimeExecutionSession.Outcome<Ubytec.Language.Portable.PortableTypedTemporalResult>;
 using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 
+if (args is ["regional-certificates"])
+{
+    foreach (bool scalar in new[] { false, true })
+    {
+        string workload = scalar ? "scalar-region-loop" : "long-loop";
+        string variant = scalar ? "regional-scalar" : "regional-nop";
+        Func<Outcome> baseline = scalar ? RegionalScalarLoop(new ProfileOptions(variant + "-virtual")) :
+            LongLoop(new ProfileOptions(variant + "-virtual"));
+        Func<Outcome> candidate = scalar ? RegionalScalarLoop(new ProfileOptions(variant + "-certified")) :
+            LongLoop(new ProfileOptions(variant + "-certified"));
+        var run = candidate();
+        using (var snapshot = run.Snapshot)
+        {
+            Check(run, null, 1);
+            var result = run.Results[0];
+            long intervals = scalar ? result.VirtualScalarIntervals : result.VirtualNopIntervals;
+            long instructions = scalar ? result.VirtualScalarInstructions : result.VirtualNopInstructions;
+            if (instructions < 30000 || result.RegionalCertificateHits < 300 ||
+                result.RegionalCertificateMisses == 0 ||
+                result.RegionalCertificateHits + result.RegionalCertificateMisses != intervals)
+                throw new InvalidDataException("Resident regional certificate coverage mismatch.");
+            Console.WriteLine($"regional_certificate_coverage,{workload},{instructions},{intervals},{result.RegionalCertificateHits},{result.RegionalCertificateMisses}");
+        }
+        RunPairedWorkloads(workload, null, 1, "paired_regional_certificates", 24, [baseline, candidate]);
+    }
+    return;
+}
+
 if (args is ["regional-scalar"])
 {
     var scalar = RegionalScalarLoop(new ProfileOptions("adaptive"));
@@ -285,8 +313,9 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         inlineOperandStack: options.Name is "inline-operand-stack" or "inline-operand-stack-legacy",
         inlineMaterializationElision: options.Name != "inline-operand-stack-legacy",
         regionalNopExecution: options.Name == "regional-nop-rounds",
-        regionalNopPublication: options.Name == "regional-nop-virtual",
-        regionalScalarPublication: options.Name == "regional-scalar-virtual");
+        regionalNopPublication: options.Name is "regional-nop-virtual" or "regional-nop-certified",
+        regionalScalarPublication: options.Name is "regional-scalar-virtual" or "regional-scalar-certified",
+        regionalCertificates: options.Name is "regional-nop-certified" or "regional-scalar-certified");
 
 static Func<Outcome> RegionalScalarLoop(ProfileOptions options)
 {

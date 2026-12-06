@@ -801,6 +801,8 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         // shortened after evaluation. Refuse rather than publish a prefix
         // inconsistent with the proposed state.
         if (scalarPlan is not null && count != requested) return 0;
+        if (scalarPlan is not null && certificatePlan is not null && !ReferenceEquals(scalarPlan, certificatePlan))
+            throw new InvalidOperationException("Regional certificate belongs to another execution plan.");
         PortableRuntimeEventId first;
         ReadOnlyMemory<string> opcodes = default;
         var site = certificatePlan is not null

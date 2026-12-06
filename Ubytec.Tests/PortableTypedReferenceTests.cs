@@ -81,6 +81,69 @@ public sealed class PortableTypedReferenceTests
     }
 
     [Fact]
+    public void CertifiedPrefixMemoMatchesScansAcrossCollisionsAndFuelCuts()
+    {
+        var code = Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 70)
+            .Concat(Enumerable.Range(0, 40).SelectMany(i => new[]
+                { Number((ulong)i), new PortableTypedInstruction(Op.Scalar, Opcode: 0x20) }))
+            .Append(new PortableTypedInstruction(Op.Jump, 0)).ToArray();
+        var function = new PortableTypedFunction([], 0, I(), code);
+        var plan = new PortableTypedRegionPlan(function, new PortableTypedLexicalTopology(function));
+        foreach (int pc in Enumerable.Range(-1, code.Length + 2).Concat(Enumerable.Range(0, code.Length).Reverse()))
+            foreach (int budget in new[] { 0, 1, 2, 31, 32, 63, 128, 256 })
+            {
+                var certified = plan.GetCertifiedPrefixes(pc, budget);
+                Assert.Equal(plan.GetCanonicalNopPrefix(pc, budget), certified.Nop);
+                Assert.Equal(plan.GetPublicScalarPrefix(pc, budget), certified.Scalar);
+            }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RegionalCertificatesReuseExactResidentProofWithoutChangingReplay(bool scalar)
+    {
+        var code = new List<PortableTypedInstruction>();
+        if (scalar) code.Add(Number(1));
+        int target = code.Count;
+        for (int i = 0; i < 48; ++i)
+        {
+            code.Add(scalar ? Number(2) : new(Op.Nop));
+            code.Add(scalar ? new(Op.Scalar, Opcode: 0x20) : new(Op.Nop));
+        }
+        code.Add(new(Op.Jump, target));
+        var function = new PortableTypedFunction([], 0, I(), code);
+        foreach (int fuel in new[] { 1, 2, 95, 96, 97, 98, 99, 194, 195, 196, 197, 1024, 4096 })
+        {
+            var reference = PortableTypedTemporal.Run([function], [0], fuel: fuel,
+                causalMode: PortableLiveCausalMode.Verify, specializeRegions: false);
+            using var expected = reference.Snapshot;
+            var optimized = PortableTypedTemporal.Run([function], [0], fuel: fuel,
+                causalMode: PortableLiveCausalMode.Adaptive, regionalNopPublication: !scalar,
+                regionalScalarPublication: scalar, regionalCertificates: true);
+            using var actual = optimized.Snapshot;
+            Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+            Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+            Assert.True(PortableSnapshotResources.ReplayEquals(expected.Resources, actual.Resources));
+            Assert.Equal(expected.Round, actual.Round);
+            Assert.Equal(reference.Events.Count, optimized.Events.Count);
+            var a = reference.Results[0];
+            var b = optimized.Results[0];
+            Assert.Equal(a.Value, b.Value);
+            Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+            Assert.Equal(a.Fault?.GetType(), b.Fault?.GetType());
+            Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+            if (fuel == 4096)
+            {
+                Assert.True(b.RegionalCertificateHits > 20);
+                Assert.True(b.RegionalCertificateMisses > 0);
+                Assert.Equal(scalar ? b.VirtualScalarIntervals : b.VirtualNopIntervals,
+                    b.RegionalCertificateHits + b.RegionalCertificateMisses);
+            }
+        }
+    }
+
+    [Fact]
     public void CanonicalNopPrefixDoesNotCrossControlOrLexicalEntryBoundaries()
     {
         var loop = new PortableTypedFunction([], 0, I(),
