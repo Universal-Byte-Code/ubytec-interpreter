@@ -36,6 +36,17 @@ jobs:
       with:
         name: analyzers-sarif-${{ matrix.os }}
         path: '**/analyzers.sarif'
+    - name: Generate strict UBC syntax migration evidence
+      if: runner.os == 'Linux'
+      continue-on-error: true
+      run: python3 tools/plan_statement_migration.py --compiler Ubytec/bin/Release/net9.0/Ubytec.dll --output artifacts/statement-migration
+    - name: Preserve strict UBC syntax migration evidence
+      if: always() && runner.os == 'Linux'
+      uses: actions/upload-artifact@v6
+      with:
+        name: statement-terminator-migration
+        path: artifacts/statement-migration/
+        if-no-files-found: warn
     - name: Install NASM on Linux
       if: runner.os == 'Linux'
       run: sudo apt-get update && sudo apt-get install -y nasm gcc clang time

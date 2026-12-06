@@ -162,7 +162,10 @@ public static class SourceCompiler
         return InInvariantContext(() =>
         {
             string normalized = source.ReplaceLineEndings("\n");
-            string declarations = new ModuleContracts().Read(normalized).ReplaceLineEndings("\n");
+            // Contract declarations have separate legacy and typed grammars.
+            // Migration only changes executable statements, so preserve the
+            // preamble verbatim and mask its lines for the common parser.
+            string declarations = MaskMigrationContractPreamble(normalized);
             var tokens = LexicalAnalyst.TokenizeWithGrammar(declarations, grammarJson);
             var positions = new HashSet<(int Line, int Column)>();
             var (_, errors) = HighLevelParser.ParseForTerminatorMigration([.. tokens],
@@ -174,7 +177,7 @@ public static class SourceCompiler
             foreach (var position in positions.OrderByDescending(p => p.Line).ThenByDescending(p => p.Column))
                 lines[position.Line] = lines[position.Line].Insert(position.Column, ";");
             string migrated = string.Join("\n", lines);
-            string strictDeclarations = new ModuleContracts().Read(migrated).ReplaceLineEndings("\n");
+            string strictDeclarations = MaskMigrationContractPreamble(migrated);
             var strictTokens = LexicalAnalyst.TokenizeWithGrammar(strictDeclarations, grammarJson);
             var (_, strictErrors) = HighLevelParser.ParseModule([.. strictTokens], true);
             if (strictErrors.Length != 0)
@@ -182,6 +185,19 @@ public static class SourceCompiler
                     string.Join("; ", strictErrors.Select(e => e.Message)));
             return migrated;
         });
+    }
+
+    private static string MaskMigrationContractPreamble(string source)
+    {
+        string[] lines = source.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if (System.Text.RegularExpressions.Regex.IsMatch(lines[i], @"^\s*(?:global\s+)?module\b"))
+                break;
+            if (System.Text.RegularExpressions.Regex.IsMatch(lines[i], @"^\s*(import|export)\b"))
+                lines[i] = string.Empty;
+        }
+        return string.Join("\n", lines);
     }
 
     private static void ValidateCompilationMode(bool processImage, bool enableModuleCalls, bool enableHostIO)
