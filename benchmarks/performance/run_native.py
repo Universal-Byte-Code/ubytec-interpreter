@@ -215,6 +215,11 @@ def main():
                 *flags,"--portable-module",module,"--host-export",f"Mix=ubytec_host_{name}_Mix",
                 "--host-export",f"Sum=ubytec_host_{name}_Sum","-o",asm],asm)
             run(["dotnet",compiler,"--verify-module",module])
+            if name=="ubcm_regs":
+                sites=asm.read_text().count("; scalar-region ")
+                report["scalar_regions_emitted"]=sites
+                print("native-scalar-regions,"+str(sites),flush=True)
+                if sites==0: raise RuntimeError("scalar-region benchmark emitted no optimized regions")
             build(name+"_assemble",["nasm","-f","elf64",asm,"-o",obj],obj)
             harness=out/(name+"_harness.c")
             source=HARNESS.replace("DECL(ubytec_host_ubc); DECL(ubytec_host_ubc_opt); DECL(gcc); DECL(clang); DECL(rust);",f"DECL(ubytec_host_{name});")

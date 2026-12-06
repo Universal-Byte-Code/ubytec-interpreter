@@ -321,6 +321,7 @@ public static class PortableX64Backend
             if (regions is not null && regions.TryGetValue(index, out var region) &&
                 TryEmitScalarRegion(region, frame) is string lowered)
             {
+                output.AppendLine($"  ; scalar-region f{functionIndex} site{index} count{region.InstructionCount}");
                 AppendIndented(output, lowered);
                 index += region.InstructionCount - 1;
                 continue;
@@ -366,9 +367,12 @@ public static class PortableX64Backend
         function.Instructions.All(instruction => instruction switch
         {
             PortablePushInstruction or PortableVariableInstruction or PortableReturnInstruction => true,
+            // Normalized WHILE uses a structured BREAK guard. These edges
+            // end regions; no register state crosses the transfer.
+            PortableControlTransferInstruction transfer => transfer.OpCode is 0x07 or 0x08,
             PortableMemoryInstruction { Mode: PortableMemoryAccessMode.Binding } => true,
             PortableOperandFreeInstruction op => op.OpCode is
-                >= 0x20 and <= 0x24 or 0x29 or 0x2A or >= 0x30 and <= 0x36 or
+                >= 0x20 and <= 0x2A or >= 0x30 and <= 0x36 or
                 >= 0x40 and <= 0x49 or 0x01 or 0x03 or 0x04 or 0x05 or 0x06 or 0x0C,
             _ => false
         });

@@ -346,6 +346,45 @@ public class PortableX64BackendTests
         Assert.Equal(originalCaller, optimizedCaller);
     }
 
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(1L)]
+    [InlineData(17L)]
+    [InlineData(1000L)]
+    public void ScalarRegionLoweringAdmitsNormalizedWhileAndIncrement(long count)
+    {
+        const string sourceText = """
+            export Main as Execute (t_uint64) -> t_uint64
+            module (name:"scalar-loop",version:"0.1",author:"Ubytec")
+            {
+                func Main(t_uint64 count) -> t_uint64
+                {
+                    local
+                    {
+                        t_uint64 i 0
+                        t_uint64 x 0
+                    }
+                    x = 123
+                    while @i < @count
+                        x = (@x * 33 + @i) & 1048575
+                        ++i
+                    end
+                    return @x
+                }
+            }
+            """;
+        var source = SourceCompiler.Compile(sourceText, emitProcessEntryPoint: false);
+        byte[] bytes = EncodeIndexed(source);
+        var original = PortableX64Backend.Compile(bytes);
+        var optimized = PortableX64Backend.Compile(bytes, optimizeScalarRegions: true);
+        long expected = 123;
+        for (long i = 0; i < count; i++) expected = (expected * 33 + i) & 1048575;
+        Assert.Equal(expected, RunOneArgument(original.Assembly, original.GetFunctionLabel(0), count));
+        Assert.Equal(expected, RunOneArgument(optimized.Assembly, optimized.GetFunctionLabel(0), count));
+        Assert.Contains("; scalar-region f0 ", optimized.Assembly);
+        Assert.True(optimized.Assembly.Split("push ").Length < original.Assembly.Split("push ").Length);
+    }
+
     private static string ExportedMain(string body) => $$"""
         export Main as Execute () -> t_int64
         module (name:"portable-differential", version:"0.1", author:"Ubytec")
