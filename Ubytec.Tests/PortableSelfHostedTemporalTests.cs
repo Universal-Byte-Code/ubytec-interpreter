@@ -4706,6 +4706,160 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCertifiedAffinePairCycleMatchesScalarJournalAtFuelAndWindowCuts()
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        PortableTypedInstruction Push(ulong value) => new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: value);
+        PortableTypedInstruction Scalar(byte opcode) => new(PortableTypedOperation.Scalar, Opcode: opcode);
+        PortableTypedInstruction Stack(byte opcode) => new(PortableTypedOperation.Stack, Opcode: opcode);
+        var root = new PortableTypedFunction([], 0, integer,
+            [Push(ulong.MaxValue), Push(17), Stack(0x14), Push(33),
+             Scalar(0x22), Stack(0x16), Scalar(0x20), Stack(0x14),
+             Scalar(0x25), new(PortableTypedOperation.Jump, 2)]);
+        var medium = new PortableTypedProcessMedium("M", [new("Value", 73)], []);
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(-1, [root],
+            Topology: new PortableTypedProcessTopology([new("Root", 0)], [], [medium])));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(64),
+                functions = Alloc(19), topology = Alloc(5), header = Alloc(6), names = Alloc(2304),
+                locations = Alloc(3), grants = Alloc(1), authorities = Alloc(1), relations = Alloc(1),
+                designations = Alloc(1), table = Alloc(11), dynamicTable = Alloc(20), queue = Alloc(1),
+                sites = Alloc(32), pool = Alloc(512), scratch = Alloc(128), flow = Alloc(1024),
+                work = Alloc(4), origins = Alloc(1024), effects = Alloc(8), digest = Alloc(4),
+                hashScratch = Alloc(352), receipt = Alloc(18), run = Alloc(11),
+                frames = Alloc(13), arena = Alloc(28), ledger = Alloc(18), operands = Alloc(1028);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
+            long Invoke(string name, params string[] args)
+            {
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
+            }
+            long Admit() => Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
+                Address(hashScratch), "352", Address(types), "64", Address(functions), "19",
+                Address(topology), "5", Address(header), Address(names), "2304", Address(locations), "3",
+                Address(grants), "0", Address(authorities), "0", Address(relations), "0", Address(designations), "0",
+                Address(trusted), binding.Length.ToString(), Address(table), "11", Address(dynamicTable), "20",
+                Address(queue), "1", "1", "1", "1", Address(sites), "32", Address(pool), "512", "32",
+                Address(scratch), "128", Address(work), "4", Address(flow), "1024", Address(origins), "1024",
+                Address(effects), "8", Address(receipt), "18");
+            long Prepare() => Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
+                "2", "4", "2", Address(frames), "13", Address(arena), "28", Address(ledger), "18", Address(operands), "1028");
+            Assert.Equal(1L, Admit());
+            Assert.Equal(1L, Prepare());
+            nint control = Alloc(20), state = Alloc(11), scalarQueue = Alloc(12),
+                effect = Alloc(24), window = Alloc(39);
+            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
+            long Paged() => Invoke("TemporalTypedScheduleMediumPaged", Address(run), "67",
+                Address(state), "11", Address(scalarQueue), "12", "1", Address(effect), "24",
+                Address(window), "39", Address(control), "20");
+            long Ack(long ordinal) => Invoke("TemporalTypedMediumPagedAcknowledge", Address(control), "20", ordinal.ToString());
+            void ScalarTurn(long ordinal)
+            {
+                Assert.Equal(4L, Paged());
+                Assert.Equal(5L, Invoke("TemporalTypedMediumPagedResolve", Address(control), "20",
+                    Address(window), "0", "0", "0", "0"));
+                Assert.Equal(1L, Ack(ordinal));
+            }
+            void Start()
+            {
+                Assert.Equal(1L, Admit());
+                Assert.Equal(1L, Prepare());
+                Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
+                Assert.Equal(5L, Paged());
+                Assert.Equal(1L, Ack(1));
+                ScalarTurn(2);
+                ScalarTurn(3);
+            }
+            const int period = 8, turns = 64;
+            (long X, long Y, long Height, long Third) ReadStack()
+            {
+                long height = Marshal.ReadInt64(frames, 8 * 8);
+                return (Marshal.ReadInt64(operands, 66 * 8), Marshal.ReadInt64(operands, 67 * 8),
+                    height, height >= 3 ? Marshal.ReadInt64(operands, 68 * 8) : 0);
+            }
+            Start();
+            var scalarRows = new long[turns * 39];
+            var scalarBits = new (long X, long Y, long Height, long Third)[turns];
+            for (int i = 0; i < turns; i++)
+            {
+                ScalarTurn(i + 4);
+                Marshal.Copy(window, scalarRows, i * 39, 39);
+                scalarBits[i] = ReadStack();
+            }
+            ulong x = ulong.MaxValue, y = 17;
+            for (int i = 0; i < turns / period; i++)
+                (x, y) = (unchecked(33 * x + y), unchecked(y + 1));
+            Assert.Equal((unchecked((long)x), unchecked((long)y), 2L, 0L), scalarBits[^1]);
+            var scalarState = new long[11]; var scalarControl = new long[20]; var scalarFrames = new long[13];
+            Marshal.Copy(state, scalarState, 0, 11);
+            Marshal.Copy(control, scalarControl, 0, 20);
+            Marshal.Copy(frames, scalarFrames, 0, 13);
+            nint regional = Alloc(128 * 39);
+            long Execute(long ordinal, int budget, int cells) =>
+                Invoke("TemporalTypedMediumExecuteAffinePairCycle", Address(control), "20", ordinal.ToString(),
+                    budget.ToString(), Address(regional), cells.ToString());
+            foreach (int budget in new[] { 15, 16, 23, 24, 64, 128 })
+            {
+                Start();
+                Assert.Equal(0L, Execute(1, budget, 128 * 39));
+                Assert.Equal(0L, Execute(3, 15, 128 * 39));
+                Assert.Equal(0L, Execute(3, 128, 15 * 39));
+                long current = 3, specialized = 0;
+                while (current < turns + 3)
+                {
+                    long result = Execute(current, budget, 128 * 39);
+                    int n;
+                    nint actualRows;
+                    if (result == 0)
+                    {
+                        ScalarTurn(current + 1);
+                        n = 1; actualRows = window;
+                    }
+                    else
+                    {
+                        Assert.Equal(5L, result);
+                        n = (int)Marshal.ReadInt64(control, 18 * 8);
+                        Assert.True(n >= 2 * period && n % period == 0);
+                        Assert.True(n <= budget);
+                        specialized += n;
+                        actualRows = regional;
+                        Assert.Equal(0L, Execute(current + n, budget, 128 * 39));
+                        Assert.Equal(1L, Ack(current + n));
+                    }
+                    // Compare the entire canonical row stream, not just
+                    // the terminal arithmetic value.
+                    Assert.True(current + n <= turns + 3);
+                    var actual = new long[n * 39];
+                    Marshal.Copy(actualRows, actual, 0, actual.Length);
+                    Assert.Equal(scalarRows.Skip((int)(current - 3) * 39).Take(actual.Length), actual);
+                    current += n;
+                    Assert.Equal(scalarBits[current - 4], ReadStack());
+                }
+                Assert.Equal(budget >= 16, specialized > 0);
+                Assert.Equal(0L, Execute(current, 128, 128 * 39)); // one fuel left
+                var actualState = new long[11]; var actualControl = new long[20]; var actualFrames = new long[13];
+                Marshal.Copy(state, actualState, 0, 11);
+                Marshal.Copy(control, actualControl, 0, 20);
+                Marshal.Copy(frames, actualFrames, 0, 13);
+                Assert.Equal(scalarState, actualState);
+                Assert.Equal(scalarControl, actualControl);
+                Assert.Equal(scalarFrames, actualFrames);
+                ScalarTurn(current + 1); // last fuel, partial cycle
+                Assert.Equal(0L, Execute(current + 1, 128, 128 * 39));
+            }
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
     public void NativeCertifiedAffineCycleMatchesScalarJournalAtFuelAndWindowCuts()
     {
         var integer = new PortableEntityTypeEntry(
