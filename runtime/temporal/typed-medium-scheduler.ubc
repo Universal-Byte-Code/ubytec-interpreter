@@ -1374,7 +1374,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // Existing materialized ABI remains unchanged.
     func TemporalTypedMediumExecuteAffinePairCycle(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent) -> t_uint64
     {
-        return TemporalTypedMediumExecuteAffinePairCycleCore(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 0)
+        return TemporalTypedMediumExecuteAffinePairCycleCore(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 0, 0, 0)
     }
 
     // Opt-in trusted coordinator ABI: 6 = pending virtual region.
@@ -1383,7 +1383,31 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // No scalar or materialized scheduler may resume until virtual ack.
     func TemporalTypedMediumExecuteAffinePairVirtual(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent) -> t_uint64
     {
-        return TemporalTypedMediumExecuteAffinePairCycleCore(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 1)
+        return TemporalTypedMediumExecuteAffinePairCycleCore(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 1, 0, 0)
+    }
+
+    // Private caller-owned cache, valid only within one immutable
+    // admitted run lifetime. Reset before admission/reprepare/restore,
+    // even if the allocator reuses addresses. Never import from guests,
+    // checkpoints or journals. Live authority and fuel are NOT cached.
+    // 0 valid, 1 run, 2 receipt, 3 code, 4 length, 5 function, 6 PC,
+    // 7 type key, 8 height, 9 period, 10..15 coefficients, 16 hit count.
+    func TemporalTypedMediumAffinePairMemoInit(t_uint64 memo,t_uint64 extent) -> t_uint64
+    {
+        if @extent != 17 || !TemporalTypedVectorExtent(@memo, @extent)
+            return 0
+        end
+        call TemporalCellSet(@memo, 0, 0)
+        call TemporalCellSet(@memo, 16, 0)
+        return 1
+    }
+
+    func TemporalTypedMediumExecuteAffinePairVirtualMemo(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent,t_uint64 memo,t_uint64 memoExtent) -> t_uint64
+    {
+        if @memoExtent != 17 || !TemporalTypedVectorExtent(@memo, @memoExtent)
+            return 0
+        end
+        return TemporalTypedMediumExecuteAffinePairCycleCore(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 1, @memo, @memoExtent)
     }
 
     // Descriptor layout: version, prior ordinal, count, activation,
@@ -1450,7 +1474,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return 1
     }
 
-    func TemporalTypedMediumExecuteAffinePairCycleCore(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent,t_uint64 virtualMode) -> t_uint64
+    func TemporalTypedMediumExecuteAffinePairCycleCore(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent,t_uint64 virtualMode,t_uint64 memo,t_uint64 memoExtent) -> t_uint64
     {
         local
         {
@@ -1460,6 +1484,8 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             t_uint64 count 0 t_uint64 cells 0 t_uint64 fn 0 t_uint64 pc 0
             t_uint64 state 0 t_uint64 fuel 0 t_uint64 round 0 t_uint64 activation 0
             t_uint64 i 0 t_uint64 index 0 t_uint64 bytes 0 t_uint64 length 0
+            t_uint64 hit 0 t_uint64 a 0 t_uint64 b 0 t_uint64 c 0
+            t_uint64 d 0 t_uint64 e 0 t_uint64 f 0
         }
         if @windowExtent < 234 || !TemporalTypedVectorExtent(@window, @windowExtent)
             return 0
@@ -1486,6 +1512,11 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if !TemporalTypedMediumCheckpointOutput(@control, @window, @cells) || !TemporalTypedJournalDisjoint(@window, @cells, @run, 11) || !TemporalTypedJournalDisjoint(@window, @cells, @receipt, 18)
             return 0
         end
+        if @memo != 0
+            if @memoExtent != 17 || !TemporalTypedVectorExtent(@memo, @memoExtent) || !TemporalTypedJournalDisjoint(@memo, @memoExtent, @window, @cells) || !TemporalTypedMediumCheckpointOutput(@control, @memo, @memoExtent) || !TemporalTypedJournalDisjoint(@memo, @memoExtent, @run, 11) || !TemporalTypedJournalDisjoint(@memo, @memoExtent, @receipt, 18)
+                return 0
+            end
+        end
         // Check all four private live storage slices before using output
         // as scratch. Admission metadata remains immutable/disjoint by
         // the trusted coordinator's ordinary prepared-run ABI.
@@ -1494,11 +1525,17 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             if !TemporalTypedJournalDisjoint(@window, @cells, TemporalCellGet(@run, @index), TemporalCellGet(@run, @index + 1))
                 return 0
             end
+            if @memo != 0 && !TemporalTypedJournalDisjoint(@memo, @memoExtent, TemporalCellGet(@run, @index), TemporalCellGet(@run, @index + 1))
+                return 0
+            end
             ++i
         end
         bytes = TemporalCellGet(@receipt, 1)
         length = TemporalCellGet(@receipt, 2)
         if !TemporalTypedJournalDisjoint(@window, @cells, @bytes, (@length + 7) / 8)
+            return 0
+        end
+        if @memo != 0 && !TemporalTypedJournalDisjoint(@memo, @memoExtent, @bytes, (@length + 7) / 8)
             return 0
         end
         frame = TemporalTypedActivationTop(TemporalTypedMediumContextStorage(@run, 1, 0))
@@ -1516,9 +1553,34 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         fn = TemporalCellGet(@frame, 1)
         pc = TemporalCellGet(@frame, 2)
-        period = TemporalTypedAffinePairCompile(@bytes, @length, TemporalCellGet(@receipt, 8), TemporalCellGet(@receipt, 9), @pool, @fn, @pc, @key, @height, @window, 195)
-        if @period == 0
-            return 0
+        // Only the static proof is memoized. All preceding live
+        // continuation, scope, stack, fuel and alias checks still run.
+        if @memo != 0 && TemporalCellGet(@memo, 0) == 1
+            if TemporalCellGet(@memo, 1) == @run && TemporalCellGet(@memo, 2) == @receipt && TemporalCellGet(@memo, 3) == @bytes && TemporalCellGet(@memo, 4) == @length && TemporalCellGet(@memo, 5) == @fn && TemporalCellGet(@memo, 6) == @pc && TemporalCellGet(@memo, 7) == @key && TemporalCellGet(@memo, 8) == @height
+                period = TemporalCellGet(@memo, 9)
+                if @period == 0 || @period > 256
+                    return 0
+                end
+                hit = 1
+                a = TemporalCellGet(@memo, 10)
+                b = TemporalCellGet(@memo, 11)
+                c = TemporalCellGet(@memo, 12)
+                d = TemporalCellGet(@memo, 13)
+                e = TemporalCellGet(@memo, 14)
+                f = TemporalCellGet(@memo, 15)
+            end
+        end
+        if !@hit
+            period = TemporalTypedAffinePairCompile(@bytes, @length, TemporalCellGet(@receipt, 8), TemporalCellGet(@receipt, 9), @pool, @fn, @pc, @key, @height, @window, 195)
+            if @period == 0
+                return 0
+            end
+            a = TemporalCellGet(@window, 1)
+            b = TemporalCellGet(@window, 66)
+            c = TemporalCellGet(@window, 131)
+            d = TemporalCellGet(@window, 2)
+            e = TemporalCellGet(@window, 67)
+            f = TemporalCellGet(@window, 132)
         end
         repetitions = @limit / @period
         if @repetitions < 2
@@ -1527,8 +1589,33 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         count = @repetitions * @period
         // Arguments are read before the kernel writes its two-cell
         // result to the same unpublished scratch window.
-        if !TemporalTypedAffinePairPowerApply(TemporalCellGet(@window, 1), TemporalCellGet(@window, 66), TemporalCellGet(@window, 131), TemporalCellGet(@window, 2), TemporalCellGet(@window, 67), TemporalCellGet(@window, 132), TemporalCellGet(@values, @height - 1), TemporalCellGet(@values, @height), @repetitions, @window, 2)
+        if !TemporalTypedAffinePairPowerApply(@a, @b, @c, @d, @e, @f, TemporalCellGet(@values, @height - 1), TemporalCellGet(@values, @height), @repetitions, @window, 2)
             return 0
+        end
+        if @memo != 0
+            if @hit
+                if TemporalCellGet(@memo, 16) != 0xFFFF_FFFF_FFFF_FFFF
+                    call TemporalCellSet(@memo, 16, TemporalCellGet(@memo, 16) + 1)
+                end
+            else
+                call TemporalCellSet(@memo, 0, 0)
+                call TemporalCellSet(@memo, 1, @run)
+                call TemporalCellSet(@memo, 2, @receipt)
+                call TemporalCellSet(@memo, 3, @bytes)
+                call TemporalCellSet(@memo, 4, @length)
+                call TemporalCellSet(@memo, 5, @fn)
+                call TemporalCellSet(@memo, 6, @pc)
+                call TemporalCellSet(@memo, 7, @key)
+                call TemporalCellSet(@memo, 8, @height)
+                call TemporalCellSet(@memo, 9, @period)
+                call TemporalCellSet(@memo, 10, @a)
+                call TemporalCellSet(@memo, 11, @b)
+                call TemporalCellSet(@memo, 12, @c)
+                call TemporalCellSet(@memo, 13, @d)
+                call TemporalCellSet(@memo, 14, @e)
+                call TemporalCellSet(@memo, 15, @f)
+                call TemporalCellSet(@memo, 0, 1)
+            end
         end
         // Only the two live cells are observable. Dead scratch slots
         // above the logical stack height are not continuation state.
