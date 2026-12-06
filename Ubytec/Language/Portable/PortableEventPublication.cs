@@ -1384,7 +1384,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     // The hot journal stores one order reference per event. Ciphertext is
     // an independent sparse column: public-only pages reserve no payload slots.
     // Dense confidential pages retain ordinary indexed reference storage.
-    private sealed class OrderJournal
+    internal sealed class OrderJournal
     {
         private readonly PortableJournalPages<object> storage = new();
         internal int Count => storage.Count;
@@ -1394,6 +1394,17 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             set => storage[position] = value.Storage;
         }
         internal void Add(PortableAdmittedOrder order) => storage.Add(order.Storage);
+        internal int StoredReferences => storage.StoredReferences;
+        // Only an already validated segment with the exact next commit
+        // origin can extend this logical journal. Admission/index/causal
+        // updates remain the responsibility of the publication owner.
+        internal void AddSegment(PortableDeferredNopSegment segment)
+        {
+            ArgumentNullException.ThrowIfNull(segment);
+            if (segment.Start != Count)
+                throw new InvalidDataException("Virtual segment does not extend the committed prefix.");
+            storage.AddRepeated(segment, segment.Count);
+        }
         internal IReadOnlyList<PortableAdmittedOrder> CapturePrefix() => new Prefix(storage.CapturePrefix());
 
         private sealed class Prefix(IReadOnlyList<object> rows) : IReadOnlyList<PortableAdmittedOrder>
