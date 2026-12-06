@@ -8543,6 +8543,72 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalCompositeCardinalityFusionPreservesExactFiniteAndFullDomainUnions()
+    {
+        const int extent = 1024;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), state = Marshal.AllocHGlobal(410 * 8),
+            input = Marshal.AllocHGlobal(48 * 8), scratch = Marshal.AllocHGlobal(512 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausal" + name], args.AsSpan());
+            ulong Add(ulong first, ulong last, ulong value, ulong stride, ulong residue)
+            {
+                Marshal.WriteInt64(input, unchecked((long)first));
+                Marshal.WriteInt64(input, 8, unchecked((long)last));
+                Marshal.WriteInt64(input, 16, unchecked((long)value));
+                return Invoke("CompositeJoin", Addr(state), 410, Addr(arena), extent, Addr(input), 48, 1, stride, residue, Addr(scratch), 512);
+            }
+            ulong Read(int i) => unchecked((ulong)Marshal.ReadInt64(state, i * 8));
+            ulong Counter(ulong d) => Invoke("CompositeCounter", Addr(state), 410, Addr(arena), extent, d, Addr(scratch), 512);
+            Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), extent));
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            foreach (ulong residue in new ulong[] { 0, 2, 1, 3 })
+                Assert.Equal(1UL, Add(0, 999, 13, 4, residue));
+            Assert.Equal(1UL, Read(1));
+            Assert.Equal(1UL, Read(3)); // stride of first component
+            Assert.Equal(3999UL, Read(6));
+            Assert.Equal(2UL, Invoke("HierarchyUsed", Addr(arena), extent));
+            for (ulong d = 0; d < 4010; d++) Assert.Equal(d < 4000 ? 13UL : 0UL, Counter(d));
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            Assert.Equal(1UL, Add(0, ulong.MaxValue / 2, 7, 2, 0));
+            Assert.Equal(1UL, Add(0, ulong.MaxValue / 2, 7, 2, 1));
+            Assert.Equal(1UL, Read(1));
+            Assert.Equal(ulong.MaxValue, Read(6));
+            Assert.Equal(7UL, Counter(0)); Assert.Equal(7UL, Counter(ulong.MaxValue));
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            Assert.Equal(1UL, Add(0, 100, 4, 2, 0));
+            Assert.Equal(1UL, Add(0, 100, 5, 2, 1));
+            Assert.Equal(2UL, Read(1)); // different counters cannot flatten
+            Assert.Equal(4UL, Counter(200)); Assert.Equal(5UL, Counter(201));
+            Assert.Equal(0UL, Invoke("CompositeFusionStep", 0, 20, 2, 3, 19, 2)); // missing endpoints
+            Assert.Equal(0UL, Invoke("CompositeFusionStep", 0, 20, 2, 4, 24, 2)); // overlap
+            var random = new Random(41631);
+            int proven = 0;
+            for (int i = 0; i < 1024; i++)
+            {
+                ulong a = (ulong)random.Next(30), b = (ulong)random.Next(30);
+                ulong sa = (ulong)random.Next(1, 10), sb = (ulong)random.Next(1, 10);
+                ulong ae = a + sa * (ulong)random.Next(0, 15), be = b + sb * (ulong)random.Next(0, 15);
+                ulong step = Invoke("CompositeFusionStep", a, ae, sa, b, be, sb);
+                if (step == 0) continue; // conservative disjointness proof
+                proven++;
+                ulong first = Math.Min(a, b), last = Math.Max(ae, be);
+                for (ulong d = 0; d <= last + 1; d++)
+                {
+                    bool expected = (d >= a && d <= ae && (d - a) % sa == 0) ||
+                        (d >= b && d <= be && (d - b) % sb == 0);
+                    Assert.Equal(expected, d >= first && d <= last && (d - first) % step == 0);
+                }
+            }
+            Assert.True(proven > 0);
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(state); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeCausalCompositeDominancePrunesOnlyProvenCoveredLattices()
     {
         const int extent = 1024;

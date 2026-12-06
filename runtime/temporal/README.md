@@ -770,3 +770,18 @@ cross-lattice cardinality fusion. Tests include 512 finite differential
 cases, gaps, full UInt64 coverage, and an eight-to-one reduction without
 arena allocation. Also fixes canonical indentation of packed-leaf
 query dispatch. CI pending.
+
+## SH-C2c3b: finite cardinality fusion of disjoint lattice runs
+
+Equal-counter one-run components may now fuse into a common lattice
+when range or GCD congruence proves disjointness, the occupied affine
+hull proves containment, and exact cardinality proves no holes.
+Length-minus-one arithmetic handles even a full UInt64 domain without
+overflow. No coordinate expansion, scratch or arena allocation is
+needed for a successful fusion. The active reducer restarts after
+each successful fusion, allowing repeated residue-class reductions
+before sealing. Overlap, insufficient disjointness evidence, unequal
+counters or incomplete coverage retains the exact composite fallback.
+This is the bounded one-run proof, not general rebasing or collective
+coverage. Differential tests cover four-to-one fusion, full-domain
+even/odd fusion, differing values and random finite exactness. CI pending.

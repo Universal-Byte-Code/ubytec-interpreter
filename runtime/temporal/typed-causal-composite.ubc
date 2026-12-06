@@ -183,6 +183,129 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@state, 1, @parts - 1)
     }
 
+    // Prove two nonempty finite progressions are disjoint and fill a
+    // common progression exactly. Return its stride or zero. Inputs
+    // are admitted inclusive endpoints. GCD proves containment; exact
+    // cardinality proves absence of holes. Compare length-minus-one
+    // so even the entire UInt64 coordinate space needs no wide integer.
+    func TemporalTypedCausalCompositeFusionStep(t_uint64 aFirst,t_uint64 aLast,t_uint64 aStep,t_uint64 bFirst,t_uint64 bLast,t_uint64 bStep) -> t_uint64
+    {
+        local
+        {
+            t_uint64 divisor 0 t_uint64 step 0 t_uint64 first 0 t_uint64 last 0
+            t_uint64 aDistance 0 t_uint64 bDistance 0 t_uint64 total 0
+        }
+        if @aStep == 0 || @bStep == 0 || @aFirst > @aLast || @bFirst > @bLast || (@aLast - @aFirst) % @aStep != 0 || (@bLast - @bFirst) % @bStep != 0
+            return 0
+        end
+        divisor = TemporalTypedCausalHierarchyGcd(@aStep, @bStep)
+        if @aLast >= @bFirst && @bLast >= @aFirst && @aFirst % @divisor == @bFirst % @divisor
+            return 0
+        end
+        first = @aFirst
+        last = @aLast
+        if @bFirst < @first
+            first = @bFirst
+        end
+        if @bLast > @last
+            last = @bLast
+        end
+        step = TemporalTypedCausalHierarchyGcd(@aFirst - @first, @bFirst - @first)
+        if @aFirst != @aLast
+            step = TemporalTypedCausalHierarchyGcd(@step, @aStep)
+        end
+        if @bFirst != @bLast
+            step = TemporalTypedCausalHierarchyGcd(@step, @bStep)
+        end
+        if @step == 0
+            return 0
+        end
+        aDistance = (@aLast - @aFirst) / @aStep
+        bDistance = (@bLast - @bFirst) / @bStep
+        if @aDistance >= 0xFFFF_FFFF_FFFF_FFFF - @bDistance
+            return 0
+        end
+        total = @aDistance + @bDistance + 1
+        if (@last - @first) / @step != @total
+            return 0
+        end
+        return @step
+    }
+
+    // One-run equal-counter fusion. Source can be another active slot.
+    // Read every input field before writing the proven result.
+    func TemporalTypedCausalCompositeFuseSlot(t_uint64 slot,t_uint64 strips,t_uint64 count,t_uint64 stride,t_uint64 residue) -> t_uint64
+    {
+        local
+        {
+            t_uint64 aStep 0 t_uint64 aResidue 0 t_uint64 aFirst 0 t_uint64 aLast 0
+            t_uint64 bFirst 0 t_uint64 bLast 0 t_uint64 step 0 t_uint64 value 0
+        }
+        if @count != 1 || TemporalCellGet(@slot, 0) != 1
+            return 0
+        end
+        value = TemporalCellGet(@strips, 2)
+        if @value != TemporalCellGet(@slot, 5)
+            return 0
+        end
+        aStep = TemporalCellGet(@slot, 1)
+        aResidue = TemporalCellGet(@slot, 2)
+        aFirst = TemporalCellGet(@slot, 3) * @aStep + @aResidue
+        aLast = TemporalCellGet(@slot, 4) * @aStep + @aResidue
+        bFirst = TemporalCellGet(@strips, 0) * @stride + @residue
+        bLast = TemporalCellGet(@strips, 1) * @stride + @residue
+        step = TemporalTypedCausalCompositeFusionStep(@aFirst, @aLast, @aStep, @bFirst, @bLast, @stride)
+        if @step == 0
+            return 0
+        end
+        if @bFirst < @aFirst
+            aFirst = @bFirst
+        end
+        if @bLast > @aLast
+            aLast = @bLast
+        end
+        call TemporalCellSet(@slot, 1, @step)
+        call TemporalCellSet(@slot, 2, @aFirst % @step)
+        call TemporalCellSet(@slot, 3, @aFirst / @step)
+        call TemporalCellSet(@slot, 4, @aLast / @step)
+        return 1
+    }
+
+    // A successful fusion may enable another fusion (e.g. four residue
+    // classes becoming two and then one). Restart after removal; each
+    // pass strictly decreases the bounded component count.
+    func TemporalTypedCausalCompositeReduceRuns(t_uint64 state) -> t_void
+    {
+        local
+        {
+            t_uint64 parts 0 t_uint64 i 0 t_uint64 j 0
+            t_uint64 slot 0 t_uint64 otherSlot 0 t_uint64 changed 0
+        }
+        parts = TemporalCellGet(@state, 1)
+        while @parts > 1
+            changed = 0
+            i = 0
+            while @i < @parts && @changed == 0
+                slot = TemporalTypedCausalCompositeSlot(@state, @i)
+                j = @i + 1
+                while @j < @parts
+                    otherSlot = TemporalTypedCausalCompositeSlot(@state, @j)
+                    if TemporalTypedCausalCompositeFuseSlot(@slot, TemporalCellAddress(@otherSlot, 3), TemporalCellGet(@otherSlot, 0), TemporalCellGet(@otherSlot, 1), TemporalCellGet(@otherSlot, 2))
+                        call TemporalTypedCausalCompositeRemove(@state, @j, @parts)
+                        --parts
+                        changed = 1
+                        break
+                    end
+                    ++j
+                end
+                ++i
+            end
+            if @changed == 0
+                break
+            end
+        end
+    }
+
     // Same-lattice components fuse when their result fits sixteen runs.
     // Otherwise retain another component, rotating only when all eight
     // slots are occupied. Status 1 active, 2 rotated, 3 large fallback,
@@ -231,6 +354,15 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
             call TemporalTypedCausalCompositeReplace(TemporalTypedCausalCompositeSlot(@state, @parts), @strips, @count, @stride, @residue)
             call TemporalCellSet(@state, 1, @parts + 1)
             return 1
+        end
+        i = 0
+        while @i < @parts
+            slot = TemporalTypedCausalCompositeSlot(@state, @i)
+            if TemporalTypedCausalCompositeFuseSlot(@slot, @strips, @count, @stride, @residue)
+                call TemporalTypedCausalCompositeReduceRuns(@state)
+                return 1
+            end
+            ++i
         end
         i = 0
         while @i < @parts
