@@ -86,7 +86,7 @@ public static class SourceCompiler
         bool processImage = true,
         bool enableModuleCalls = false,
         bool enableHostIO = false,
-        bool requireStatementTerminators = false)
+        bool requireStatementTerminators = true)
     {
         ValidateCompilationMode(processImage, enableModuleCalls, enableHostIO);
         return InInvariantContext(() =>
@@ -120,7 +120,7 @@ public static class SourceCompiler
     /// <param name="optimizeLookupReductions">Specialize closed record lookups with scalar nested comparisons and exact observable state.</param>
     /// <param name="optimizeEffectRegisters">Keep write-through frame copies through branches and loops, reloading after raw stores and calls.</param>
     /// <param name="requireStatementTerminators">Require semicolons after executable statements and inline returns.</param>
-    public static SourceCompilation Compile(string source, string? grammarJson = null, bool emitProcessEntryPoint = true, bool optimizeTailCalls = false, bool enableModuleCalls = false, bool enableHostIO = false, bool optimizeStackTransfers = false, bool optimizeFrameValues = false, bool optimizeFrameRegisters = false, bool optimizeLoopReductions = false, bool optimizeBlockReductions = false, bool optimizeNativeBlockReductions = false, bool optimizeRecordReductions = false, bool optimizeLookupReductions = false, bool optimizeEffectRegisters = false, bool requireStatementTerminators = false)
+    public static SourceCompilation Compile(string source, string? grammarJson = null, bool emitProcessEntryPoint = true, bool optimizeTailCalls = false, bool enableModuleCalls = false, bool enableHostIO = false, bool optimizeStackTransfers = false, bool optimizeFrameValues = false, bool optimizeFrameRegisters = false, bool optimizeLoopReductions = false, bool optimizeBlockReductions = false, bool optimizeNativeBlockReductions = false, bool optimizeRecordReductions = false, bool optimizeLookupReductions = false, bool optimizeEffectRegisters = false, bool requireStatementTerminators = true)
     {
         ValidateCompilationMode(emitProcessEntryPoint, enableModuleCalls, enableHostIO);
         return InInvariantContext(() =>
@@ -239,7 +239,7 @@ public static class SourceCompiler
 
     /// <summary>Parse and normalize declarations for the managed reference frontend.
     /// This is syntax-only, not executable admission or semantic validation.</summary>
-    internal static Module ParseReferenceDeclarations(string source, string? grammarJson = null, bool requireStatementTerminators = false) =>
+    internal static Module ParseReferenceDeclarations(string source, string? grammarJson = null, bool requireStatementTerminators = true) =>
         InInvariantContext(() => ParseModuleSyntax(source.ReplaceLineEndings("\n"),
             grammarJson?.ReplaceLineEndings("\n"), allowDesignations: true, requireStatementTerminators: requireStatementTerminators));
 

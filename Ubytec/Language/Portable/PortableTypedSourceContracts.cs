@@ -139,7 +139,7 @@ internal static class PortableTypedSourceContracts
                 imports.Add(new(alias, import.Groups[2].Value, import.Groups[3].Value,
                     new(Array.AsReadOnly(access), origins.AsReadOnly())));
                 declarations.AppendLine($"func {alias}({string.Join(", ", signature)}) -> {result}");
-                declarations.AppendLine("{\ntrap\n}");
+                declarations.AppendLine("{\ntrap;\n}");
                 continue;
             }
             var export = Regex.Match(line, $@"^\s*export\s+({Name})\s+as\s+({Name})\s*$");

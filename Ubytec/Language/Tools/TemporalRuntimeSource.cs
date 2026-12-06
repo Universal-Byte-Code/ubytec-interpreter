@@ -57,7 +57,7 @@ public static class TemporalRuntimeSource
             {
                 func TemporalTypedAffinePoweredFormNative(t_uint64 a,t_uint64 b,t_uint64 c,t_uint64 x,t_uint64 y) -> t_uint64
                 {
-                    return @a * @x + @b * @y + @c
+                    return @a * @x + @b * @y + @c;
                 }
             }
             """;

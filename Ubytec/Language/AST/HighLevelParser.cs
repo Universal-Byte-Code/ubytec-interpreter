@@ -21,7 +21,7 @@ public static partial class HighLevelParser
     /// <returns></returns>
     public static (Module module, ParseError[] errors) ParseModule(SyntaxToken[] tokens)
     {
-        return ParseModule(tokens, false);
+        return ParseModule(tokens, true);
     }
 
     public static (Module module, ParseError[] errors) ParseModule(SyntaxToken[] tokens, bool requireStatementTerminators)

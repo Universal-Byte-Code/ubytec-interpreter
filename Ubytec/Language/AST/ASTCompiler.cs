@@ -49,9 +49,9 @@ namespace Ubytec.Language.AST
         /// An array of <see cref="IOpCode"/> representing the parsed instructions,
         /// with block contexts correctly nested.
         /// </returns>
-        public static IOpCode[] Parse(SyntaxToken[] code) => Parse(code, null);
+        public static IOpCode[] Parse(SyntaxToken[] code) => Parse(code, null, requireStatementTerminators: true);
 
-        internal static IOpCode[] Parse(SyntaxToken[] code, Func<string, Guid>? nominalResolver, bool requireStatementTerminators = false, Action<SyntaxToken>? missingTerminator = null)
+        internal static IOpCode[] Parse(SyntaxToken[] code, Func<string, Guid>? nominalResolver, bool requireStatementTerminators = true, Action<SyntaxToken>? missingTerminator = null)
         {
             List<IOpCode> opCodes = [];
 
@@ -320,7 +320,7 @@ namespace Ubytec.Language.AST
         // Physical newlines delimit complete legacy instructions, not incomplete
         // expressions. Use exactly the same logical statements for parsing and
         // AST source attribution; never rewrite the tokens' physical coordinates.
-        private static IEnumerable<List<SyntaxToken>> ReadStatements(SyntaxToken[] code, bool requireStatementTerminators = false, Action<SyntaxToken>? missingTerminator = null)
+        private static IEnumerable<List<SyntaxToken>> ReadStatements(SyntaxToken[] code, bool requireStatementTerminators = true, Action<SyntaxToken>? missingTerminator = null)
         {
             int index = 0;
             while (index < code.Length)
@@ -330,7 +330,7 @@ namespace Ubytec.Language.AST
             }
         }
 
-        internal static List<SyntaxToken> ReadStatement(SyntaxToken[] code, ref int index, bool inlineReturn = false, bool requireStatementTerminators = false, Action<SyntaxToken>? missingTerminator = null)
+        internal static List<SyntaxToken> ReadStatement(SyntaxToken[] code, ref int index, bool inlineReturn = false, bool requireStatementTerminators = true, Action<SyntaxToken>? missingTerminator = null)
         {
             var statement = new List<SyntaxToken>();
             int depth = 0;
@@ -552,7 +552,7 @@ namespace Ubytec.Language.AST
 
         /// <summary>Builds an ordered tree without moving statements ahead of nested blocks.</summary>
         public static (SyntaxTree tree, List<CompileSyntaxError> errors) CompileSyntax(IOpCode[] opCodes, SyntaxToken[] tokens)
-            => CompileSyntax(opCodes, tokens, false);
+            => CompileSyntax(opCodes, tokens, true);
 
         internal static (SyntaxTree tree, List<CompileSyntaxError> errors) CompileSyntax(IOpCode[] opCodes, SyntaxToken[] tokens, bool requireStatementTerminators, bool singleStatement = false)
         {

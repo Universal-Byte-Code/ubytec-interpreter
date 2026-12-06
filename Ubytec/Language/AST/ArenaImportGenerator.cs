@@ -96,7 +96,7 @@ public static class ArenaImportGenerator
                 Load($"a{i}_arena"); Load($"a{i}_pointer"); body.AddRange(["call ArenaUnpin", "store ignored"]);
             }
             Load("status"); body.Add("return");
-            wrappers.Add($"func {name}({string.Join(',', parameters)}) -> t_int64 {{\nlocal {{ {string.Join(' ', locals)} }}\n{string.Join('\n', body)}\n}}\n");
+            wrappers.Add($"func {name}({string.Join(',', parameters)}) -> t_int64 {{\nlocal {{ {string.Join(' ', locals)} }}\n{string.Join('\n', body.Select(statement => statement + ";"))}\n}}\n");
         }
         string generated = marker + "\n" + string.Concat(wrappers) + "// END GENERATED ARENA IMPORTS\n";
         string composed = source.TrimEnd()[..^1] + (includeArenaLibrary ? arena + "\n" : "") + generated + "}\n";

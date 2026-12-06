@@ -82,7 +82,7 @@ def emit_wrappers(source):
         load('budget');load('resultcell');body += ['call '+alias,'store status']
         for i in reversed(loans):load(f'a{i}_arena');load(f'a{i}_pointer');body+=['call ArenaUnpin','store ignored']
         load('status');body+=['return']
-        out.append('func '+name+'('+','.join(params)+') -> t_int64 {\nlocal { '+' '.join(locals)+' }\n'+'\n'.join(body)+'\n}\n')
+        out.append('func '+name+'('+','.join(params)+') -> t_int64 {\nlocal { '+' '.join(locals)+' }\n'+'\n'.join(statement+';' for statement in body)+'\n}\n')
     if not out:raise ValueError('No supported imports found')
     return '// BEGIN GENERATED ARENA IMPORTS\n'+''.join(out)+'// END GENERATED ARENA IMPORTS\n'
 def generate(source,arena_library=None):

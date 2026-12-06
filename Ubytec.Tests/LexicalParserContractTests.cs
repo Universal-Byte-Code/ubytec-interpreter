@@ -134,7 +134,7 @@ module (name:"multiline", version:"0.1", author:"Ubytec")
 }
 """;
 
-        var module = SourceCompiler.CompileSemantic(source, processImage: false).Module;
+        var module = SourceCompiler.CompileSemantic(source, processImage: false, requireStatementTerminators: false).Module;
         Assert.Equal(new[] { "Add", "Main", "Inline" },
             module.Functions.Select(function => function.Name));
     }
@@ -212,5 +212,24 @@ func Bench() -> t_uint64
         Assert.Contains("push 42;", migrated);
         Assert.Contains("return;", migrated);
         Assert.Equal(migrated, SourceCompiler.MigrateStatementTerminators(migrated));
+    }
+
+    [Fact]
+    public void DefaultSemanticCompilationRequiresSemicolons()
+    {
+        const string source = """
+module (name:"strict-default",version:"0.1",author:"Ubytec")
+{
+    func Main() -> t_uint64
+    {
+        return 42
+    }
+}
+""";
+        var error = Assert.Throws<FormatException>(() =>
+            SourceCompiler.CompileSemantic(source, processImage: false));
+        Assert.Contains("Expected ';'", error.Message);
+        Assert.Single(SourceCompiler.CompileSemantic(source.Replace("return 42", "return 42;"),
+            processImage: false).Module.Functions);
     }
 }
