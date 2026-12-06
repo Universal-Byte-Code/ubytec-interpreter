@@ -4744,6 +4744,12 @@ public sealed partial class PortableSelfHostedTemporalTests
             Topology: new PortableTypedProcessTopology([new("Root", 0)], [], [medium])));
         byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
         var runtime = NativeRuntime.Value;
+        // Size verifier workspaces from the expanded executable, not the
+        // earlier short NOP-only fixture. Provenance uses at most two
+        // bindings per function here; the common bound covers both.
+        int maxCode = Math.Max(root.Code.Count, callee.Code.Count);
+        int flowCells = checked(69 * maxCode + 65);
+        int originCells = checked((maxCode + 2) * (65 + 2) + 2 * maxCode + 1);
         var buffers = new List<nint>();
         nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
         try
@@ -4752,10 +4758,10 @@ public sealed partial class PortableSelfHostedTemporalTests
                 functions = Alloc(19), topology = Alloc(5), header = Alloc(6), names = Alloc(2304),
                 locations = Alloc(3), grants = Alloc(1), authorities = Alloc(1), relations = Alloc(1),
                 designations = Alloc(1), table = Alloc(11), dynamicTable = Alloc(20), queue = Alloc(1),
-                sites = Alloc(32), pool = Alloc(512), scratch = Alloc(128), flow = Alloc(1024),
-                work = Alloc(4), origins = Alloc(1024), effects = Alloc(8), digest = Alloc(4),
+                sites = Alloc(32), pool = Alloc(512), scratch = Alloc(128), flow = Alloc(flowCells),
+                work = Alloc(4), origins = Alloc(originCells), effects = Alloc(8), digest = Alloc(4),
                 hashScratch = Alloc(352), receipt = Alloc(18), run = Alloc(11),
-                frames = Alloc(13), arena = Alloc(28), ledger = Alloc(18), operands = Alloc(1028), output = Alloc(3);
+                frames = Alloc(13), arena = Alloc(28), ledger = Alloc(18), operands = Alloc(1028);
             Marshal.Copy(bytes, 0, input, bytes.Length);
             Marshal.Copy(binding, 0, trusted, binding.Length);
             Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
@@ -4769,7 +4775,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Address(grants), "0", Address(authorities), "0", Address(relations), "0", Address(designations), "0",
                 Address(trusted), binding.Length.ToString(), Address(table), "11", Address(dynamicTable), "20",
                 Address(queue), "1", "1", "1", "1", Address(sites), "32", Address(pool), "512", "32",
-                Address(scratch), "128", Address(work), "4", Address(flow), "1024", Address(origins), "1024",
+                Address(scratch), "128", Address(work), "4", Address(flow), flowCells.ToString(), Address(origins), originCells.ToString(),
                 Address(effects), "8", Address(receipt), "18");
             long Prepare() => Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
                 "2", "4", "2", Address(frames), "13", Address(arena), "28", Address(ledger), "18", Address(operands), "1028");
