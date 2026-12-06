@@ -4883,15 +4883,16 @@ public sealed partial class PortableSelfHostedTemporalTests
                     int directEntry = Entry("MediumExecuteAffinePairVirtual");
                     int virtualMemoEntry = Entry("ScheduleMediumPagedVirtualMemo");
                     int publishEntry = Entry("ScheduleMediumPagedVirtualPublish");
+                    int optimizedEntry = Entry("ScheduleMediumPagedVirtualOptimized");
                     int fusedCatchEntry = Entry("MediumVirtualCausalCatchUpFused");
                     ulong[] virtualMemo = [.. virt, Addr(memo), 25UL];
                     ulong[] direct = [Addr(control), 20, 0, 128, Addr(window), 234];
                     ulong[] cached = [.. direct, Addr(memo), 17UL];
                     output("native-pair-memo,mode,sample,turns,windows,first_schedule_ns,mean_hot_schedule_ns,total_ns_per_window,hits,power_hits");
                     for (int sample = -1; sample < 5; sample++)
-                    for (int variant = 0; variant < 12; variant++)
+                    for (int variant = 0; variant < 13; variant++)
                     {
-                        int mode = (variant + sample + 1) % 12;
+                        int mode = (variant + sample + 1) % 13;
                         bool useMemo = mode is not (0 or 4);
                         bool usePower = mode is not (0 or 1 or 4);
                         ulong extent = usePower ? 25UL : 17UL;
@@ -4917,14 +4918,15 @@ public sealed partial class PortableSelfHostedTemporalTests
                                 9 => Native(publishEntry, virtualMemo),
                                 10 => Native(formEntry, cached),
                                 11 => Native(nativeFormEntry, cached),
+                                12 => Native(optimizedEntry, virtualMemo),
                                 _ => useMemo ? Native(mode == 3 ? fusedEntry : memoEntry, cached) : Native(directEntry, direct)
                             };
                             double scheduleNs = Ns(mark);
-                            Assert.Equal(mode == 9 ? 7UL : 6UL, status);
+                            Assert.Equal(mode is 9 or 12 ? 7UL : 6UL, status);
                             if (windows == 0) first = scheduleNs; else hot += scheduleNs;
                             ulong next = Read(control, 1);
                             Assert.True(next > current);
-                            if (mode == 9)
+                            if (mode is 9 or 12)
                                 Assert.Equal(next, Read(owner, 2));
                             else
                                 Assert.Equal(1UL, Native(mode == 8 ? fusedCatchEntry : virtualCatchEntry, virtualCatch));
@@ -4938,7 +4940,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                         ulong powerHits = usePower ? Read(memo, 24) : 0;
                         if (usePower) Assert.Equal(windows - 2, powerHits);
                         if (sample >= 0)
-                            output(FormattableString.Invariant($"native-pair-memo,{(mode == 11 ? "native-form" : mode == 10 ? "ubc-form" : mode == 9 ? "scheduler-publish" : mode == 8 ? "scheduler-fast-catch" : mode == 7 ? "direct-power" : mode == 6 ? "root-fused" : mode == 5 ? "scheduler-memo" : mode == 4 ? "scheduler" : mode == 3 ? "fused" : mode == 2 ? "powered" : useMemo ? "cached" : "uncached")},{sample},{turns},{windows},{first:F1},{hot / (windows - 1):F1},{total / windows:F1},{Read(memo, 16)},{powerHits}"));
+                            output(FormattableString.Invariant($"native-pair-memo,{(mode == 12 ? "scheduler-optimized" : mode == 11 ? "native-form" : mode == 10 ? "ubc-form" : mode == 9 ? "scheduler-publish" : mode == 8 ? "scheduler-fast-catch" : mode == 7 ? "direct-power" : mode == 6 ? "root-fused" : mode == 5 ? "scheduler-memo" : mode == 4 ? "scheduler" : mode == 3 ? "fused" : mode == 2 ? "powered" : useMemo ? "cached" : "uncached")},{sample},{turns},{windows},{first:F1},{hot / (windows - 1):F1},{total / windows:F1},{Read(memo, 16)},{powerHits}"));
                     }
                 }
 
@@ -5416,7 +5418,7 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(1L, Prepare());
             Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
             Assert.Equal(1L, Invoke("TemporalTypedMediumAffinePairMemoInit", Address(powerMemo), "25"));
-            long Scheduled(long budget, long suppliedFuel, nint? cache = null) => Invoke("TemporalTypedScheduleMediumPagedVirtualPublish",
+            long Scheduled(long budget, long suppliedFuel, nint? cache = null) => Invoke("TemporalTypedScheduleMediumPagedVirtualOptimized",
                 Address(run), suppliedFuel.ToString(), Address(state), "11", Address(scalarQueue), "12", "1",
                 Address(effect), "24", Address(descriptor), "234", Address(control), "20", budget.ToString(),
                 Address(causalOwner), "871", Address(causalArena), "4096", Address(cache ?? powerMemo), "25");

@@ -1060,3 +1060,24 @@ historical reads and promotion at descriptor capacity. Period
 discovery still runs only on a tail mismatch and is a bounded
 heuristic, not exhaustive compression. No performance claim until
 measured on representative workloads. CI pending.
+
+### Consolidated experimental virtual TJIT coordinator
+
+`TemporalTypedScheduleMediumPagedVirtualOptimized` combines run-local
+certificate/power memoization, specialized root-boundary admission,
+direct affine composition and deferred base-coefficient loads with
+checked in-memory causal publication. The 25-cell cache must be
+initialized for each immutable admitted run, including reprepare and
+restore. Status 7 indicates a pending virtual descriptor with causal
+catch-up completed; control remains in status 6 until the existing
+durable provider acknowledgement. Status 6 requires separate catch-up.
+Other statuses preserve the regional scheduler fallback contract.
+The prior entries remain differential references. This is opt-in and
+does not change guest opcodes, persistent framing or the default loader.
+
+The native arithmetic helper remains an experimental trusted-runtime
+build option: the matched UBC and x64 form variants in CI at
+`6ec5f6f7` had essentially equal hot latency. Do not require native
+specialization merely to apply a certified powered form.
+The new combined scheduler is measured independently with equal
+128-turn observation windows; no performance claim precedes its CI.
