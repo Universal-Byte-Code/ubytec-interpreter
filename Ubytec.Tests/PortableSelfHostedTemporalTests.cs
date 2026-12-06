@@ -4794,6 +4794,42 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Marshal.Copy(window, scalarRows, i * 39, 39);
                 scalarBits[i] = ReadStack();
             }
+            // VEM row reconstruction is compared with the independent
+            // scalar stream, including every interior instruction cut.
+            nint descriptor = Alloc(9), reconstructed = Alloc(39);
+            long[] geometry = [1, 3, 2, scalarRows[6], scalarRows[7], 2, period, turns, scalarRows[9] + 1];
+            Marshal.Copy(geometry, 0, descriptor, 9);
+            long ReadVem(long offset, nint dest, int extent) => Invoke("TemporalTypedMediumVemRead",
+                Address(descriptor), "9", offset.ToString(), Address(dest), extent.ToString());
+            Assert.Equal(1L, Invoke("TemporalTypedMediumVemValidate", Address(descriptor), "9"));
+            for (int i = 0; i < turns; i++)
+            {
+                Assert.Equal(1L, ReadVem(i, reconstructed, 39));
+                long[] row = new long[39];
+                Marshal.Copy(reconstructed, row, 0, 39);
+                Assert.Equal(scalarRows.Skip(i * 39).Take(39), row);
+            }
+            long[] saved = new long[39];
+            Marshal.Copy(reconstructed, saved, 0, 39);
+            Assert.Equal(0L, ReadVem(turns, reconstructed, 39));
+            Assert.Equal(0L, ReadVem(0, reconstructed, 38));
+            Assert.Equal(0L, ReadVem(0, descriptor, 39));
+            foreach (int field in new[] { 0, 1, 2, 3, 6, 7, 8 })
+            {
+                Marshal.WriteInt64(descriptor, field * 8, 0);
+                Assert.Equal(0L, ReadVem(0, reconstructed, 39));
+                Marshal.WriteInt64(descriptor, field * 8, geometry[field]);
+            }
+            Marshal.WriteInt64(descriptor, 8 * 8, turns - 1);
+            Assert.Equal(0L, ReadVem(0, reconstructed, 39));
+            Marshal.WriteInt64(descriptor, 8 * 8, geometry[8]);
+            Marshal.WriteInt64(descriptor, 1 * 8, -2);
+            Marshal.WriteInt64(descriptor, 2 * 8, -3);
+            Assert.Equal(0L, ReadVem(0, reconstructed, 39));
+            Marshal.Copy(geometry, 0, descriptor, 9);
+            long[] unchanged = new long[39];
+            Marshal.Copy(reconstructed, unchanged, 0, 39);
+            Assert.Equal(saved, unchanged);
             ulong x = ulong.MaxValue, y = 17;
             for (int i = 0; i < turns / period; i++)
                 (x, y) = (unchecked(33 * x + y), unchecked(y + 1));
