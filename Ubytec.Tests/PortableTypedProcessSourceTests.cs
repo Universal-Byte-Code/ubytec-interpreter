@@ -15,12 +15,12 @@ public sealed class PortableTypedProcessSourceTests
         {
             func Producer() -> t_uint64
             {
-                call send_B(73UL)
-                return 0UL
+                call send_B(73UL);
+                return 0UL;
             }
             func Consumer() -> t_uint64
             {
-                return receive_A()
+                return receive_A();
             }
         }
         """;
@@ -92,8 +92,8 @@ public sealed class PortableTypedProcessSourceTests
         bool verify)
     {
         var mode = verify ? PortableLiveCausalMode.Verify : PortableLiveCausalMode.Disabled;
-        var batch = PortableTypedProcessSource.Compile(Source.Replace("return receive_A()",
-            "t_uint64 received = receive_A()\n                return @received"));
+        var batch = PortableTypedProcessSource.Compile(Source.Replace("return receive_A();",
+            "t_uint64 received = receive_A();\n                return @received;"));
         var baseline = PortableTypedTemporal.RunProcessModule(batch.Image, fuel: fuel, parallel: parallel,
             causalMode: mode);
         using var expected = baseline.Snapshot;

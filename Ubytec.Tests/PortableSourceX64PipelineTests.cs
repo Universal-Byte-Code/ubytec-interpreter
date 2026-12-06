@@ -11,16 +11,16 @@ public class PortableSourceX64PipelineTests
         {
             func Helper() -> t_int64
             {
-                push 5
-                return
+                push 5;
+                return;
             }
 
             func Main() -> t_int64
             {
-                call Helper
-                push 37
-                add
-                return
+                call Helper;
+                push 37;
+                add;
+                return;
             }
         }
         """;
@@ -55,7 +55,7 @@ public class PortableSourceX64PipelineTests
     public void BitwiseOrSourceCompilesAndExecutesNatively(string expression, long expected)
     {
         string source = "module (name:\"scalar-or\",version:\"0.1\",author:\"Ubytec\")\n{\n" +
-            "func Main() -> t_int64\n{\nreturn " + expression + "\n}\n}";
+            "func Main() -> t_int64\n{\nreturn " + expression + ";\n}\n}";
         PortableSourceX64Result result = PortableSourceX64Pipeline.Compile(source);
         var binary = PortableBinaryCodec.Decode(result.ModuleBytes);
         var entry = Assert.IsType<PortableProcessEntrypointInfo>(PortableProcessEntrypoint.Read(binary));
@@ -83,8 +83,8 @@ public class PortableSourceX64PipelineTests
             {
                 func Helper() -> t_int64
                 {
-                    push 7
-                    return
+                    push 7;
+                    return;
                 }
             }
             """;
@@ -108,8 +108,8 @@ public class PortableSourceX64PipelineTests
             {
                 func Main(t_int64 value) -> t_int64
                 {
-                    load value
-                    return
+                    load value;
+                    return;
                 }
             }
             """;

@@ -58,7 +58,7 @@ module (name:"domain-typed-names", version:"0.1", author:"Ubytec")
 
     func Select(t_uint64&[M] arg0, t_uint64&[M]& arg1) -> t_uint64&[M]
     {
-        trap
+        trap;
     }
 }
 """;
@@ -82,14 +82,14 @@ module (name:"global-dispatch", version:"0.1", author:"Ubytec")
 {
     global func Flagged()
     {
-        return
+        return;
     }
 
     global
     {
         func Contextual()
         {
-            return
+            return;
         }
     }
 }
@@ -113,7 +113,7 @@ module (name:"multiline", version:"0.1", author:"Ubytec")
 {
     func Add(t_uint64 a, t_uint64 b) -> t_uint64
     {
-        return @a + @b
+        return @a + @b;
     }
 
     func Main() -> t_uint64
@@ -121,20 +121,20 @@ module (name:"multiline", version:"0.1", author:"Ubytec")
         t_uint64 value = Add(
             20, // a comment does not terminate an open call
 
-            22)
+            22);
         value = @value +
-            1
+            1;
         return (@value
-            + 2)
+            + 2);
     }
 
     func Inline() -> t_uint64 => Add(
         20,
-        22)
+        22);
 }
 """;
 
-        var module = SourceCompiler.CompileSemantic(source, processImage: false, requireStatementTerminators: false).Module;
+        var module = SourceCompiler.CompileSemantic(source, processImage: false).Module;
         Assert.Equal(new[] { "Add", "Main", "Inline" },
             module.Functions.Select(function => function.Name));
     }
@@ -204,7 +204,7 @@ module (name:"migration", version:"0.1", author:"Ubytec")
 func Bench() -> t_uint64
 {
     push 42
-    return
+    return;
 }
 """;
         string migrated = SourceCompiler.MigrateStatementTerminators(source);

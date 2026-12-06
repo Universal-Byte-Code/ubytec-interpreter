@@ -24,10 +24,10 @@ public class RepositoryUbcFormattingTests
     }
 
     [Fact]
-    public void RuntimeAndExamplesCanMigrateToStrictStatementSyntax()
+    public void RepositorySourcesAlreadyUseStrictStatementSyntax()
     {
         string root = FindRepositoryRoot();
-        string[] paths = new[] { "runtime", "examples" }
+        string[] paths = new[] { "runtime", "examples", "corpus", "prototypes" }
             .SelectMany(directory => Directory.EnumerateFiles(Path.Combine(root, directory),
                 "*.ubc", SearchOption.AllDirectories))
             .OrderBy(path => path, StringComparer.Ordinal).ToArray();
@@ -41,9 +41,8 @@ public class RepositoryUbcFormattingTests
                 string migrated = SourceCompiler.MigrateStatementTerminators(source);
                 if (migrated != SourceCompiler.MigrateStatementTerminators(migrated))
                     failures.Add(Path.GetRelativePath(root, path) + ": migration is not idempotent");
-                if (path.StartsWith(Path.Combine(root, "examples") + Path.DirectorySeparatorChar,
-                    StringComparison.Ordinal) && source.ReplaceLineEndings("\n") != migrated)
-                    failures.Add(Path.GetRelativePath(root, path) + ": example is not explicitly terminated");
+                if (source.ReplaceLineEndings("\n") != migrated)
+                    failures.Add(Path.GetRelativePath(root, path) + ": source is not explicitly terminated");
             }
             catch (Exception error)
             {

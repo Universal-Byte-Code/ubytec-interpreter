@@ -5,7 +5,7 @@ namespace Ubytec.Tests;
 
 public class ArenaImportGenerationTests
 {
-    private const string Module = "\nmodule (name:\"arena_tests\",version:\"0.1\",author:\"Ubytec\") {\nfunc Main() -> t_int64 {\npush 0\nreturn\n}\n}\n";
+    private const string Module = "\nmodule (name:\"arena_tests\",version:\"0.1\",author:\"Ubytec\") {\nfunc Main() -> t_int64 {\npush 0;\nreturn;\n}\n}\n";
 
     [Theory]
     [InlineData("pair")]
