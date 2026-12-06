@@ -62,3 +62,4 @@ typed-causal-periodic.ubc
 typed-causal-hierarchy.ubc
 typed-causal-active.ubc
 typed-causal-composite.ubc
+typed-causal-collective.ubc

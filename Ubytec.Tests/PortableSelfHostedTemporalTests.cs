@@ -8543,6 +8543,77 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalCollectiveGeneralCrtMatchesFiniteIntersectionsAndLargePeriods()
+    {
+        const int extent = 4096;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), state = Marshal.AllocHGlobal(410 * 8),
+            input = Marshal.AllocHGlobal(48 * 8), scratch = Marshal.AllocHGlobal(512 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausal" + name], args.AsSpan());
+            ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+            void Put(ulong first, ulong last, ulong value)
+            {
+                Marshal.WriteInt64(input, unchecked((long)first));
+                Marshal.WriteInt64(input, 8, unchecked((long)last));
+                Marshal.WriteInt64(input, 16, unchecked((long)value));
+            }
+            ulong Add(ulong first, ulong last, ulong value, ulong stride, ulong residue)
+            {
+                Put(first, last, value);
+                return Invoke("CompositeJoin", Addr(state), 410, Addr(arena), extent, Addr(input), 48, 1, stride, residue, Addr(scratch), 512);
+            }
+            ulong Proof(ulong first, ulong last, ulong value, ulong stride = 1, ulong residue = 0)
+            {
+                Put(first, last, value);
+                return Invoke("CollectiveProve", Addr(state), 8, Addr(input), 1, stride, residue, 0, 0, 1, 0, Addr(scratch));
+            }
+            void Check(ulong a, ulong ae, ulong sa, ulong b, ulong be, ulong sb)
+            {
+                var expected = new PortableFiniteProgression(a, ae, sa).Intersect(new PortableFiniteProgression(b, be, sb));
+                ulong result = Invoke("CollectiveIntersect", a, ae, sa, b, be, sb, Addr(scratch));
+                Assert.Equal(expected.HasValue ? 1UL : 0UL, result);
+                if (expected is { } hit)
+                {
+                    Assert.Equal(hit.First, Read(scratch, 0));
+                    Assert.Equal(hit.Last, Read(scratch, 1));
+                    Assert.Equal(hit.Step, Read(scratch, 2));
+                }
+            }
+            var random = new Random(19834);
+            for (int i = 0; i < 1024; i++)
+            {
+                ulong a = (ulong)random.Next(100), b = (ulong)random.Next(100);
+                ulong sa = (ulong)random.Next(1, 300), sb = (ulong)random.Next(1, 300);
+                Check(a, a + sa * (ulong)random.Next(0, 80), sa, b, b + sb * (ulong)random.Next(0, 80), sb);
+            }
+            Check(0, ulong.MaxValue, ulong.MaxValue, 0, ulong.MaxValue - 1, ulong.MaxValue - 1);
+            Check(0, ulong.MaxValue, 1, ulong.MaxValue, ulong.MaxValue, 1);
+            Check(1, ulong.MaxValue, ulong.MaxValue - 1, 2, ulong.MaxValue, ulong.MaxValue - 2);
+
+            Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), extent));
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            Assert.Equal(1UL, Add(0, ulong.MaxValue / 2, 8, 2, 0));
+            Assert.Equal(1UL, Add(0, ulong.MaxValue / 2, 9, 2, 1));
+            // An overlapping progression inflates the combined period
+            // above 64 without changing the exact covered union.
+            Assert.Equal(1UL, Add(0, ulong.MaxValue / 257, 10, 257, 0));
+            Assert.Equal(1UL, Proof(0, ulong.MaxValue, 7));
+            Assert.Equal(0UL, Proof(0, ulong.MaxValue, 9));
+            Assert.Equal(1UL, Proof(0, 100000, 7));
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            Assert.Equal(1UL, Add(0, 100, 8, 2, 0));
+            Assert.Equal(1UL, Add(0, 98, 9, 2, 1));
+            Assert.Equal(1UL, Proof(0, 198, 7));
+            Assert.Equal(0UL, Proof(0, 200, 7));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(state); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeCausalCompositeCollectiveProvesPeriodicCoverageBeforeSealing()
     {
         const int extent = 4096;

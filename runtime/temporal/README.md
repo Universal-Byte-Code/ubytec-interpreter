@@ -819,3 +819,20 @@ The regression covers the full UInt64 domain, incoming redundancy,
 single existing removal, a missing endpoint and unsupported periods.
 Also updates the previous packed-seal capacity fixture to keep two
 components after bounded rebase. CI pending.
+
+## SH-C2c4b: general finite CRT collective coverage
+
+The periodic positive certificate now falls back to general finite
+progression intersection using CRT. Modular Euclid coefficients and
+double-and-add multiplication avoid signed/unsigned wide arithmetic;
+a period wider than UInt64 collapses to a singleton when it intersects.
+An iterative inclusion-exclusion traversal uses one run per component
+group, exploiting internal disjointness. Each frame adds the hit count
+minus coverage by later groups, avoiding signed intermediate sums.
+The full UInt64 domain is split into two halves for exact cardinality.
+The 71-cell caller scratch and 4096 candidate budget bound the proof;
+exhaustion cannot authorize removal. The budget is per candidate proof,
+not the managed shared provisional-join budget. Unlike the managed
+solver this implementation recomputes intersections on traversal.
+Tests compare CRT against managed finite progressions and verify
+general coverage of large-period overlaps and endpoint gaps. CI pending.

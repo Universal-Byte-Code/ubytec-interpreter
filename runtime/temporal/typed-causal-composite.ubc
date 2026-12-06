@@ -584,6 +584,19 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
         return 1
     }
 
+    // Fast periodic certificate first, then general CRT if scratch
+    // is available. Both are positive-only proofs.
+    func TemporalTypedCausalCompositeCollectiveTry(t_uint64 state,t_uint64 excluded,t_uint64 target,t_uint64 targetCount,t_uint64 targetStride,t_uint64 targetResidue,t_uint64 extra,t_uint64 extraCount,t_uint64 extraStride,t_uint64 extraResidue,t_uint64 proofScratch) -> t_uint64
+    {
+        if TemporalTypedCausalCompositeCollective(@state, @excluded, @target, @targetCount, @targetStride, @targetResidue, @extra, @extraCount, @extraStride, @extraResidue)
+            return 1
+        end
+        if @proofScratch == 0
+            return 0
+        end
+        return TemporalTypedCausalCollectiveProve(@state, @excluded, @target, @targetCount, @targetStride, @targetResidue, @extra, @extraCount, @extraStride, @extraResidue, @proofScratch)
+    }
+
     // Same-lattice components fuse when their result fits sixteen runs.
     // Otherwise retain another component, rotating only when all eight
     // slots are occupied. Status 1 active, 2 rotated, 3 large fallback,
@@ -593,7 +606,7 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
         local
         {
             t_uint64 parts 0 t_uint64 i 0 t_uint64 slot 0 t_uint64 runs 0
-            t_uint64 activeStrips 0 t_uint64 needed 0 t_uint64 status 1 t_uint64 originalParts 0
+            t_uint64 activeStrips 0 t_uint64 needed 0 t_uint64 status 1 t_uint64 originalParts 0 t_uint64 proofScratch 0
         }
         if !TemporalTypedCausalCompositeValid(@state, @stateExtent, @arena, @extent) || !TemporalTypedCausalActiveLattice(@strips, @stripExtent, @count, @stride, @residue) || !TemporalTypedJournalDisjoint(@state, @stateExtent, @strips, @stripExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @strips, @stripExtent)
             return 0
@@ -677,13 +690,16 @@ module (name:"temporal_typed_causal_composite",version:"0.1",author:"Ubytec")
         // necessary seal. First try to discard incoming; then remove
         // at most one existing component using the provisional union.
         if @parts == 8
-            if TemporalTypedCausalCompositeCollective(@state, 8, @strips, @count, @stride, @residue, 0, 0, 1, 0)
+            if @scratchExtent >= 71 && TemporalTypedCausalCompositeScratch(@state, @stateExtent, @arena, @extent, @scratch, @scratchExtent) && TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @strips, @stripExtent)
+                proofScratch = @scratch
+            end
+            if TemporalTypedCausalCompositeCollectiveTry(@state, 8, @strips, @count, @stride, @residue, 0, 0, 1, 0, @proofScratch)
                 return 1
             end
             i = 0
             while @i < @parts
                 slot = TemporalTypedCausalCompositeSlot(@state, @i)
-                if TemporalTypedCausalCompositeCollective(@state, @i, TemporalCellAddress(@slot, 3), TemporalCellGet(@slot, 0), TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2), @strips, @count, @stride, @residue)
+                if TemporalTypedCausalCompositeCollectiveTry(@state, @i, TemporalCellAddress(@slot, 3), TemporalCellGet(@slot, 0), TemporalCellGet(@slot, 1), TemporalCellGet(@slot, 2), @strips, @count, @stride, @residue, @proofScratch)
                     call TemporalTypedCausalCompositeRemove(@state, @i, @parts)
                     --parts
                     call TemporalTypedCausalCompositeReplace(TemporalTypedCausalCompositeSlot(@state, @parts), @strips, @count, @stride, @residue)
