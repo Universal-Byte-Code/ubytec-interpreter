@@ -86,7 +86,12 @@ jobs:
         env:
           UBYTEC_NATIVE_HISTORY_BENCH: '1'
         run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableSelfHostedCausalHistoryBenchmarkTests.FiveNativeHistoryProfiles --logger "console;verbosity=detailed" --logger "trx;LogFileName=native-history.trx" --results-directory artifacts/native-history
+      - name: Finite programs on managed temporal reference
+        env:
+          UBYTEC_PROGRAM_BENCH: '1'
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableSelfHostedTemporalTests.FiniteManagedProgramComparison --logger "console;verbosity=detailed" --logger "trx;LogFileName=finite-managed-program.trx" --results-directory artifacts/programs
       - name: Finite program suite across Ubytec runtimes
+        if: success() || failure()
         env:
           UBYTEC_PROGRAM_BENCH: '1'
         run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableSelfHostedTemporalTests.FiniteGcdProgramComparison --logger "console;verbosity=detailed" --logger "trx;LogFileName=finite-program.trx" --results-directory artifacts/programs

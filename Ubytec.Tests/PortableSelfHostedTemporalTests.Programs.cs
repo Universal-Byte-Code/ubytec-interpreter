@@ -14,9 +14,12 @@ public sealed partial class PortableSelfHostedTemporalTests
     public void FiniteGcdProgramComparison() => FiniteProgramComparison(paged: false);
 
     [Fact]
+    public void FiniteManagedProgramComparison() => FiniteProgramComparison(paged: false, managedOnly: true);
+
+    [Fact]
     public void FinitePagedProgramComparison() => FiniteProgramComparison(paged: true);
 
-    private static void FiniteProgramComparison(bool paged)
+    private static void FiniteProgramComparison(bool paged, bool managedOnly = false)
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PROGRAM_BENCH") != "1") return;
         Console.WriteLine("finite-program,backend,pairs,sample,prepare_ns,execute_ns,events,managed_allocated_bytes,native_reserved_bytes,checksum");
@@ -74,6 +77,32 @@ public sealed partial class PortableSelfHostedTemporalTests
                 _ => pairs * 512 + 1024
             };
             int eventCapacity = fuel + 128;
+            int entry = batch.Entries[0];
+            if (managedOnly)
+            {
+                for (int sample = -2; sample < 7; sample++)
+                {
+                    long before = GC.GetTotalAllocatedBytes(precise: true);
+                    long start = Stopwatch.GetTimestamp();
+                    var managed = PortableTypedTemporal.Run(plan.Functions, [entry], fuel: fuel,
+                        maxDepth: 2, maxStack: 64, causalMode: PortableLiveCausalMode.Adaptive,
+                        regionalScalarPublication: true, regionalCertificates: true,
+                        regionalAffine: true, regionalAffineCycles: true, regionalAffinePairs: true);
+                    double elapsed = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+                    long allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+                    using var snapshot = managed.Snapshot;
+                    var result = Assert.Single(managed.Results);
+                    Assert.Null(result.Fault);
+                    Assert.Equal(expected, unchecked((ulong)result.Value!.Value.Bits));
+                    if (sample >= 0)
+                        Console.WriteLine(FormattableString.Invariant($"program-suite,ubytec-dotnet-temporal,{workload},{pairs},{sample},,{elapsed:F0},{managed.Events.Count},{allocated},,{expected}"));
+                }
+                continue;
+            }
+            int siteCells = 2 + plan.Functions.Count + plan.Functions.Sum(f => f.Code.Count);
+            int flowCells = plan.Functions.Max(f => f.Code.Count * 69 + 65);
+            int originCells = plan.Functions.Max(f => (f.Code.Count + 2) * (65 + f.Bindings.Count) + f.Code.Count * 2 + 1);
+            int poolCells = 4096;
             var runtime = NativeRuntime.Value;
             var buffers = new List<nint>();
             long reserved = 0;
@@ -90,8 +119,8 @@ public sealed partial class PortableSelfHostedTemporalTests
                     functions = Alloc(128), topology = Alloc(16), header = Alloc(6), names = Alloc(2304),
                     locations = Alloc(32), grants = Alloc(1), authorities = Alloc(1), relations = Alloc(1),
                     designations = Alloc(1), table = Alloc(11), dynamicTable = Alloc(20), queue = Alloc(1),
-                    sites = Alloc(512), pool = Alloc(512), layers = Alloc(128), work = Alloc(16),
-                    flow = Alloc(32768), origins = Alloc(65536), effects = Alloc(128),
+                    sites = Alloc(siteCells), pool = Alloc(poolCells), layers = Alloc(128), work = Alloc(16),
+                    flow = Alloc(flowCells), origins = Alloc(originCells), effects = Alloc(128),
                     digest = Alloc(4), hashScratch = Alloc(352), receipt = Alloc(18), run = Alloc(11),
                     frames = Alloc(13), arena = Alloc(4 + 16 * 6), loans = Alloc(18), operands = Alloc(1028),
                     states = Alloc(11), scalarQueue = Alloc(12), effect = Alloc(24),
@@ -108,19 +137,41 @@ public sealed partial class PortableSelfHostedTemporalTests
                     Addr(types), 256, Addr(functions), 128, Addr(topology), 16, Addr(header), Addr(names), 2304,
                     Addr(locations), 32, Addr(grants), 0, Addr(authorities), 0, Addr(relations), 0,
                     Addr(designations), 0, Addr(trusted), (ulong)binding.Length, Addr(table), 11,
-                    Addr(dynamicTable), 20, Addr(queue), 1, 1, 1, 1, Addr(sites), 512, Addr(pool), 512, 32,
-                    Addr(layers), 128, Addr(work), 16, Addr(flow), 32768, Addr(origins), 65536,
+                    Addr(dynamicTable), 20, Addr(queue), 1, 1, 1, 1, Addr(sites), (ulong)siteCells, Addr(pool), (ulong)poolCells, 256,
+                    Addr(layers), 128, Addr(work), 16, Addr(flow), (ulong)flowCells, Addr(origins), (ulong)originCells,
                     Addr(effects), 128, Addr(receipt), 18];
                 ulong[] prepare = [Addr(receipt), 18, Addr(run), 11, 2, 16, 2,
                     Addr(frames), 13, Addr(arena), 100, Addr(loans), 18, Addr(operands), 1028];
                 ulong[] schedule = [Addr(run), (ulong)fuel, Addr(states), 11, Addr(scalarQueue), 12, 1,
                     Addr(effect), 24, Addr(events), (ulong)(39 * eventCapacity)];
                 double Ns(long start) => Stopwatch.GetElapsedTime(start).TotalNanoseconds;
-                int entry = batch.Entries[0];
+                void Admit()
+                {
+                    if (runtime.Image.Invoke(admitEntry, admit.AsSpan()) == 1) return;
+                    ulong Probe(string name, params ulong[] args) =>
+                        runtime.Image.Invoke(runtime.AuthorityEntries[name], args.AsSpan());
+                    void Check(string name, ulong actual) =>
+                        Assert.True(actual == 1, $"{workload}/{pairs}: admission stage {name} returned {actual}");
+                    Check("SHA256", Probe("Sha256", Addr(input), (ulong)bytes.Length, Addr(hashScratch), 352));
+                    Check("digest", Probe("ShaMatches", Addr(hashScratch), Addr(digest)));
+                    ulong[] readArgs = [.. admit.AsSpan(0, 2).ToArray(), .. admit.AsSpan(5, 30).ToArray()];
+                    Check("wire", Probe("TemporalTypedReadMediumBatchCore", readArgs));
+                    Check("sites", Probe("TemporalTypedBuildSites", Addr(input), (ulong)bytes.Length,
+                        Addr(types), Addr(functions), Addr(sites), (ulong)siteCells));
+                    Check("relations", Probe("TemporalTypedVerifyMediumRelations", Addr(input), (ulong)bytes.Length,
+                        Addr(types), Addr(functions), Addr(sites), Addr(topology), Addr(relations), Addr(work), 16,
+                        Addr(table), Addr(dynamicTable), 0));
+                    Check("intern", Probe("TemporalTypedInternInit", Addr(pool), (ulong)poolCells, 256,
+                        Addr(input), (ulong)bytes.Length, Addr(types), Addr(layers), 128));
+                    Check("effects", Probe("TemporalTypedInferMediumEffects", Addr(input), (ulong)bytes.Length,
+                        Addr(types), Addr(functions), Addr(sites), Addr(flow), (ulong)flowCells,
+                        Addr(origins), (ulong)originCells, Addr(effects), 128, Addr(pool)));
+                    throw new InvalidOperationException($"{workload}/{pairs}: all admission probes passed, but no receipt issued");
+                }
                 if (paged)
                 {
                     // Establish exact materialized history before the timed runs.
-                    Assert.Equal(1UL, runtime.Image.Invoke(admitEntry, admit.AsSpan()));
+                    Admit();
                     Assert.Equal(1UL, runtime.Image.Invoke(prepareEntry, prepare.AsSpan()));
                     ulong baselineCount = runtime.Image.Invoke(scheduleEntry, schedule.AsSpan());
                     Assert.InRange(baselineCount, 1UL, (ulong)eventCapacity);
@@ -184,7 +235,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                         descriptors.Clear();
                         long before = GC.GetTotalAllocatedBytes(precise: true);
                         long start = Stopwatch.GetTimestamp();
-                        Assert.Equal(1UL, Call(admitEntry, admit));
+                        Admit();
                         Assert.Equal(1UL, Call(prepareEntry, prepare));
                         Assert.Equal(1UL, Call(init, controlArgs));
                         Assert.Equal(1UL, Call(causalInit, causalArgs));
@@ -266,13 +317,9 @@ public sealed partial class PortableSelfHostedTemporalTests
                     continue;
                 }
                 for (int sample = -2; sample < 7; sample++)
-                for (int variant = 0; variant < 2; variant++)
                 {
-                    bool native = (variant + sample + 2) % 2 == 0;
-                    if (native)
-                    {
                         long start = Stopwatch.GetTimestamp();
-                        Assert.Equal(1UL, runtime.Image.Invoke(admitEntry, admit.AsSpan()));
+                        Admit();
                         Assert.Equal(1UL, runtime.Image.Invoke(prepareEntry, prepare.AsSpan()));
                         double preparation = Ns(start);
                         start = Stopwatch.GetTimestamp();
@@ -288,28 +335,6 @@ public sealed partial class PortableSelfHostedTemporalTests
                                 Console.WriteLine(FormattableString.Invariant($"finite-program,ubytec-self-hosted-materialized,{pairs},{sample},{preparation:F0},{execution:F0},{count},,{reserved},{expected}"));
                             Console.WriteLine(FormattableString.Invariant($"program-suite,ubytec-self-hosted-materialized,{workload},{pairs},{sample},{preparation:F0},{execution:F0},{count},,{reserved},{expected}"));
                         }
-                    }
-                    else
-                    {
-                        long before = GC.GetTotalAllocatedBytes(precise: true);
-                        long start = Stopwatch.GetTimestamp();
-                        var managed = PortableTypedTemporal.Run(plan.Functions, [entry], fuel: fuel,
-                            maxDepth: 2, maxStack: 64, causalMode: PortableLiveCausalMode.Adaptive,
-                            regionalScalarPublication: true, regionalCertificates: true,
-                            regionalAffine: true, regionalAffineCycles: true, regionalAffinePairs: true);
-                        double elapsed = Ns(start);
-                        long allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
-                        using var snapshot = managed.Snapshot;
-                        var result = Assert.Single(managed.Results);
-                        Assert.Null(result.Fault);
-                        Assert.Equal(expected, unchecked((ulong)result.Value!.Value.Bits));
-                        if (sample >= 0)
-                        {
-                            if (workload == "gcd-program")
-                                Console.WriteLine(FormattableString.Invariant($"finite-program,ubytec-dotnet-temporal,{pairs},{sample},,{elapsed:F0},{managed.Events.Count},{allocated},,{expected}"));
-                            Console.WriteLine(FormattableString.Invariant($"program-suite,ubytec-dotnet-temporal,{workload},{pairs},{sample},,{elapsed:F0},{managed.Events.Count},{allocated},,{expected}"));
-                        }
-                    }
                 }
             }
             finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
