@@ -4624,6 +4624,87 @@ public sealed partial class PortableSelfHostedTemporalTests
         finally { Marshal.FreeHGlobal(output); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NativeAffinePairCompilerMatchesManagedCertificate(bool nonlinear)
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        PortableTypedInstruction Push(ulong value) => new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: value);
+        PortableTypedInstruction Scalar(byte opcode) => new(PortableTypedOperation.Scalar, Opcode: opcode);
+        PortableTypedInstruction Stack(byte opcode) => new(PortableTypedOperation.Stack, Opcode: opcode);
+        var root = new PortableTypedFunction([], 0, integer,
+            nonlinear
+                ? [Push(ulong.MaxValue), Push(17), Scalar(0x22), Stack(0x13), new(PortableTypedOperation.Jump, 2)]
+                : [Push(ulong.MaxValue), Push(17), Stack(0x14), Push(33),
+                   Scalar(0x22), Stack(0x16), Scalar(0x20), Stack(0x14), Scalar(0x25), new(PortableTypedOperation.Jump, 2)]);
+        var medium = new PortableTypedProcessMedium("M", [new("Value", 73)], []);
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(-1, [root],
+            Topology: new PortableTypedProcessTopology([new("Root", 0)], [], [medium])));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(64),
+                functions = Alloc(19), topology = Alloc(5), header = Alloc(6), names = Alloc(2304),
+                locations = Alloc(3), grants = Alloc(1), authorities = Alloc(1), relations = Alloc(1),
+                designations = Alloc(1), table = Alloc(11), dynamicTable = Alloc(20), queue = Alloc(1),
+                sites = Alloc(32), pool = Alloc(512), scratch = Alloc(128), flow = Alloc(1024),
+                work = Alloc(4), origins = Alloc(1024), effects = Alloc(8), digest = Alloc(4),
+                hashScratch = Alloc(352), receipt = Alloc(18);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
+            long Invoke(string name, params string[] args)
+            {
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
+            }
+            long Admit() => Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
+                Address(hashScratch), "352", Address(types), "64", Address(functions), "19",
+                Address(topology), "5", Address(header), Address(names), "2304", Address(locations), "3",
+                Address(grants), "0", Address(authorities), "0", Address(relations), "0", Address(designations), "0",
+                Address(trusted), binding.Length.ToString(), Address(table), "11", Address(dynamicTable), "20",
+                Address(queue), "1", "1", "1", "1", Address(sites), "32", Address(pool), "512", "32",
+                Address(scratch), "128", Address(work), "4", Address(flow), "1024", Address(origins), "1024",
+                Address(effects), "8", Address(receipt), "18");
+            Assert.Equal(1L, Admit());
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+            nint forms = Alloc(195);
+            int entry = runtime.AuthorityEntries["TemporalTypedAffinePairCompile"];
+            ulong key = runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedInternScalar"],
+                new ulong[] { Addr(pool), 10, 0 }.AsSpan());
+            Assert.NotEqual(0UL, key);
+            ulong[] args = [Addr(input), (ulong)bytes.Length, Addr(functions), Addr(sites),
+                Addr(pool), 0, 2, key, 2, Addr(forms), 195];
+            ulong Compile() => runtime.Image.Invoke(entry, args.AsSpan());
+            var plan = new PortableTypedRegionPlan(root, new PortableTypedLexicalTopology(root));
+            bool managed = plan.TryCompileAffinePairCycle(2, out var cycle);
+            Assert.Equal(!nonlinear, managed);
+            ulong period = Compile();
+            if (nonlinear)
+            {
+                Assert.Equal(0UL, period);
+                return;
+            }
+            Assert.Equal((ulong)cycle.Period, period);
+            var transform = new PortableAffinePair(new(Read(forms, 1), Read(forms, 66), Read(forms, 131)),
+                new(Read(forms, 2), Read(forms, 67), Read(forms, 132)));
+            Assert.Equal(cycle.Transform, transform);
+            Assert.Equal(new PortableAffinePair(new(33, 1, 0), new(0, 1, 1)), transform);
+            args[8] = 63; Assert.Equal(period, Compile());
+            args[8] = 64; Assert.Equal(0UL, Compile()); // transient PUSH/OVER overflow
+            args[8] = 1; Assert.Equal(0UL, Compile());
+            args[8] = 2; args[6] = 3; Assert.Equal(0UL, Compile()); // wrong back edge
+            args[6] = 2; args[10] = 194; Assert.Equal(0UL, Compile());
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     [Fact]
     public void NativeCertifiedAffineCycleMatchesScalarJournalAtFuelAndWindowCuts()
     {

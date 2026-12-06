@@ -1152,6 +1152,145 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // R6c value algebra only. The six coefficients are the two
     // affine forms (a,b,c; d,e,f). Both outputs use the old inputs.
     // No scheduler or authority admission is implied by this kernel.
+    // R6c static compiler over a two-cell public suffix. Caller owns
+    // immutable admitted code and 195 disjoint scratch cells. The three
+    // 65-cell columns use the same one-based stack convention as flow.
+    // Return period (including back edge), or zero. Scratch is not a
+    // receipt; no guest state is read or written. On success forms are
+    // (column X[1], Y[1], C[1]) and (X[2], Y[2], C[2]).
+    func TemporalTypedAffinePairCompile(t_uint64 bytes,t_uint64 length,t_uint64 functions,t_uint64 sites,t_uint64 pool,t_uint64 fn,t_uint64 pc,t_uint64 key,t_uint64 liveHeight,t_uint64 scratch,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 row 0 t_uint64 path 0 t_uint64 offset 0 t_uint64 op 0
+            t_uint64 xs 0 t_uint64 ys 0 t_uint64 cs 0 t_uint64 height 3
+            t_uint64 i 0 t_uint64 next 0 t_uint64 arithmetic 0 t_uint64 primitive 0
+            t_uint64 a 0 t_uint64 b 0 t_uint64 c 0 t_uint64 d 0 t_uint64 e 0 t_uint64 f 0
+            t_uint64 literal 0 t_uint64 maxHeight 0
+        }
+        if @extent != 195 || !TemporalTypedVectorExtent(@scratch, @extent) || @liveHeight < 2 || @liveHeight > 64 || @fn >= TemporalCellGet(@functions, 0)
+            return 0
+        end
+        primitive = TemporalTypedFlowPrimitive(@pool, @key)
+        if @primitive != 10 && @primitive != 11
+            return 0
+        end
+        row = TemporalTypedFunctionRow(@functions, @fn)
+        if @pc >= TemporalCellGet(@row, 4)
+            return 0
+        end
+        path = TemporalTypedScopePath(@bytes, @row, @pc)
+        if @path == 0 || TemporalAuthorityReadByte(@bytes, @path) != 0
+            return 0
+        end
+        xs = @scratch
+        ys = TemporalCellAddress(@scratch, 65)
+        cs = TemporalCellAddress(@scratch, 130)
+        maxHeight = 67 - @liveHeight
+        call TemporalCellSet(@xs, 1, 1)
+        call TemporalCellSet(@xs, 2, 0)
+        call TemporalCellSet(@ys, 1, 0)
+        call TemporalCellSet(@ys, 2, 1)
+        call TemporalCellSet(@cs, 1, 0)
+        call TemporalCellSet(@cs, 2, 0)
+        while @i < 256 && @pc + @i < TemporalCellGet(@row, 4)
+            offset = TemporalTypedSite(@functions, @sites, @fn, @pc + @i)
+            if @offset == 0 || TemporalAuthorityReadByte(@bytes, @path + @i) != 0
+                return 0
+            end
+            op = TemporalTypedIdentity(@bytes, @length, @offset, 20)
+            if @op == 262
+                if @i < 2 || @height != 3 || @arithmetic == 0 || @length - @offset < 11 || TemporalReadU32(@bytes, @offset + 3) != @pc || TemporalReadU32(@bytes, @offset + 7) != 4294967295
+                    return 0
+                end
+                return @i + 1
+            end
+            if @op == 17
+                if @height >= @maxHeight || @length - @offset < 13 || TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, @offset + 1)) != @key
+                    return 0
+                end
+                push @bytes + @offset + 5
+                load t_uint64
+                store literal
+                call TemporalCellSet(@xs, @height, 0)
+                call TemporalCellSet(@ys, @height, 0)
+                call TemporalCellSet(@cs, @height, @literal)
+                ++height
+            else
+                if @op == 18 || @op == 19 || @op == 20 || @op == 22 || @op == 23
+                    next = TemporalTypedFlowStack(@xs, @height, 0, @op, 0)
+                    if @next == 0 || @next > @maxHeight
+                        return 0
+                    end
+                    call TemporalTypedFlowStack(@ys, @height, 0, @op, 0)
+                    drop 0
+                    call TemporalTypedFlowStack(@cs, @height, 0, @op, 0)
+                    drop 0
+                    height = @next
+                else
+                    if @op == 37 || @op == 38 || @op == 39 || @op == 51
+                        if @height < 2
+                            return 0
+                        end
+                        a = TemporalCellGet(@xs, @height - 1)
+                        b = TemporalCellGet(@ys, @height - 1)
+                        c = TemporalCellGet(@cs, @height - 1)
+                        if @op == 39 || @op == 51
+                            a = TemporalUnary(39, @a)
+                            b = TemporalUnary(39, @b)
+                        end
+                        c = TemporalUnary(@op, @c)
+                        call TemporalCellSet(@xs, @height - 1, @a)
+                        call TemporalCellSet(@ys, @height - 1, @b)
+                        call TemporalCellSet(@cs, @height - 1, @c)
+                        ++arithmetic
+                    else
+                        if @op >= 32 && @op <= 34
+                            if @height < 3
+                                return 0
+                            end
+                            a = TemporalCellGet(@xs, @height - 2)
+                            b = TemporalCellGet(@ys, @height - 2)
+                            c = TemporalCellGet(@cs, @height - 2)
+                            d = TemporalCellGet(@xs, @height - 1)
+                            e = TemporalCellGet(@ys, @height - 1)
+                            f = TemporalCellGet(@cs, @height - 1)
+                            if @op == 34
+                                if @a == 0 && @b == 0
+                                    a = @c * @d
+                                    b = @c * @e
+                                    c = @c * @f
+                                else
+                                    if @d != 0 || @e != 0
+                                        return 0
+                                    end
+                                    a = @a * @f
+                                    b = @b * @f
+                                    c = @c * @f
+                                end
+                            else
+                                a = TemporalBinary(@op, @a, @d)
+                                b = TemporalBinary(@op, @b, @e)
+                                c = TemporalBinary(@op, @c, @f)
+                            end
+                            --height
+                            call TemporalCellSet(@xs, @height - 1, @a)
+                            call TemporalCellSet(@ys, @height - 1, @b)
+                            call TemporalCellSet(@cs, @height - 1, @c)
+                            ++arithmetic
+                        else
+                            if @op != 1
+                                return 0
+                            end
+                        end
+                    end
+                end
+            end
+            ++i
+        end
+        return 0
+    }
+
     func TemporalTypedAffinePairPowerApply(t_uint64 a,t_uint64 b,t_uint64 c,t_uint64 d,t_uint64 e,t_uint64 f,t_uint64 x,t_uint64 y,t_uint64 repetitions,t_uint64 output,t_uint64 extent) -> t_uint64
     {
         local
