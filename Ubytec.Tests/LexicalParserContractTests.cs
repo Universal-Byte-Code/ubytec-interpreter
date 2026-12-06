@@ -196,4 +196,21 @@ module (name:"migration", version:"0.1", author:"Ubytec")
             SourceCompiler.CompileSemantic(migrated, processImage: false,
                 requireStatementTerminators: true).Module.Functions.Select(f => f.Name));
     }
+
+    [Fact]
+    public void MigratesCallableFragmentWithoutAddingModuleWrapper()
+    {
+        const string source = """
+func Bench() -> t_uint64
+{
+    push 42
+    return
+}
+""";
+        string migrated = SourceCompiler.MigrateStatementTerminators(source);
+        Assert.StartsWith("func Bench()", migrated);
+        Assert.Contains("push 42;", migrated);
+        Assert.Contains("return;", migrated);
+        Assert.Equal(migrated, SourceCompiler.MigrateStatementTerminators(migrated));
+    }
 }

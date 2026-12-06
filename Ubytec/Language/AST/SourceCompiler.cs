@@ -167,9 +167,16 @@ public static class SourceCompiler
             // preamble verbatim and mask its lines for the common parser.
             string declarations = MaskMigrationContractPreamble(normalized);
             var tokens = LexicalAnalyst.TokenizeWithGrammar(declarations, grammarJson);
+            var first = tokens.FirstOrDefault(token => !string.IsNullOrWhiteSpace(token.Source) &&
+                !token.Scopes.DataSource.Any(scope => scope.StartsWith("comment.", StringComparison.Ordinal)));
+            bool fragment = first?.Source is "func" or "action";
+            const string fragmentPrefix = "module (name:\"migration_fragment\",version:\"0.1\",author:\"Ubytec\")\n{\n";
+            if (fragment)
+                tokens = LexicalAnalyst.TokenizeWithGrammar(fragmentPrefix + declarations + "\n}", grammarJson);
+            int lineOffset = fragment ? 2 : 0;
             var positions = new HashSet<(int Line, int Column)>();
             var (_, errors) = HighLevelParser.ParseForTerminatorMigration([.. tokens],
-                token => positions.Add((token.Line, token.EndColumn)));
+                token => positions.Add((token.Line - lineOffset, token.EndColumn)));
             if (errors.Length != 0)
                 throw new FormatException("Cannot migrate source with existing parse errors: " +
                     string.Join("; ", errors.Select(e => e.Message)));
@@ -178,6 +185,7 @@ public static class SourceCompiler
                 lines[position.Line] = lines[position.Line].Insert(position.Column, ";");
             string migrated = string.Join("\n", lines);
             string strictDeclarations = MaskMigrationContractPreamble(migrated);
+            if (fragment) strictDeclarations = fragmentPrefix + strictDeclarations + "\n}";
             var strictTokens = LexicalAnalyst.TokenizeWithGrammar(strictDeclarations, grammarJson);
             var (_, strictErrors) = HighLevelParser.ParseModule([.. strictTokens], true);
             if (strictErrors.Length != 0)

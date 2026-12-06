@@ -25,7 +25,8 @@ public static class UbcFormatter
         var frames = new Stack<Frame>();
         var formatted = new List<string>(lines.Count);
 
-        foreach (string line in lines)
+        int continuationIndent = 0;
+        foreach (var (line, continuation) in lines)
         {
             if (line.Length == 0)
             {
@@ -34,6 +35,13 @@ public static class UbcFormatter
                 continue;
             }
 
+            if (continuation)
+            {
+                AppendIndented(formatted, continuationIndent, line);
+                continue;
+            }
+
+            continuationIndent = frames.Count + 1;
             string keyword = FirstToken(line);
             if (line == "}")
             {
@@ -92,21 +100,23 @@ public static class UbcFormatter
         return formatted.Count == 0 ? string.Empty : string.Join('\n', formatted) + "\n";
     }
 
-    private static List<string> SplitStructuralLines(string source)
+    private static List<(string Text, bool Continuation)> SplitStructuralLines(string source)
     {
         source = source.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
-        var result = new List<string>();
+        var result = new List<(string Text, bool Continuation)>();
         bool inBlockComment = false;
+        int groupingDepth = 0;
 
         foreach (string rawLine in source.Split('\n'))
         {
             string line = rawLine.Trim();
             if (line.Length == 0)
             {
-                result.Add(string.Empty);
+                result.Add((string.Empty, groupingDepth > 0));
                 continue;
             }
 
+            bool continuation = groupingDepth > 0;
             var buffer = new System.Text.StringBuilder();
             bool inDoubleQuotedString = false;
             bool inSingleQuotedString = false;
@@ -117,7 +127,8 @@ public static class UbcFormatter
                 string segment = buffer.ToString().Trim();
                 buffer.Clear();
                 if (segment.Length != 0)
-                    result.Add(segment);
+                    result.Add((segment, continuation));
+                continuation = groupingDepth > 0;
             }
 
             for (int i = 0; i < line.Length; i++)
@@ -186,10 +197,12 @@ public static class UbcFormatter
                 if (current is '{' or '}')
                 {
                     Flush();
-                    result.Add(current.ToString());
+                    result.Add((current.ToString(), false));
                     continue;
                 }
 
+                if (current is '(' or '[') groupingDepth++;
+                else if (current is ')' or ']') groupingDepth = Math.Max(0, groupingDepth - 1);
                 buffer.Append(current);
             }
 
