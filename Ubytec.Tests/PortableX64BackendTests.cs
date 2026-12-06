@@ -502,6 +502,30 @@ public class PortableX64BackendTests
         if (eligible) Assert.Contains("imul r12, r12, 33", optimized.Assembly);
     }
 
+    [Fact]
+    public void ScalarCoalescingAdmitsPostStoreReadButNotInterveningRead()
+    {
+        const string prefix = "local\n{\nt_int64 x 5\n}\n";
+        string[] bodies =
+        [
+            "load x\npush 33\nmul\nstore x\nload x\nreturn",
+            "load x\npush 33\nmul\nload x\nadd\nstore x\nload x\nreturn"
+        ];
+        long[] expected = [165, 170];
+        for (int i = 0; i < bodies.Length; i++)
+        {
+            byte[] bytes = EncodeIndexed(SourceCompiler.Compile(ExportedMain(prefix + bodies[i]),
+                emitProcessEntryPoint: false));
+            var original = PortableX64Backend.Compile(bytes, optimizeScalarFrameRegisters: true,
+                optimizeScalarImmediates: true);
+            var optimized = PortableX64Backend.Compile(bytes, optimizeScalarImmediates: true,
+                optimizeScalarCoalescing: true);
+            Assert.Equal(expected[i], RunNoArguments(original.Assembly, original.GetFunctionLabel(0)));
+            Assert.Equal(expected[i], RunNoArguments(optimized.Assembly, optimized.GetFunctionLabel(0)));
+            Assert.Equal(i == 0, optimized.Assembly.Contains("; scalar-coalesced", StringComparison.Ordinal));
+        }
+    }
+
     private static string ExportedMain(string body) => $$"""
         export Main as Execute () -> t_int64
         module (name:"portable-differential", version:"0.1", author:"Ubytec")

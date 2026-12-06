@@ -219,7 +219,10 @@ def main():
                 coalesced=asm.read_text().count("; scalar-coalesced")
                 report["scalar_coalesced_sites"]=coalesced
                 print("native-scalar-coalesced,"+str(coalesced),flush=True)
-                if coalesced==0: raise RuntimeError("scalar-coalescing benchmark did not coalesce any accumulator")
+                if coalesced==0:
+                    for line in asm.read_text().splitlines():
+                        if "scalar-" in line: print("native-scalar-diagnostic,"+line.strip(),flush=True)
+                    raise RuntimeError("scalar-coalescing benchmark did not coalesce any accumulator")
             if name=="ubcm_branch":
                 branch_sites=asm.read_text().count("; scalar-branch")
                 report["scalar_branch_sites"]=branch_sites

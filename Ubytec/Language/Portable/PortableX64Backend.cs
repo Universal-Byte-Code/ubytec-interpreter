@@ -456,9 +456,9 @@ public static class PortableX64Backend
             return null;
         var registers = new Dictionary<int, string>();
         // Coalesce a single read -> nontrapping destructive left-operand
-        // chain -> single write of the same promoted local. No other access
-        // to that binding is allowed anywhere in the region. All effects
-        // remain ordered; the old value cannot be observed by another node.
+        // chain -> write of the same promoted local. No intervening access
+        // to that binding is permitted; subsequent reads observe the committed
+        // value. All effects remain ordered within this nontrapping chain.
         // The enclosing function is already a no-call, no-raw-memory leaf.
         var coalescedReads = new Dictionary<int, string>();
         if (optimizeScalarCoalescing)
@@ -466,10 +466,19 @@ public static class PortableX64Backend
             foreach (var entry in promoted)
             {
                 var accesses = region.Nodes.Where(n => n.BindingIndex == entry.Key).ToArray();
-                if (accesses.Length != 2 ||
+                if (accesses.Length < 2 ||
                     accesses[0].Kind != PortableScalarValueKind.FrameRead ||
                     accesses[1].Kind != PortableScalarValueKind.FrameWrite ||
                     accesses[0].Result is not int readId) continue;
+                // Later reads/writes execute after the original commit point.
+                // Reject any trap-capable/unsupported op before the write,
+                // even if it is independent of the destructive value chain.
+                if (region.Nodes.Any(n =>
+                    n.InstructionIndex > accesses[0].InstructionIndex &&
+                    n.InstructionIndex < accesses[1].InstructionIndex &&
+                    n.Kind == PortableScalarValueKind.Scalar &&
+                    n.Opcode is not (0x20 or 0x21 or 0x22 or 0x25 or 0x26 or 0x27 or 0x30 or 0x31 or 0x32 or 0x33
+                        or >= 0x40 and <= 0x49))) continue;
                 int value = readId;
                 bool changed = false;
                 foreach (var node in region.Nodes)
