@@ -8,6 +8,32 @@ using Op = Ubytec.Language.Portable.PortableTypedOperation;
 using Outcome = Ubytec.Language.Operations.RuntimeExecutionSession.Outcome<Ubytec.Language.Portable.PortableTypedTemporalResult>;
 using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 
+if (args is ["regional-affine"])
+{
+    foreach (bool mixed in new[] { false, true })
+    {
+        string affineWorkload = mixed ? "affine-mix-loop" : "affine-add-loop";
+        Func<Outcome> baseline = mixed ? RegionalAffineLoop(new ProfileOptions("regional-scalar-certified")) :
+            RegionalScalarLoop(new ProfileOptions("regional-scalar-certified"));
+        Func<Outcome> candidate = mixed ? RegionalAffineLoop(new ProfileOptions("regional-scalar-affine")) :
+            RegionalScalarLoop(new ProfileOptions("regional-scalar-affine"));
+        var run = candidate();
+        using (var snapshot = run.Snapshot)
+        {
+            Check(run, null, 1);
+            var result = run.Results[0];
+            if (result.AffineIntervals < 300 || result.AffineArithmeticOperations < 15000)
+                throw new InvalidDataException("Affine compiler coverage mismatch.");
+            Console.WriteLine($"regional_affine_coverage,{affineWorkload},{run.Events.Count},{result.VirtualScalarInstructions},{result.AffineIntervals},{result.AffineArithmeticOperations}");
+        }
+        RunPairedWorkloads(affineWorkload, null, 1, "paired_regional_affine", 24, [baseline, candidate]);
+        Func<Outcome> ordinary = mixed ? RegionalAffineLoop(new ProfileOptions("adaptive")) :
+            RegionalScalarLoop(new ProfileOptions("adaptive"));
+        RunPairedWorkloads(affineWorkload, null, 1, "paired_affine_vs_scalar", 24, [ordinary, candidate]);
+    }
+    return;
+}
+
 if (args is ["regional-certificates"])
 {
     foreach (bool scalar in new[] { false, true })
@@ -314,8 +340,23 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         inlineMaterializationElision: options.Name != "inline-operand-stack-legacy",
         regionalNopExecution: options.Name == "regional-nop-rounds",
         regionalNopPublication: options.Name is "regional-nop-virtual" or "regional-nop-certified",
-        regionalScalarPublication: options.Name is "regional-scalar-virtual" or "regional-scalar-certified",
-        regionalCertificates: options.Name is "regional-nop-certified" or "regional-scalar-certified");
+        regionalScalarPublication: options.Name is "regional-scalar-virtual" or "regional-scalar-certified" or "regional-scalar-affine",
+        regionalCertificates: options.Name is "regional-nop-certified" or "regional-scalar-certified" or "regional-scalar-affine",
+        regionalAffine: options.Name == "regional-scalar-affine");
+
+static Func<Outcome> RegionalAffineLoop(ProfileOptions options)
+{
+    var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0);
+    var code = new List<PortableTypedInstruction> { new(Op.Push, LiteralType: type, LiteralBits: 1) };
+    for (int i = 0; i < 48; ++i)
+    {
+        code.Add(new(Op.Push, LiteralType: type, LiteralBits: (ulong)(i + 2)));
+        code.Add(new(Op.Scalar, Opcode: (byte)(0x20 + i % 3)));
+    }
+    code.Add(new(Op.Jump, 1));
+    PortableTypedFunction[] functions = [new([], 0, type, code)];
+    return () => Execute(functions, [0], 32768, false, options);
+}
 
 static Func<Outcome> RegionalScalarLoop(ProfileOptions options)
 {

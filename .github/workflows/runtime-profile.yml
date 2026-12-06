@@ -89,6 +89,17 @@ jobs:
           dotnet exec "$app" regional-certificates | tee artifacts/profile/regional-certificates.csv
           grep -q '^paired_regional_certificates_summary,long-loop,' artifacts/profile/regional-certificates.csv
           grep -q '^paired_regional_certificates_summary,scalar-region-loop,' artifacts/profile/regional-certificates.csv
+      - name: Measure automatic modular affine compilation
+        if: matrix.workload == 'long-loop'
+        shell: bash
+        run: |
+          set -o pipefail
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          dotnet exec "$app" regional-affine | tee artifacts/profile/regional-affine.csv
+          grep -q '^paired_regional_affine_summary,affine-add-loop,' artifacts/profile/regional-affine.csv
+          grep -q '^paired_regional_affine_summary,affine-mix-loop,' artifacts/profile/regional-affine.csv
+          grep -q '^paired_affine_vs_scalar_summary,affine-add-loop,' artifacts/profile/regional-affine.csv
+          grep -q '^paired_affine_vs_scalar_summary,affine-mix-loop,' artifacts/profile/regional-affine.csv
       - name: Probe experimental inline scalar backing
         if: matrix.workload == 'stack-shallow'
         shell: bash

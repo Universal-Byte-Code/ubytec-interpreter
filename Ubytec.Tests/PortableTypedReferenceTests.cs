@@ -1,4 +1,6 @@
 using Ubytec.Language.Portable;
+using Ubytec.Language.Operations;
+using RegionalOperand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 using Xunit;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using Op = Ubytec.Language.Portable.PortableTypedOperation;
@@ -302,6 +304,116 @@ public sealed class PortableTypedReferenceTests
                 Assert.Equal(65L, b.Value!.Value.Bits);
                 Assert.True(b.VirtualScalarInstructions >= 60);
                 Assert.True(b.VirtualScalarIntervals > 0);
+            }
+        }
+    }
+
+    [Fact]
+    public void AffineCompilerMatchesScalarEvaluatorAtEveryPrefixAndRejectsUnsafeGuards()
+    {
+        var random = new Random(5506);
+        for (int trial = 0; trial < 24; ++trial)
+        {
+            var code = new List<PortableTypedInstruction>();
+            if ((trial & 1) != 0) code.Add(new(Op.Scalar, Opcode: 0x22));
+            for (int i = 0; i < 16; ++i)
+            {
+                if (i % 3 == 0)
+                    code.Add(new(Op.Scalar, Opcode: new byte[] { 0x25, 0x26, 0x27, 0x33 }[random.Next(4)]));
+                else
+                {
+                    code.Add(Number(unchecked((ulong)random.NextInt64())));
+                    code.Add(new(Op.Scalar, Opcode: (byte)(0x20 + random.Next(3))));
+                }
+                if (i % 4 == 0) code.Add(new(Op.Nop));
+            }
+            code.Add(new(Op.Nop));
+            code.Add(new(Op.Return));
+            var function = new PortableTypedFunction([], 0, I(), code);
+            var plan = new PortableTypedRegionPlan(function, new PortableTypedLexicalTopology(function));
+            int accepted = 0;
+            for (int count = 2; count < code.Count - 1; ++count)
+            {
+                ulong x = unchecked((ulong)random.NextInt64());
+                var initial = new List<RegionalOperand> {
+                    RuntimeCellOperand.Typed(PrimitiveType.Int64, ulong.MaxValue),
+                    RuntimeCellOperand.Typed(PrimitiveType.Int64, x) };
+                var expected = new List<RegionalOperand>(initial);
+                var actual = new List<RegionalOperand>(initial);
+                Assert.True(plan.TryApplyPublicScalarInterval(0, count, expected, 4));
+                if (!plan.TryApplyAffineInterval(0, count, actual, 4, out int operations))
+                {
+                    Assert.Equal(initial, actual);
+                    continue;
+                }
+                accepted++;
+                Assert.True(operations >= 2);
+                Assert.Equal(expected.Select(RuntimeCellOperand.Scalar), actual.Select(RuntimeCellOperand.Scalar));
+                // Secret/wrong type/insufficient stack must not mutate the scratch.
+                var secret = new List<RegionalOperand> {
+                    RuntimeCellOperand.Typed(PrimitiveType.Int64, x, PortableEventVisibility.Secret),
+                    RuntimeCellOperand.Typed(PrimitiveType.Int64, x, PortableEventVisibility.Secret) };
+                var before = secret.ToArray();
+                Assert.False(plan.TryApplyAffineInterval(0, count, secret, 4, out _));
+                Assert.Equal(before, secret.ToArray());
+                var empty = new List<RegionalOperand>();
+                Assert.False(plan.TryApplyAffineInterval(0, count, empty, 4, out _));
+                Assert.Empty(empty);
+                var bounded = new List<RegionalOperand>(initial);
+                Assert.False(plan.TryApplyAffineInterval(0, count, bounded, 1, out _));
+                Assert.Equal(initial, bounded);
+            }
+            Assert.True(accepted > 12);
+        }
+        var trapping = new PortableTypedFunction([], 0, I(),
+            [Number(1), new(Op.Scalar, Opcode: 0x20), Number(0),
+             new(Op.Scalar, Opcode: 0x23), new(Op.Nop), new(Op.Return)]);
+        var trapPlan = new PortableTypedRegionPlan(trapping, new PortableTypedLexicalTopology(trapping));
+        var input = new List<RegionalOperand> { RuntimeCellOperand.Typed(PrimitiveType.Int64, 42) };
+        Assert.False(trapPlan.TryApplyAffineInterval(0, 4, input, 4, out _));
+        Assert.Equal(42UL, RuntimeCellOperand.Bits(Assert.Single(input)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AffineRegionalExecutionPreservesEveryFuelPrefix(bool trap)
+    {
+        var code = new List<PortableTypedInstruction> { Number(ulong.MaxValue) };
+        for (int i = 0; i < 24; ++i)
+        {
+            code.Add(Number(trap && i == 16 ? 0UL : (ulong)(i + 2)));
+            code.Add(new(Op.Scalar, Opcode: trap && i == 16 ? (byte)0x23 : (byte)(0x20 + i % 3)));
+            code.Add(new(Op.Scalar, Opcode: 0x27));
+        }
+        code.Add(new(Op.Nop));
+        code.Add(new(Op.Return));
+        var function = new PortableTypedFunction([], 0, I(), code);
+        for (int fuel = 1; fuel <= code.Count + 1; ++fuel)
+        {
+            var reference = PortableTypedTemporal.Run([function], [0], fuel: fuel,
+                causalMode: PortableLiveCausalMode.Verify, specializeRegions: false);
+            using var expected = reference.Snapshot;
+            var optimized = PortableTypedTemporal.Run([function], [0], fuel: fuel,
+                causalMode: PortableLiveCausalMode.Adaptive, regionalScalarPublication: true,
+                regionalCertificates: true, regionalAffine: true);
+            using var actual = optimized.Snapshot;
+            Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+            Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+            Assert.True(PortableSnapshotResources.ReplayEquals(expected.Resources, actual.Resources));
+            Assert.Equal(expected.Round, actual.Round);
+            Assert.Equal(reference.Events.Count, optimized.Events.Count);
+            var a = reference.Results[0];
+            var b = optimized.Results[0];
+            Assert.Equal(a.Value, b.Value);
+            Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+            Assert.Equal(a.Fault?.GetType(), b.Fault?.GetType());
+            Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+            if (!trap && fuel == code.Count + 1)
+            {
+                Assert.Null(b.Fault);
+                Assert.True(b.AffineArithmeticOperations >= 40);
+                Assert.True(b.AffineIntervals > 0);
             }
         }
     }
