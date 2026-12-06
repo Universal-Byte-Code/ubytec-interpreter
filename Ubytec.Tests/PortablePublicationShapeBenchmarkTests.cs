@@ -186,8 +186,8 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         }
 
         Yield(context, ++sequence);
-        Yield(other, 1, new(context, sequence));
-        Yield(context, ++sequence, new(other, 1));
+        Yield(other, 1, new PortableRuntimeEventId(context, sequence));
+        Yield(context, ++sequence, new PortableRuntimeEventId(other, 1));
         Nops(0, 7, false);
         var oldPrefix = PortableEventPublication.CapturePublicPrefix(regional.Events)!;
         Nops(7, 17, true); // scalar -> virtual -> scalar in one instruction page
@@ -196,7 +196,7 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         var midPrefix = PortableEventPublication.CapturePublicPrefix(regional.Events)!;
         var interior = new PortableRuntimeEventId(context, sequence - 31);
         Yield(other, 2, interior);
-        Yield(context, ++sequence, new(other, 2));
+        Yield(context, ++sequence, new PortableRuntimeEventId(other, 2));
         Nops(282, 1, false);
         Nops(283, 64, true);
         Nops(347, 5, false);
