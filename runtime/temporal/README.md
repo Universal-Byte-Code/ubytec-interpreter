@@ -801,3 +801,21 @@ publication. This is pairwise rebase, not the full managed repeated
 pair/collective reduction; fixed scratch is optional. Regression
 covers different strides, singleton hulls, budget rejection and
 UInt64 endpoints. CI pending.
+
+## SH-C2c4a: bounded periodic collective coverage
+
+Before rotating a full active composite, prove that the incoming
+surface is covered by all existing components, or that one existing
+component is covered by the provisional union excluding itself.
+The proof partitions each target run at qualifying row envelope
+boundaries and tests a complete modular period (LCM of projected
+strides), or every point of a shorter segment. Periods above 64 and
+a 4096-work-unit budget per proof conservatively return no proof.
+At most nine proofs are attempted for a full cursor. No persistent
+allocation, unbounded coordinate expansion or simultaneous removal.
+This is a sufficient exact proof, not yet parity with the managed
+general finite-progression intersection/inclusion-exclusion solver.
+The regression covers the full UInt64 domain, incoming redundancy,
+single existing removal, a missing endpoint and unsupported periods.
+Also updates the previous packed-seal capacity fixture to keep two
+components after bounded rebase. CI pending.

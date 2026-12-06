@@ -8543,6 +8543,79 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalCompositeCollectiveProvesPeriodicCoverageBeforeSealing()
+    {
+        const int extent = 4096;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), state = Marshal.AllocHGlobal(410 * 8),
+            input = Marshal.AllocHGlobal(48 * 8), scratch = Marshal.AllocHGlobal(512 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausal" + name], args.AsSpan());
+            void Put(ulong first, ulong last, ulong value)
+            {
+                Marshal.WriteInt64(input, unchecked((long)first));
+                Marshal.WriteInt64(input, 8, unchecked((long)last));
+                Marshal.WriteInt64(input, 16, unchecked((long)value));
+            }
+            ulong Add(ulong first, ulong last, ulong value, ulong stride, ulong residue)
+            {
+                Put(first, last, value);
+                return Invoke("CompositeJoin", Addr(state), 410, Addr(arena), extent, Addr(input), 48, 1, stride, residue, Addr(scratch), 512);
+            }
+            ulong Read(int i) => unchecked((ulong)Marshal.ReadInt64(state, i * 8));
+            ulong Counter(ulong d) => Invoke("CompositeCounter", Addr(state), 410, Addr(arena), extent, d, Addr(scratch), 512);
+            ulong Proof(ulong first, ulong last, ulong value, ulong stride = 1, ulong residue = 0)
+            {
+                Put(first, last, value);
+                return Invoke("CompositeCollective", Addr(state), 8, Addr(input), 1, stride, residue, 0, 0, 1, 0);
+            }
+            Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), extent));
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            Assert.Equal(1UL, Add(0, ulong.MaxValue / 2, 8, 2, 0));
+            Assert.Equal(1UL, Add(0, ulong.MaxValue / 2, 9, 2, 1));
+            Assert.Equal(1UL, Proof(0, ulong.MaxValue, 7));
+            Assert.Equal(0UL, Proof(0, ulong.MaxValue, 9));
+            Assert.Equal(1UL, Proof(ulong.MaxValue, ulong.MaxValue, 9));
+            // Six unrelated, stronger long progressions keep eight slots
+            // live, without dominating or fusing the two main components.
+            for (ulong i = 0; i < 6; i++)
+                Assert.Equal(1UL, Add(100, 140, 20 + i, 19, i));
+            Assert.Equal(8UL, Read(1));
+            Assert.Equal(1UL, Add(0, ulong.MaxValue, 7, 1, 0));
+            Assert.Equal(8UL, Read(1)); Assert.Equal(2UL, Invoke("HierarchyUsed", Addr(arena), extent));
+            Assert.Equal(8UL, Counter(0)); Assert.Equal(9UL, Counter(ulong.MaxValue));
+
+            // Existing target becomes redundant only after admitting the
+            // incoming odd progression: remove just that proven target.
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            Assert.Equal(1UL, Add(0, 399, 7, 1, 0));
+            Assert.Equal(1UL, Add(0, 199, 8, 2, 0));
+            for (ulong i = 0; i < 6; i++)
+                Assert.Equal(1UL, Add(100, 140, 20 + i, 19, i));
+            Assert.Equal(8UL, Read(1));
+            Assert.Equal(1UL, Add(0, 199, 9, 2, 1));
+            Assert.Equal(8UL, Read(1)); Assert.Equal(2UL, Invoke("HierarchyUsed", Addr(arena), extent));
+            for (ulong d = 0; d < 400; d++) Assert.Equal(d % 2 == 0 ? 8UL : 9UL, Counter(d));
+            Assert.Equal(0UL, Counter(400));
+
+            // Boundary partitioning must detect a missing last odd point.
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            Assert.Equal(1UL, Add(0, 200, 8, 2, 0));
+            Assert.Equal(1UL, Add(0, 198, 9, 2, 1));
+            Assert.Equal(1UL, Proof(0, 398, 7));
+            Assert.Equal(0UL, Proof(0, 400, 7));
+            // A large unsupported period returns no proof, not coverage.
+            Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), extent, 0));
+            Assert.Equal(1UL, Add(0, 100, 7, 257, 0));
+            Assert.Equal(0UL, Proof(0, 20000, 7));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(state); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeCausalCompositeBoundedRebasePreservesExactMaxAndRejectsExpansion()
     {
         const int extent = 4096;
@@ -8803,8 +8876,8 @@ public sealed class PortableSelfHostedTemporalTests
             // Insufficient arena capacity cannot destroy a composite cursor.
             Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), 16));
             Assert.Equal(1UL, Invoke("CompositeInit", Addr(state), 410, Addr(arena), 16, 0));
-            Assert.Equal(1UL, Add(0, 5, 7, 2, 0, 16));
-            Assert.Equal(1UL, Add(0, 5, 8, 2, 1, 16));
+            Assert.Equal(1UL, Add(0, 20, 7, 2, 0, 16));
+            Assert.Equal(1UL, Add(0, 20, 8, 2, 1, 16));
             Assert.Equal(0UL, Invoke("CompositeSeal", Addr(state), 410, Addr(arena), 16, Addr(scratch), 512));
             Assert.Equal(2UL, Used(16)); Assert.Equal(2UL, Read(1)); Assert.Equal(0UL, Read(0));
         }
