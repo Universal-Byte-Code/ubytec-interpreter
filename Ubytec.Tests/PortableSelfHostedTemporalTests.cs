@@ -4858,7 +4858,6 @@ public sealed partial class PortableSelfHostedTemporalTests
 
             // Virtual publication uses constant scratch and reconstructs
             // every canonical row, including fuel and causal predecessor.
-            Start();
             nint descriptor = Alloc(234), reconstructed = Alloc(39);
             long Virtual(long ordinal) => Invoke("TemporalTypedMediumExecuteAffinePairVirtual",
                 Address(control), "20", ordinal.ToString(), "128", Address(descriptor), "234");
@@ -4866,8 +4865,48 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Address(control), "20", ordinal.ToString());
             long Row(int index) => Invoke("TemporalTypedMediumVirtualRow", Address(descriptor),
                 "8", index.ToString(), Address(reconstructed), "39");
+            // Independently admit the scalar prefix to an interval
+            // owner with exactly one descriptor of capacity.
+            nint causalOwner = Alloc(871), causalArena = Alloc(4096), causalScratch = Alloc(512);
+            Assert.Equal(1L, Invoke("TemporalTypedMediumCausalCompactIntervalInit",
+                Address(causalOwner), "871", Address(causalArena), "4096", "1", "3"));
+            Assert.Equal(1L, Admit());
+            Assert.Equal(1L, Prepare());
+            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
+            long CatchUp() => Invoke("TemporalTypedMediumPagedCausalCatchUp", Address(control), "20",
+                Address(causalOwner), "871", Address(causalArena), "4096", Address(causalScratch), "512", "0");
+            long VirtualCatchUp() => Invoke("TemporalTypedMediumVirtualCausalCatchUp", Address(control), "20",
+                Address(causalOwner), "871", Address(causalArena), "4096");
+            Assert.Equal(5L, Paged());
+            Assert.Equal(1L, CatchUp());
+            Assert.Equal(1L, Ack(1));
+            for (int ordinal = 2; ordinal <= 3; ordinal++)
+            {
+                Assert.Equal(4L, Paged());
+                Assert.Equal(5L, Invoke("TemporalTypedMediumPagedResolve", Address(control), "20",
+                    Address(window), "0", "0", "0", "0"));
+                Assert.Equal(1L, CatchUp());
+                Assert.Equal(1L, Ack(ordinal));
+            }
+            Assert.Equal(0L, VirtualCatchUp());
+            long arenaUsed = Marshal.ReadInt64(causalArena, 8);
             Assert.Equal(6L, Virtual(3));
             Assert.Equal(64L, Marshal.ReadInt64(descriptor, 2 * 8));
+            Assert.Equal(0L, CatchUp()); // materialized ABI rejects virtual status
+            Assert.Equal(3L, Marshal.ReadInt64(causalOwner, 2 * 8));
+            // Reject a mismatched descriptor before publishing any history.
+            Marshal.WriteInt64(descriptor, 1 * 8, 2L);
+            Assert.Equal(0L, VirtualCatchUp());
+            Assert.Equal(3L, Marshal.ReadInt64(causalOwner, 2 * 8));
+            Marshal.WriteInt64(descriptor, 1 * 8, 3L);
+            Assert.Equal(1L, VirtualCatchUp());
+            Assert.Equal(1L, VirtualCatchUp()); // retry while pending
+            Assert.Equal(67L, Marshal.ReadInt64(causalOwner, 2 * 8));
+            Assert.Equal(1L, Marshal.ReadInt64(causalOwner, 866 * 8));
+            Assert.Equal(arenaUsed, Marshal.ReadInt64(causalArena, 8));
+            for (int ordinal = 1; ordinal <= 67; ordinal++)
+                Assert.Equal((long)ordinal, Invoke("TemporalTypedMediumCausalCompactCounter", Address(causalOwner),
+                    "871", Address(causalArena), "4096", ordinal.ToString(), "1", Address(causalScratch), "512"));
             Assert.Equal(0L, Ack(67));
             Assert.Equal(0L, VirtualAck(66));
             Assert.Equal(0L, Virtual(67));

@@ -1002,4 +1002,51 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         return @result == @count - @i
     }
 
+    // Trusted opt-in adapter for the scheduler's pending R6c descriptor.
+    // The certificate proves a single context with unit local ticks and
+    // no remote edges. Extend the existing affine directory in one write.
+    // No row reconstruction, allocation, or journal acknowledgement.
+    // Only unit interval and unit-adaptive tails are admitted here.
+    // Retry is idempotent; all rejected requests leave the owner unchanged.
+    func TemporalTypedMediumVirtualCausalCatchUp(t_uint64 control,t_uint64 controlExtent,t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 descriptor 0 t_uint64 first 0 t_uint64 count 0
+            t_uint64 last 0 t_uint64 published 0 t_uint64 tail 0 t_uint64 profile 0
+        }
+        if @controlExtent != 20 || !TemporalTypedVectorExtent(@control, 20) || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 6 || TemporalCellGet(@control, 19) != 0
+            return 0
+        end
+        descriptor = TemporalCellGet(@control, 17)
+        if !TemporalTypedMediumVirtualValid(@descriptor, 8) || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent)
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@control, 20, @descriptor, 8) || !TemporalTypedJournalDisjoint(@control, 20, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@control, 20, @arena, @extent) || !TemporalTypedJournalDisjoint(@descriptor, 8, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@descriptor, 8, @arena, @extent)
+            return 0
+        end
+        first = TemporalCellGet(@descriptor, 1)
+        count = TemporalCellGet(@descriptor, 2)
+        last = @first + @count
+        if @count != TemporalCellGet(@control, 18) || @last != TemporalCellGet(@control, 1)
+            return 0
+        end
+        profile = TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000
+        if (@profile != 0xC000_0000_0000_0000 && @profile != 0xE000_0000_0000_0000) || TemporalCellGet(@owner, 866) == 0
+            return 0
+        end
+        published = TemporalCellGet(@owner, 2)
+        if @published != @first && @published != @last
+            return 0
+        end
+        tail = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1)
+        if (@profile == 0xE000_0000_0000_0000 && TemporalCellGet(@tail, 4) != 1) || TemporalCellGet(@tail, 1) != 1 || TemporalCellGet(@tail, 3) == 0 || TemporalCellGet(@tail, 3) > @first || TemporalCellGet(@tail, 2) != TemporalCellGet(@tail, 3)
+            return 0
+        end
+        if @published == @last
+            return 1
+        end
+        return TemporalTypedMediumCausalAffinePublishExtent(@owner, @ownerExtent, @arena, @extent, @first, TemporalCellGet(@tail, 0), 1, @first, @count) == @count
+    }
+
 }
