@@ -258,6 +258,60 @@ public class PortableX64BackendTests
         Assert.Throws<NotSupportedException>(() => PortableX64Backend.Compile(bytes));
     }
 
+    [Fact]
+    public void ScalarValueGraphPreservesNonCommutativeDataDependencies()
+    {
+        SourceCompilation source = SourceCompiler.Compile(
+            ExportedMain("push 10\npush 3\nsub\npush 2\nmul\nreturn"),
+            emitProcessEntryPoint: false);
+        var region = Assert.Single(PortableScalarValueGraph.Analyze(EncodeIndexed(source)));
+        Assert.Empty(region.LiveIns);
+        Assert.Equal(5, region.InstructionCount);
+        var nodes = region.Nodes;
+        Assert.Equal(PortableScalarValueKind.Constant, nodes[0].Kind);
+        Assert.Equal(0x21, (int)nodes[2].Opcode);
+        Assert.Equal(new[] { nodes[0].Result!.Value, nodes[1].Result!.Value }, nodes[2].Inputs);
+        Assert.Equal(new[] { nodes[2].Result!.Value, nodes[3].Result!.Value }, nodes[4].Inputs);
+        Assert.Equal(nodes[4].Result!.Value, Assert.Single(region.LiveOuts));
+        Assert.Equal(5, nodes.Select(node => node.Result).Distinct().Count());
+    }
+
+    [Fact]
+    public void ScalarValueGraphSeparatesCallsAndRepresentsLiveInStackValues()
+    {
+        SourceCompilation source = SourceCompiler.Compile(LocalCallSource, emitProcessEntryPoint: false);
+        var regions = PortableScalarValueGraph.Analyze(EncodeIndexed(source))
+            .Where(region => region.FunctionIndex == 1).ToArray();
+        Assert.Equal(2, regions.Length);
+        Assert.Equal(PortableScalarValueKind.FrameRead, Assert.Single(regions[0].Nodes).Kind);
+        var after = regions[1];
+        int liveIn = Assert.Single(after.LiveIns);
+        Assert.Equal(2, after.Nodes.Count);
+        Assert.Equal(new[] { liveIn, after.Nodes[0].Result!.Value }, after.Nodes[1].Inputs);
+        Assert.Equal(after.Nodes[1].Result!.Value, Assert.Single(after.LiveOuts));
+        Assert.True(after.StartInstruction > regions[0].StartInstruction + regions[0].InstructionCount);
+    }
+
+    [Fact]
+    public void ScalarValueGraphRetainsOrderedFrameWrites()
+    {
+        SourceCompilation source = SourceCompiler.Compile(
+            ExportedMain("t_int64 value 5\nload value\npush 7\nadd\nstore value\nload value\nreturn"),
+            emitProcessEntryPoint: false);
+        var regions = PortableScalarValueGraph.Analyze(EncodeIndexed(source));
+        var region = Assert.Single(regions.Where(r => r.Nodes.Any(n => n.Kind == PortableScalarValueKind.FrameWrite)));
+        var write = Assert.Single(region.Nodes.Where(n => n.Kind == PortableScalarValueKind.FrameWrite));
+        Assert.Null(write.Result);
+        Assert.Single(write.Inputs);
+        var reads = region.Nodes.Where(n => n.Kind == PortableScalarValueKind.FrameRead).ToArray();
+        Assert.Equal(2, reads.Length);
+        Assert.Equal(write.BindingIndex, reads[0].BindingIndex);
+        Assert.Equal(write.BindingIndex, reads[1].BindingIndex);
+        Assert.True(reads[0].InstructionIndex < write.InstructionIndex);
+        Assert.True(write.InstructionIndex < reads[1].InstructionIndex);
+        Assert.NotEqual(reads[0].Result, reads[1].Result);
+    }
+
     private static string ExportedMain(string body) => $$"""
         export Main as Execute () -> t_int64
         module (name:"portable-differential", version:"0.1", author:"Ubytec")
