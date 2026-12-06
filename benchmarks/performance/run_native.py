@@ -302,7 +302,7 @@ def main():
         # Avoid multiplying the already expensive scalar-reference workloads.
         dispatch_names=["ubcm_bytes","ubcm_adaptive_bytes","clang","rust"]
         report["byte_dispatch_sweep"]=[]
-        for n in (1,16,32,64,128,256,512,1024,2048,8192,16384,65536,262144):
+        for n in (1,16,32,64,128,256,512,1024,2048,8192,16384,65536,262144,524288,1048575,1048576,1048577,2097152):
             reps=max(16,min(20000,1048576//n))
             samples={name:[] for name in dispatch_names}
             checksum=None

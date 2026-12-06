@@ -81,16 +81,27 @@ internal sealed record PortableByteReductionPlan(StackBinding Data, StackBinding
     /// page's first read, restore canonical UBCM's fault-visible scalar ledger.
     /// No vector read spans a page or the admitted input; alias/wrap/empty
     /// cases fall through to the untouched verified implementation.</summary>
+    // Same-runner measurements at 256 KiB showed a regression from
+    // feature probing, while 1 MiB and 32 MiB improved. This is a
+    // conservative policy, not a universal microarchitectural optimum.
+    internal const int AdaptiveAvx2MinBytes = 1 << 20;
+
     internal string Emit(ScopeContext frame, bool adaptiveAvx2 = false)
     {
         string prefix = frame.StartLabel + "_portable_byte_reduce";
         string kernel = BlockByteReductionPlan.EmitSse2(prefix);
-        // CPUID is legal on x64. Preserve RBX without changing the stack
-        // image or frame contents before the alias guard. XGETBV is issued
-        // only after OSXSAVE+AVX have been established. R11 is otherwise
-        // unused by the complete byte reduction.
+        // Probe only after the alias/range guard and only for a sufficiently
+        // large remaining extent. Preserve RBX and the live data base RDX
+        // without changing the stack ledger. XGETBV is issued only after
+        // OSXSAVE+AVX have been established. R11 holds the kernel choice.
         string dispatch = adaptiveAvx2 ? $$"""
             ; portable-byte-dispatch: runtime AVX2 with SSE2 fallback
+            xor r11d, r11d
+            mov rax, r10
+            sub rax, r8
+            cmp rax, {{AdaptiveAvx2MinBytes}}
+            jb {{prefix}}_dispatch_done
+            mov rsi, rdx
             mov r11, rbx
             xor eax, eax
             cpuid
@@ -112,10 +123,12 @@ internal sealed record PortableByteReductionPlan(StackBinding Data, StackBinding
             test ebx, 32
             jz {{prefix}}_noavx
             mov rbx, r11
+            mov rdx, rsi
             mov r11d, 1
             jmp {{prefix}}_dispatch_done
             {{prefix}}_noavx:
             mov rbx, r11
+            mov rdx, rsi
             xor r11d, r11d
             {{prefix}}_dispatch_done:
             """ : "";
@@ -134,7 +147,6 @@ internal sealed record PortableByteReductionPlan(StackBinding Data, StackBinding
         }
         return $$"""
             ; portable-byte-reduction: guarded page-bounded {{(adaptiveAvx2 ? "adaptive SSE2/AVX2" : "SSE2")}}
-            {{dispatch}}
             mov rdx, qword {{Data.Address}}
             mov r10, qword {{Length.Address}}
             mov r8, qword {{Index.Address}}
@@ -154,10 +166,12 @@ internal sealed record PortableByteReductionPlan(StackBinding Data, StackBinding
             ; Protect locals, arguments, saved frame, return and all 3 evaluation cells.
             lea rcx, [rbp + 32]
             cmp rdi, rcx
-            jae {{prefix}}_page
+            jae {{prefix}}_select
             lea rcx, [rsp - 24]
             cmp rax, rcx
             ja {{prefix}}_fallback
+            {{prefix}}_select:
+            {{dispatch}}
             {{prefix}}_page:
             cmp r8, r10
             jae {{prefix}}_done

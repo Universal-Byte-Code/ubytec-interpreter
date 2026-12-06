@@ -656,6 +656,31 @@ public class PortableX64BackendTests
         Assert.Equal(expected, Run(adaptive));
     }
 
+    [Theory]
+    [InlineData(0, 1048575, 0)]
+    [InlineData(0, 1048576, 0)]
+    [InlineData(1, 1048577, 0)]
+    [InlineData(15, 1048577, 2)]
+    [InlineData(16, 1048578, 2)]
+    public void AdaptivePortableByteReductionThresholdUsesRemainingLength(int offset, int count, int initialIndex)
+    {
+        string source = PortableByteSumSource.Replace("t_uint64 i 0",
+            $"t_uint64 i {initialIndex}", StringComparison.Ordinal);
+        byte[] bytes = EncodeIndexed(SourceCompiler.Compile(source, emitProcessEntryPoint: false));
+        var sse = PortableX64Backend.Compile(bytes, optimizeByteReductions: true);
+        var adaptive = PortableX64Backend.Compile(bytes, optimizeAdaptiveByteReductions: true);
+        Assert.Contains("cmp rax, 1048576", adaptive.Assembly);
+        Assert.True(adaptive.Assembly.IndexOf("cmp rax, 1048576", StringComparison.Ordinal) <
+            adaptive.Assembly.IndexOf("cpuid", StringComparison.Ordinal));
+        long[] Run(PortableX64Compilation compilation) => NativeStack.Run(
+            $"mov rbx, 1234567\nlea rax, [rel fixture+{offset}]\npush rax\npush {count}\ncall {compilation.GetFunctionLabel(0)}\nadd rsp, 16\npush rax\npush rbx",
+            2, compilation.Assembly + "\nalign 4096\nfixture: times 1052672 db 255\n");
+        var expected = Run(sse);
+        Assert.Contains((count - initialIndex) * 255L, expected);
+        Assert.Contains(1234567L, expected);
+        Assert.Equal(expected, Run(adaptive));
+    }
+
     private static string ExportedMain(string body) => $$"""
         export Main as Execute () -> t_int64
         module (name:"portable-differential", version:"0.1", author:"Ubytec")
