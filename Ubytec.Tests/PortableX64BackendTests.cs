@@ -385,6 +385,21 @@ public class PortableX64BackendTests
         Assert.True(optimized.Assembly.Split("push ").Length < original.Assembly.Split("push ").Length);
     }
 
+    [Fact]
+    public void ScalarRegionLoweringKeepsPermutationBoundariesAndUsesThirdRegister()
+    {
+        const string body = "push 10\npush 20\npush 30\nadd\nadd\ndup\nadd\nreturn";
+        var source = SourceCompiler.Compile(ExportedMain(body), emitProcessEntryPoint: false);
+        byte[] bytes = EncodeIndexed(source);
+        var original = PortableX64Backend.Compile(bytes);
+        var optimized = PortableX64Backend.Compile(bytes, optimizeScalarRegions: true);
+        Assert.Equal(120L, RunNoArguments(original.Assembly, original.GetFunctionLabel(0)));
+        Assert.Equal(120L, RunNoArguments(optimized.Assembly, optimized.GetFunctionLabel(0)));
+        Assert.Contains("mov rdx,", optimized.Assembly);
+        Assert.Contains("; scalar-region f0 ", optimized.Assembly);
+        Assert.True(optimized.Assembly.Split("push ").Length < original.Assembly.Split("push ").Length);
+    }
+
     private static string ExportedMain(string body) => $$"""
         export Main as Execute () -> t_int64
         module (name:"portable-differential", version:"0.1", author:"Ubytec")

@@ -301,6 +301,11 @@ public static class PortableX64Backend
         scopes.Push(CloneModuleScope(moduleScope));
         scopes.Push(frame);
 
+        var rejected = optimizeScalarRegions
+            ? function.Instructions.FirstOrDefault(instruction => !ScalarRegionInstructionEligible(instruction))
+            : null;
+        if (rejected is not null)
+            output.AppendLine($"  ; scalar-rejected f{functionIndex} {rejected.GetType().Name} opcode=0x{rejected.OpCode:X2}");
         output.AppendLine($"{label}:");
         if (markers is not null) EmitActivationMarker(output, markers, (uint)functionIndex, true);
         output.AppendLine("  push rbp");
@@ -313,18 +318,21 @@ public static class PortableX64Backend
         if (sites is not null && occurrences.Count != function.Instructions.Count)
             throw new InvalidDataException("Verified instruction boundaries disagree with typed decoder.");
         var lexical = scopeMarkers is null ? null : new PortableLexicalScopeLayout(function.Instructions);
-        var regions = optimizeScalarRegions && sites is null && ScalarRegionFunctionEligible(function)
+        var regions = optimizeScalarRegions && sites is null && rejected is null
             ? PortableScalarValueGraph.AnalyzeFunction(function, functionIndex).ToDictionary(region => region.StartInstruction)
             : null;
         for (int index = 0; index < function.Instructions.Count; index++)
         {
-            if (regions is not null && regions.TryGetValue(index, out var region) &&
-                TryEmitScalarRegion(region, frame) is string lowered)
+            if (regions is not null && regions.TryGetValue(index, out var region))
             {
-                output.AppendLine($"  ; scalar-region f{functionIndex} site{index} count{region.InstructionCount}");
-                AppendIndented(output, lowered);
-                index += region.InstructionCount - 1;
-                continue;
+                if (TryEmitScalarRegion(region, frame) is string lowered)
+                {
+                    output.AppendLine($"  ; scalar-region f{functionIndex} site{index} count{region.InstructionCount}");
+                    AppendIndented(output, lowered);
+                    index += region.InstructionCount - 1;
+                    continue;
+                }
+                output.AppendLine($"  ; scalar-fallback f{functionIndex} site{index} count{region.InstructionCount} inputs{region.LiveIns.Count}");
             }
             if (optimizeTailCalls &&
                 PortableX64TailCallOptimizer.TryEmit(executable, function, index, functionLabels) is string tail)
@@ -363,30 +371,34 @@ public static class PortableX64Backend
     // address-taking or unknown instructions in the enclosing function.
     // In particular, do not change physical stack traffic in code that
     // can inspect arbitrary addresses or cross an opaque call boundary.
-    private static bool ScalarRegionFunctionEligible(PortableExecutableFunction function) =>
-        function.Instructions.All(instruction => instruction switch
+    private static bool ScalarRegionInstructionEligible(PortableInstruction instruction) =>
+        instruction switch
         {
             PortablePushInstruction or PortableVariableInstruction or PortableReturnInstruction => true,
             // Normalized WHILE uses a structured BREAK guard. These edges
             // end regions; no register state crosses the transfer.
             PortableControlTransferInstruction transfer => transfer.OpCode is 0x07 or 0x08,
             PortableMemoryInstruction { Mode: PortableMemoryAccessMode.Binding } => true,
+            // Stack permutations are conventional lowering barriers. The
+            // preceding region materializes its complete outgoing window.
+            PortableStackIndexInstruction stack => stack.StackOpCode is 0x18 or 0x1D or 0x1E,
             PortableOperandFreeInstruction op => op.OpCode is
                 >= 0x20 and <= 0x2A or >= 0x30 and <= 0x36 or
-                >= 0x40 and <= 0x49 or 0x01 or 0x03 or 0x04 or 0x05 or 0x06 or 0x0C,
+                >= 0x40 and <= 0x49 or >= 0x12 and <= 0x17 or >= 0x19 and <= 0x1C
+                or 0x01 or 0x03 or 0x04 or 0x05 or 0x06 or 0x0C or 0x0D or 0x0F,
             _ => false
-        });
+        };
 
-    // A conservative two-register allocator over the region's SSA-like
+    // A conservative caller-scratch-register allocator over the region's SSA-like
     // value IDs. No spills, no code motion, no elimination of frame effects.
     // Reject the entire candidate before emitting anything if unsupported.
     private static string? TryEmitScalarRegion(PortableScalarValueRegion region, ScopeContext frame)
     {
-        if (region.InstructionCount < 2 || region.LiveIns.Count > 2)
+        string[] available = ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"];
+        if (region.InstructionCount < 2 || region.LiveIns.Count > available.Length)
             return null;
         var registers = new Dictionary<int, string>();
         var lines = new List<string>();
-        string[] available = ["rax", "rcx"];
         string? Allocate(int id)
         {
             string? reg = available.FirstOrDefault(r => !registers.ContainsValue(r));
@@ -456,8 +468,11 @@ public static class PortableX64Backend
                         0x48 => "a", 0x49 => "ae", _ => null
                     };
                     if (condition is null) return null;
-                    string low = left == "rax" ? "al" : "cl";
-                    string low32 = left == "rax" ? "eax" : "ecx";
+                    (string low, string low32) = left switch
+                    {
+                        "rax" => ("al", "eax"), "rcx" => ("cl", "ecx"), "rdx" => ("dl", "edx"),
+                        _ => (left + "b", left + "d")
+                    };
                     lines.Add($"cmp {left}, {right}");
                     lines.Add($"set{condition} {low}");
                     lines.Add($"movzx {low32}, {low}");
