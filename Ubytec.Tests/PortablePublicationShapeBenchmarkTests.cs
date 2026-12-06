@@ -147,6 +147,57 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         Assert.Throws<ArgumentOutOfRangeException>(() => segment.Read(-1));
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(85)]
+    [InlineData(819)]
+    public void PeriodicInstructionSegmentReconstructsEveryScalarOrdinal(int iterations)
+    {
+        Guid session = Guid.NewGuid();
+        var context = new PortableRuntimeContextId(session, 1);
+        var activation = new PortableTypedActivationSite(1, 1, 0, "test-artifact");
+        using var scalar = new PortableEventPublication(session, 8192, PortableEventDomain.Semantic);
+        scalar.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        using var regional = new PortableEventPublication(session, 8192, PortableEventDomain.Semantic);
+        regional.EnableCausalIndex(PortableLiveCausalMode.Adaptive);
+        regional.EnableRegionalNopPublication();
+        for (ulong i = 1; i <= 3; i++)
+        {
+            var effect = new PortableTemporalEffect(new(context, i), PortableTemporalEffectKind.Yield,
+                i, 0, Array.Empty<PortableRuntimeEventId>());
+            scalar.Publish(effect);
+            regional.Publish(effect);
+        }
+        string[] opcodes = new[] {
+            PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.Push),
+            PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.Scalar, 0x22),
+            PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.Push),
+            PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.Scalar, 0x20),
+            PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.Jump)
+        }.Select(opcode => Convert.ToHexString(opcode.Encode())).ToArray();
+        int count = iterations * opcodes.Length;
+        Assert.True(regional.TryPublishLocalInterval(new(context, 4), 4, activation, 100, count,
+            opcodes, periodic: true));
+        for (int i = 0; i < count; ++i)
+        {
+            int offset = i % opcodes.Length;
+            var site = new PortableTypedInstructionSite(activation, 100 + offset, opcodes[offset]);
+            scalar.PublishTypedInstruction(new(context, (ulong)i + 4), (ulong)i + 4,
+                new(activation, site), Array.Empty<PortableRuntimeEventId>());
+        }
+        Assert.Equal(scalar.EventCount, regional.EventCount);
+        Assert.Equal(scalar.CausalFrontier(), regional.CausalFrontier());
+        Assert.Equal(scalar.StoredCausalBases, regional.StoredCausalBases);
+        Assert.Equal(scalar.VerifiedCausalCount, regional.VerifiedCausalCount);
+        Assert.True(regional.StoredOrderReferences < regional.EventCount);
+        for (int i = scalar.EventCount - 1; i >= 0; i--)
+            Assert.Equal(scalar.Events[i], regional.Events[i]);
+        var oldPrefix = PortableEventPublication.CapturePublicPrefix(regional.Events)!;
+        Assert.Equal(count + 3, oldPrefix.Count);
+        Assert.Throws<InvalidDataException>(() => new PortableDeferredInstructionSegment(0, count - 1,
+            new(context, 1), 1, 1, activation, 100, opcodes, periodic: true));
+    }
+
     [Fact]
     public void RegionalPublicationMatchesScalarOracleAcrossMixedHistoryAndSnapshots()
     {

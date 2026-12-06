@@ -1147,12 +1147,12 @@ internal static class PortableTypedTemporal
             int pc = frame.Pc;
             // Initially restrict to the root lexical scope, and independently
             // prove that ordinary planning would execute, not open/close it.
+            int period = plan.GetAffineCyclePeriod(pc);
+            if (period == 0) return false;
             var path = site.Topology.Path(pc);
             if (path.Count != 1 || path[0] != -1 ||
                 execution.PlanTurn<int>(static f => f, turnIntent).Kind != RuntimeTurnKind.Execute)
                 return false;
-            int period = plan.GetAffineCyclePeriod(pc);
-            if (period == 0) return false;
             int budget = coordinator.GetExclusiveTypedRegionBudget(context,
                 PortableTemporalCoordinator.AffineCycleQuantum, fuel, affineCycle: true);
             int iterations = budget / period;

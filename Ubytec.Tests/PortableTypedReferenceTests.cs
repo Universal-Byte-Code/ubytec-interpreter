@@ -419,6 +419,98 @@ public sealed class PortableTypedReferenceTests
     }
 
     [Fact]
+    public void AffineCyclePowerMatchesRepeatedCompositionAndDegenerateCases()
+    {
+        var random = new Random(55062);
+        foreach (ulong a in new[] { 0UL, 1UL, 2UL, 33UL, ulong.MaxValue })
+            foreach (ulong b in new[] { 0UL, 1UL, 17UL, ulong.MaxValue })
+                foreach (ulong iterations in new[] { 0UL, 1UL, 2UL, 3UL, 31UL, 64UL, 257UL })
+                {
+                    ulong x = unchecked((ulong)random.NextInt64());
+                    ulong expected = x;
+                    for (ulong i = 0; i < iterations; i++) expected = unchecked(a * expected + b);
+                    var power = PortableTypedRegionPlan.PowerAffine(a, b, iterations);
+                    Assert.Equal(expected, unchecked(power.A * x + power.B));
+                }
+        Assert.Equal((1UL, unchecked(17UL * ulong.MaxValue)),
+            PortableTypedRegionPlan.PowerAffine(1, 17, ulong.MaxValue));
+        Assert.Equal((0UL, 17UL), PortableTypedRegionPlan.PowerAffine(0, 17, ulong.MaxValue));
+    }
+
+    [Fact]
+    public void AffineCycleCompilerMatchesRepeatedScalarBodyAndGuardsStack()
+    {
+        var function = new PortableTypedFunction([], 0, I(),
+            [Number(1), Number(33), new(Op.Scalar, Opcode: 0x22), Number(17),
+             new(Op.Scalar, Opcode: 0x20), new(Op.Scalar, Opcode: 0x27), new(Op.Jump, 1)]);
+        var plan = new PortableTypedRegionPlan(function, new PortableTypedLexicalTopology(function));
+        Assert.Equal(0, plan.GetAffineCyclePeriod(0));
+        Assert.Equal(6, plan.GetAffineCyclePeriod(1));
+        Assert.Equal(0, plan.GetAffineCyclePeriod(2));
+        foreach (int iterations in new[] { 1, 2, 3, 64, 257, 1024 })
+        {
+            var initial = new List<RegionalOperand> {
+                RuntimeCellOperand.Typed(PrimitiveType.Int64, 42),
+                RuntimeCellOperand.Typed(PrimitiveType.Int64, ulong.MaxValue) };
+            var expected = new List<RegionalOperand>(initial);
+            var actual = new List<RegionalOperand>(initial);
+            for (int i = 0; i < iterations; i++)
+                Assert.True(plan.TryApplyPublicScalarInterval(1, 5, expected, 3));
+            Assert.True(plan.TryApplyAffineCycle(1, 6, iterations, actual, 3, out long operations));
+            Assert.Equal(3L * iterations, operations);
+            Assert.Equal(expected.Select(RuntimeCellOperand.Scalar), actual.Select(RuntimeCellOperand.Scalar));
+            var bounded = new List<RegionalOperand>(initial);
+            Assert.False(plan.TryApplyAffineCycle(1, 6, iterations, bounded, 2, out _));
+            Assert.Equal(initial.ToArray(), bounded.ToArray());
+            var secret = new List<RegionalOperand> {
+                RuntimeCellOperand.Typed(PrimitiveType.Int64, 42, PortableEventVisibility.Secret) };
+            var before = secret.ToArray();
+            Assert.False(plan.TryApplyAffineCycle(1, 6, iterations, secret, 3, out _));
+            Assert.Equal(before, secret.ToArray());
+        }
+        var nonaffine = function with { Code = [Number(1), Number(33), new(Op.Scalar, Opcode: 0x23),
+            Number(17), new(Op.Scalar, Opcode: 0x20), new(Op.Jump, 1)] };
+        var rejected = new PortableTypedRegionPlan(nonaffine, new PortableTypedLexicalTopology(nonaffine));
+        Assert.Equal(0, rejected.GetAffineCyclePeriod(1));
+    }
+
+    [Fact]
+    public void AffineCycleExecutionPreservesReplayAtAllShortFuelCutsAndQuantumBoundaries()
+    {
+        var function = new PortableTypedFunction([], 0, I(),
+            [Number(ulong.MaxValue), Number(33), new(Op.Scalar, Opcode: 0x22), Number(17),
+             new(Op.Scalar, Opcode: 0x20), new(Op.Scalar, Opcode: 0x27), new(Op.Jump, 1)]);
+        foreach (int fuel in Enumerable.Range(1, 40).Concat(new[] { 4094, 4095, 4096, 4097, 8193 }))
+        {
+            var reference = PortableTypedTemporal.Run([function], [0], fuel: fuel,
+                causalMode: PortableLiveCausalMode.Verify, specializeRegions: false);
+            using var expected = reference.Snapshot;
+            var optimized = PortableTypedTemporal.Run([function], [0], fuel: fuel,
+                causalMode: PortableLiveCausalMode.Adaptive, regionalScalarPublication: true,
+                regionalCertificates: true, regionalAffine: true, regionalAffineCycles: true);
+            using var actual = optimized.Snapshot;
+            Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+            Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+            Assert.True(PortableSnapshotResources.ReplayEquals(expected.Resources, actual.Resources));
+            Assert.Equal(expected.Round, actual.Round);
+            Assert.Equal(reference.Events.Count, optimized.Events.Count);
+            var a = reference.Results[0];
+            var b = optimized.Results[0];
+            Assert.Equal(a.Value, b.Value);
+            Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+            Assert.Equal(a.Fault?.GetType(), b.Fault?.GetType());
+            Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+            Assert.Equal(6 * b.AffineCycleIterations, b.AffineCycleInstructions);
+            if (fuel < 13) Assert.Equal(0L, b.AffineCycleInstructions);
+            if (fuel == 8193)
+            {
+                Assert.True(b.AffineCycleInstructions >= 8180);
+                Assert.InRange(b.AffineCycleIntervals, 2L, 3L);
+            }
+        }
+    }
+
+    [Fact]
     public void ScalarRegionPublicationDoesNotActivateForParallelOrOracleModes()
     {
         var function = new PortableTypedFunction([], 0, I(),

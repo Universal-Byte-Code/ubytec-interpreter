@@ -839,7 +839,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     {
         var context = activation.Context;
         int count = GetExclusiveTypedRegionBudget(context, requested, remainingFuel, affineCycle: true);
-        if (count != requested || period < 3 || count < period * 2 || count % period != 0 ||
+        if (count != requested || period is < 3 or > 256 || count < period * 2 || count % period != 0 ||
             !TypedCanProgress(context.Ordinal) || _lastNominalAdmission is not null)
             return 0;
         var site = Identity.PreviewTypedAffineCycle(activation, plan, pc, period, count,

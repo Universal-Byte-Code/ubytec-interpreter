@@ -8,6 +8,33 @@ using Op = Ubytec.Language.Portable.PortableTypedOperation;
 using Outcome = Ubytec.Language.Operations.RuntimeExecutionSession.Outcome<Ubytec.Language.Portable.PortableTypedTemporalResult>;
 using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 
+if (args is ["regional-affine-cycles"])
+{
+    foreach (bool mixed in new[] { false, true })
+    {
+        string cycleWorkload = mixed ? "affine-mix-loop" : "affine-add-loop";
+        Func<Outcome> baseline = mixed ? RegionalAffineLoop(new ProfileOptions("regional-scalar-affine")) :
+            RegionalScalarLoop(new ProfileOptions("regional-scalar-affine"));
+        Func<Outcome> candidate = mixed ? RegionalAffineLoop(new ProfileOptions("regional-affine-cycles")) :
+            RegionalScalarLoop(new ProfileOptions("regional-affine-cycles"));
+        var run = candidate();
+        using (var snapshot = run.Snapshot)
+        {
+            Check(run, null, 1);
+            var result = run.Results[0];
+            if (result.AffineCycleInstructions < 32000 ||
+                result.AffineCycleIterations < 320 || result.AffineCycleIntervals is < 1 or > 10)
+                throw new InvalidDataException("Affine cycle composition coverage mismatch.");
+            Console.WriteLine($"affine_cycle_coverage,{cycleWorkload},{run.Events.Count},{result.AffineCycleInstructions},{result.AffineCycleIterations},{result.AffineCycleIntervals},{result.AffineArithmeticOperations}");
+        }
+        RunPairedWorkloads(cycleWorkload, null, 1, "paired_affine_cycles", 24, [baseline, candidate]);
+        Func<Outcome> ordinary = mixed ? RegionalAffineLoop(new ProfileOptions("adaptive")) :
+            RegionalScalarLoop(new ProfileOptions("adaptive"));
+        RunPairedWorkloads(cycleWorkload, null, 1, "paired_cycles_vs_scalar", 24, [ordinary, candidate]);
+    }
+    return;
+}
+
 if (args is ["regional-affine"])
 {
     foreach (bool mixed in new[] { false, true })
@@ -340,9 +367,10 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         inlineMaterializationElision: options.Name != "inline-operand-stack-legacy",
         regionalNopExecution: options.Name == "regional-nop-rounds",
         regionalNopPublication: options.Name is "regional-nop-virtual" or "regional-nop-certified",
-        regionalScalarPublication: options.Name is "regional-scalar-virtual" or "regional-scalar-certified" or "regional-scalar-affine",
-        regionalCertificates: options.Name is "regional-nop-certified" or "regional-scalar-certified" or "regional-scalar-affine",
-        regionalAffine: options.Name == "regional-scalar-affine");
+        regionalScalarPublication: options.Name is "regional-scalar-virtual" or "regional-scalar-certified" or "regional-scalar-affine" or "regional-affine-cycles",
+        regionalCertificates: options.Name is "regional-nop-certified" or "regional-scalar-certified" or "regional-scalar-affine" or "regional-affine-cycles",
+        regionalAffine: options.Name is "regional-scalar-affine" or "regional-affine-cycles",
+        regionalAffineCycles: options.Name == "regional-affine-cycles");
 
 static Func<Outcome> RegionalAffineLoop(ProfileOptions options)
 {

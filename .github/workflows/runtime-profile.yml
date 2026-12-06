@@ -100,6 +100,17 @@ jobs:
           grep -q '^paired_regional_affine_summary,affine-mix-loop,' artifacts/profile/regional-affine.csv
           grep -q '^paired_affine_vs_scalar_summary,affine-add-loop,' artifacts/profile/regional-affine.csv
           grep -q '^paired_affine_vs_scalar_summary,affine-mix-loop,' artifacts/profile/regional-affine.csv
+      - name: Measure composed affine cycles and periodic publication
+        if: matrix.workload == 'long-loop'
+        shell: bash
+        run: |
+          set -o pipefail
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          dotnet exec "$app" regional-affine-cycles | tee artifacts/profile/regional-affine-cycles.csv
+          grep -q '^paired_affine_cycles_summary,affine-add-loop,' artifacts/profile/regional-affine-cycles.csv
+          grep -q '^paired_affine_cycles_summary,affine-mix-loop,' artifacts/profile/regional-affine-cycles.csv
+          grep -q '^paired_cycles_vs_scalar_summary,affine-add-loop,' artifacts/profile/regional-affine-cycles.csv
+          grep -q '^paired_cycles_vs_scalar_summary,affine-mix-loop,' artifacts/profile/regional-affine-cycles.csv
       - name: Probe experimental inline scalar backing
         if: matrix.workload == 'stack-shallow'
         shell: bash
