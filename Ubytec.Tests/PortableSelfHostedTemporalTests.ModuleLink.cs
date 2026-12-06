@@ -13,7 +13,7 @@ public sealed partial class PortableSelfHostedTemporalTests
     public void NativeModuleSymbolBindingsPreserveLocalIndicesAndExactTypes()
     {
         PortableEntityTypeEntry I(int depth = 0) => new(PrimitiveType.Int64, TypeModifiers.None, depth);
-        PortableEntityTypeEntry U() => new(PrimitiveType.UInt64, TypeModifiers.None);
+        PortableEntityTypeEntry U() => new(PrimitiveType.UInt64, TypeModifiers.None, 0);
         PortableTypedInstruction Push(ulong value) => new(Op.Push, LiteralType: I(), LiteralBits: value);
         var consumer = new PortableTypedBinaryPlan(0,
             [new([I()], 0, I(), [Push(42), new(Op.Initialize, 0), new(Op.Designate, 0),
