@@ -613,6 +613,49 @@ public class PortableX64BackendTests
         Assert.Equal(expected, Run(adaptive));
     }
 
+    [Theory]
+    [InlineData(0, 0, 0, 0)]
+    [InlineData(0, 1, 0, 0)]
+    [InlineData(0, 17, 0, 0)]
+    [InlineData(16, 32, 0, 0)]
+    [InlineData(15, 4097, 2, 7)]
+    [InlineData(0, 8193, 3, -1)]
+    public void PortableByteReductionsRetainCanonicalFrameAndEvaluationLedger(
+        int offset, int count, int initialIndex, long initialSum)
+    {
+        string source = PortableByteSumSource
+            .Replace("t_uint64 i 0", $"t_uint64 i {initialIndex}", StringComparison.Ordinal)
+            .Replace("t_uint64 sum 0", $"t_uint64 sum {unchecked((ulong)initialSum)}", StringComparison.Ordinal);
+        byte[] bytes = EncodeIndexed(SourceCompiler.Compile(source, emitProcessEntryPoint: false));
+        var original = PortableX64Backend.Compile(bytes);
+        var sse = PortableX64Backend.Compile(bytes, optimizeByteReductions: true);
+        var adaptive = PortableX64Backend.Compile(bytes, optimizeAdaptiveByteReductions: true);
+        Assert.Contains("; portable-byte-reduction:", sse.Assembly);
+        Assert.Contains("; portable-byte-dispatch:", adaptive.Assembly);
+        // Caller base B after reserving 48 bytes: arguments B-8/B-16,
+        // return B-24, saved RBP B-32, locals B-40/B-48, evaluation
+        // cells B-56/B-64/B-72. Seed all five ledger cells so an empty
+        // loop must preserve any byte not written by the canonical path.
+        long[] Run(PortableX64Compilation compilation)
+        {
+            string body = "sub rsp, 48\n" +
+                "mov qword [rsp-40], 101\nmov qword [rsp-48], 102\n" +
+                "mov qword [rsp-56], 103\nmov qword [rsp-64], 104\nmov qword [rsp-72], 105\n" +
+                $"lea rax, [rel fixture+{offset}]\npush rax\npush {count}\n" +
+                $"call {compilation.GetFunctionLabel(0)}\nadd rsp, 16\nmov [rsp], rax\n" +
+                "mov rax, [rsp-40]\nmov [rsp+8], rax\nmov rax, [rsp-48]\nmov [rsp+16], rax\n" +
+                "mov rax, [rsp-56]\nmov [rsp+24], rax\nmov rax, [rsp-64]\nmov [rsp+32], rax\n" +
+                "mov rax, [rsp-72]\nmov [rsp+40], rax";
+            return NativeStack.Run(body, 6, compilation.Assembly +
+                "\nalign 4096\nfixture: times 8256 db 255\n");
+        }
+        var expected = Run(original);
+        long value = unchecked(initialSum + Math.Max(0, count - initialIndex) * 255L);
+        Assert.Contains(value, expected);
+        Assert.Equal(expected, Run(sse));
+        Assert.Equal(expected, Run(adaptive));
+    }
+
     private static string ExportedMain(string body) => $$"""
         export Main as Execute () -> t_int64
         module (name:"portable-differential", version:"0.1", author:"Ubytec")

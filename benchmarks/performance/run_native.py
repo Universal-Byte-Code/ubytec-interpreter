@@ -298,6 +298,30 @@ def main():
             case["checksum"]=checksum
             report["cases"].append(case); save()
             print(kind,n,{k:round(v["median_ns"]) for k,v in case["results"].items()},flush=True)
+        # Isolate dispatch overhead and the size crossover on the same runner.
+        # Avoid multiplying the already expensive scalar-reference workloads.
+        dispatch_names=["ubcm_bytes","ubcm_adaptive_bytes","clang","rust"]
+        report["byte_dispatch_sweep"]=[]
+        for n in (1,16,32,64,128,256,512,1024,2048,8192,16384,65536,262144):
+            reps=max(16,min(20000,1048576//n))
+            samples={name:[] for name in dispatch_names}
+            checksum=None
+            for sample in range(a.samples+a.warmups):
+                shift=sample%len(dispatch_names)
+                for name in dispatch_names[shift:]+dispatch_names[:shift]:
+                    binary,target=targets[name]
+                    elapsed,actual,rss=map(int,run([binary,"sum",n,reps,target]).split())
+                    if checksum is None: checksum=actual
+                    if actual!=checksum: raise RuntimeError("byte dispatch sweep checksum mismatch")
+                    if sample>=a.warmups: samples[name].append(elapsed/reps)
+            row={"elements":n,"repetitions":reps,"checksum":checksum,
+                 "results":{name:{"samples_ns":values,"median_ns":statistics.median(values),
+                     "p95_ns":sorted(values)[math.ceil(.95*len(values))-1]}
+                     for name,values in samples.items()}}
+            report["byte_dispatch_sweep"].append(row)
+            print("native-byte-dispatch-sweep,"+str(n)+","+json.dumps(
+                {name:round(result["median_ns"],2) for name,result in row["results"].items()},sort_keys=True),flush=True)
+        save()
         if a.perf:
             env=dict(os.environ,UBYTEC_NATIVE_PROFILE="1")
             # Long resident batches amortize startup and a single oracle.
