@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Ubytec.Tests;
 
-public sealed class PortableSelfHostedTemporalTests
+public sealed partial class PortableSelfHostedTemporalTests
 {
     private static byte[] Image(string body)
     {

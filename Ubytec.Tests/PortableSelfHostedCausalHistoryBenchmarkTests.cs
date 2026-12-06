@@ -1,0 +1,212 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace Ubytec.Tests;
+
+public sealed class PortableSelfHostedCausalHistoryBenchmarkTests(ITestOutputHelper output)
+{
+    [Fact]
+    public void FiveNativeHistoryProfiles()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_NATIVE_HISTORY_BENCH") != "1")
+            return;
+        PortableSelfHostedTemporalTests.MeasureNativeHistoryProfiles(output.WriteLine);
+    }
+}
+
+public sealed partial class PortableSelfHostedTemporalTests
+{
+    // Same resident native image, authenticated resolved row ABI, arena extent,
+    // input trace and probe order. Timings include the common resident-call ABI,
+    // but exclude compilation, setup, oracle construction and output.
+    internal static void MeasureNativeHistoryProfiles(Action<string> output)
+    {
+        const int dimensions = 8, probes = 1024, samples = 3, period = 3;
+        string[] patterns = ["local", "ring", "unequal", "irregular", "ring-join"];
+        string[] modes = ["eager", "compact", "affine", "periodic", "adaptive"];
+        var runtime = NativeRuntime.Value;
+        int Entry(string name) => runtime.AuthorityEntries["TemporalTyped" + name];
+        ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+        ulong Read(nint p, int cell) => unchecked((ulong)Marshal.ReadInt64(p, cell * 8));
+        double Elapsed(long start, int count) => Stopwatch.GetElapsedTime(start).TotalNanoseconds / count;
+        output("native-history,pattern,events,mode,sample,admit_ns,event_with_remote,query_ns,meet_ns,arena_used_cells,directory_used_cells,live_bytes_per_event,owner_reserved_bytes,arena_reserved_bytes");
+        foreach (int events in new[] { 1024, 4096 })
+        foreach (string pattern in patterns)
+        {
+            var random = new Random(7301 + events);
+            var expected = new ulong[events + 1, dimensions + 1];
+            var heads = new int[dimensions + 1];
+            var ticks = new int[dimensions + 1];
+            var rowData = new long[events * 39];
+            int remoteCount = 0;
+            for (int i = 1; i <= events; i++)
+            {
+                int context = pattern switch
+                {
+                    "local" => 1,
+                    "ring" or "ring-join" => (i - 1) % 3 + 1,
+                    "unequal" => (i - 1) % 3 == 2 ? 2 : 1,
+                    _ => random.Next(1, dimensions + 1)
+                };
+                int prior = heads[context], remote = pattern == "ring-join" ? i - 1 : 0;
+                if (remote != 0) remoteCount++;
+                int offset = (i - 1) * 39;
+                rowData[offset + 1] = context;
+                rowData[offset + 2] = ++ticks[context];
+                rowData[offset + 3] = i;
+                rowData[offset + 4] = i;
+                rowData[offset + 12] = remote;
+                rowData[offset + 13] = prior;
+                for (int d = 1; d <= dimensions; d++)
+                    expected[i, d] = Math.Max(expected[prior, d], expected[remote, d]);
+                expected[i, context] = (ulong)ticks[context];
+                heads[context] = i;
+            }
+            var queries = new (int Left, int Right, int Dimension)[probes];
+            ulong queryExpected = 0, meetExpected = 0;
+            for (int q = 0; q < probes; q++)
+            {
+                int a = random.Next(1, events + 1), b = random.Next(1, events + 1), d = random.Next(1, dimensions + 1);
+                queries[q] = (a, b, d);
+                queryExpected += expected[a, d];
+                meetExpected += Math.Min(expected[a, d], expected[b, d]);
+            }
+
+            // Warm up each mode once, then rotate order on the same runner.
+            for (int sample = -1; sample < samples; sample++)
+            for (int position = 0; position < modes.Length; position++)
+            {
+                string mode = modes[(position + sample + 1) % modes.Length];
+                bool eager = mode == "eager";
+                const int scratchCells = 512;
+                int arenaCells = checked(events * 1024 + 2);
+                int ownerCells = mode switch
+                {
+                    "eager" => 866 + events,
+                    "compact" => 866 + 3 * events,
+                    "affine" => 867 + 4 * events,
+                    "periodic" => 868 + 4 * period * events,
+                    _ => 867 + 5 * events
+                };
+                nint arena = 0, owner = 0, rows = 0, scratch = 0;
+                try
+                {
+                    arena = Marshal.AllocHGlobal(arenaCells * 8);
+                    owner = Marshal.AllocHGlobal(ownerCells * 8);
+                    rows = Marshal.AllocHGlobal(rowData.Length * 8);
+                    scratch = Marshal.AllocHGlobal(scratchCells * 8);
+                    Marshal.Copy(rowData, 0, rows, rowData.Length);
+                    string prefix = eager ? "MediumCausal" : "MediumCausalCompact";
+                    string initName = mode switch
+                    {
+                        "eager" => "MediumCausalOwnerInit",
+                        "compact" => "MediumCausalCompactInit",
+                        "affine" => "MediumCausalCompactIntervalInit",
+                        "periodic" => "MediumCausalCompactPeriodicInit",
+                        _ => "MediumCausalCompactAdaptiveInit"
+                    };
+                    ulong[] init = [Addr(owner), (ulong)ownerCells, Addr(arena), (ulong)arenaCells, (ulong)events, 3];
+                    if (mode == "periodic") init = [.. init, (ulong)period];
+                    Assert.Equal(1UL, runtime.Image.Invoke(Entry(initName), init.AsSpan()));
+
+                    int projectEntry = Entry(prefix + "Project"), counterEntry = Entry(prefix + "Counter"), meetEntry = Entry(prefix + "Meet");
+                    ulong[] project = [Addr(owner), (ulong)ownerCells, Addr(arena), (ulong)arenaCells, 0, 39, Addr(scratch), scratchCells];
+                    ulong[] counter = [Addr(owner), (ulong)ownerCells, Addr(arena), (ulong)arenaCells, 0, 0, Addr(scratch), scratchCells];
+                    ulong[] meet = [Addr(owner), (ulong)ownerCells, Addr(arena), (ulong)arenaCells, 0, 0, 0, Addr(scratch), scratchCells];
+                    long start = Stopwatch.GetTimestamp();
+                    for (int i = 0; i < events; i++)
+                    {
+                        project[4] = Addr(rows + i * 39 * 8);
+                        if (runtime.Image.Invoke(projectEntry, project.AsSpan()) == 0)
+                            throw new InvalidOperationException($"Native admission rejected {pattern}/{mode} at ordinal {i + 1}.");
+                    }
+                    double admitNs = Elapsed(start, events);
+                    Assert.Equal((ulong)events, Read(owner, 2));
+                    ulong arenaUsed = runtime.Image.Invoke(Entry("CausalHierarchyUsed"), new ulong[] { Addr(arena), (ulong)arenaCells }.AsSpan());
+                    Assert.InRange(arenaUsed, 2UL, (ulong)arenaCells);
+                    ulong directoryUsed = mode switch
+                    {
+                        "eager" => 866UL + (ulong)events,
+                        "compact" => 866UL + 3UL * (ulong)events,
+                        "affine" => 867UL + 4UL * Read(owner, 866),
+                        "periodic" => 868UL + 4UL * period * Read(owner, 866),
+                        _ => 867UL + 5UL * Read(owner, 866)
+                    };
+                    Assert.InRange(directoryUsed, 866UL, (ulong)ownerCells);
+
+                    ulong queryChecksum = 0, meetChecksum = 0;
+                    start = Stopwatch.GetTimestamp();
+                    foreach (var q in queries)
+                    {
+                        counter[4] = (ulong)q.Left; counter[5] = (ulong)q.Dimension;
+                        queryChecksum += runtime.Image.Invoke(counterEntry, counter.AsSpan());
+                    }
+                    double queryNs = Elapsed(start, probes);
+                    start = Stopwatch.GetTimestamp();
+                    foreach (var q in queries)
+                    {
+                        meet[4] = (ulong)q.Left; meet[5] = (ulong)q.Right; meet[6] = (ulong)q.Dimension;
+                        meetChecksum += runtime.Image.Invoke(meetEntry, meet.AsSpan());
+                    }
+                    double meetNs = Elapsed(start, probes);
+                    Assert.Equal(queryExpected, queryChecksum);
+                    Assert.Equal(meetExpected, meetChecksum);
+
+                    // Exhaustive per-ordinal oracle and pointwise meet oracle outside timing.
+                    // A checksum by itself would not establish historical parity.
+                    if (sample == 0)
+                    {
+                        for (int i = 1; i <= events; i++)
+                        for (int d = 1; d <= dimensions; d++)
+                        {
+                            counter[4] = (ulong)i; counter[5] = (ulong)d;
+                            Assert.Equal(expected[i, d], runtime.Image.Invoke(counterEntry, counter.AsSpan()));
+                        }
+                        foreach (var q in queries)
+                        {
+                            meet[4] = (ulong)q.Left; meet[5] = (ulong)q.Right; meet[6] = (ulong)q.Dimension;
+                            Assert.Equal(Math.Min(expected[q.Left, q.Dimension], expected[q.Right, q.Dimension]), runtime.Image.Invoke(meetEntry, meet.AsSpan()));
+                        }
+                    }
+                    if (sample >= 0)
+                        output(FormattableString.Invariant($"native-history,{pattern},{events},{mode},{sample},{admitNs:F1},{remoteCount},{queryNs:F1},{meetNs:F1},{arenaUsed},{directoryUsed},{8.0 * (arenaUsed + directoryUsed) / events:F3},{8L * ownerCells},{8L * arenaCells}"));
+
+                    // Isolated adaptive detector: the private action only stages scratch.
+                    // Compare a two-cycle hit and a cold miss on the identical five-row
+                    // independent ring prefix, not a repeatedly mutated published state.
+                    if (mode == "adaptive" && pattern == "ring")
+                    {
+                        Assert.Equal(1UL, runtime.Image.Invoke(Entry(initName), init.AsSpan()));
+                        for (int i = 0; i < 5; i++)
+                        {
+                            project[4] = Addr(rows + i * 39 * 8);
+                            Assert.NotEqual(0UL, runtime.Image.Invoke(projectEntry, project.AsSpan()));
+                        }
+                        int actionEntry = Entry("MediumCausalCompactAdaptiveAction");
+                        foreach (bool hit in new[] { true, false })
+                        {
+                            ulong[] action = [Addr(owner), 0, hit ? 3UL : 6UL, hit ? 2UL : 1UL, 0, 6, Addr(scratch)];
+                            ulong predicted = hit ? 4UL : 0UL;
+                            Assert.Equal(predicted, runtime.Image.Invoke(actionEntry, action.AsSpan()));
+                            ulong sum = 0;
+                            start = Stopwatch.GetTimestamp();
+                            for (int i = 0; i < probes; i++) sum += runtime.Image.Invoke(actionEntry, action.AsSpan());
+                            double detectNs = Elapsed(start, probes);
+                            Assert.Equal(predicted * probes, sum);
+                            Assert.Equal(5UL, Read(owner, 2));
+                            if (sample >= 0)
+                                output(FormattableString.Invariant($"native-history-detector,{events},{sample},{(hit ? "hit" : "miss")},{detectNs:F1}"));
+                        }
+                    }
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(scratch); Marshal.FreeHGlobal(rows);
+                    Marshal.FreeHGlobal(owner); Marshal.FreeHGlobal(arena);
+                }
+            }
+        }
+    }
+}
