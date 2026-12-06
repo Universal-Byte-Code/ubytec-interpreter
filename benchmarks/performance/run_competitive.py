@@ -37,7 +37,17 @@ static NOINLINE uint64_t mix(uint64_t x,uint64_t n) {
     for(uint64_t i=0;i<n;++i)x=(33*x+i)&1048575;
     return x;
 }
+static NOINLINE uint64_t gcd_program(uint64_t n) {
+    uint64_t checksum=123;
+    for(uint64_t i=0;i<n;++i){
+        uint64_t a=123+(i*17)%997,b=101+(i*29)%991;
+        while(b){uint64_t r=a%b;a=b;b=r;}
+        checksum=(checksum*33+a)&1048575;
+    }
+    return checksum;
+}
 uint64_t batch(uint64_t n,uint64_t reps,uint64_t mode) {
+    if(mode==3)return gcd_program(n);
     uint64_t check=0;
     for(uint64_t i=0;i<reps;++i){
         uint64_t x=UINT64_MAX-i;
@@ -75,8 +85,19 @@ fn mix(mut x:u64,n:u64)->u64 {
     for i in 0..n {x=x.wrapping_mul(33).wrapping_add(i)&1048575;}
     x
 }
+#[inline(never)]
+fn gcd_program(n:u64)->u64 {
+    let mut checksum=123u64;
+    for i in 0..n {
+        let (mut a,mut b)=(123+(i*17)%997,101+(i*29)%991);
+        while b!=0 {let r=a%b;a=b;b=r;}
+        checksum=(checksum*33+a)&1048575;
+    }
+    checksum
+}
 #[no_mangle]
 pub extern "C" fn batch(n:u64,reps:u64,mode:u64)->u64 {
+    if mode==3 {return gcd_program(n);}
     let mut check=0;
     for i in 0..reps {
         let x=u64::MAX-i;
@@ -141,7 +162,18 @@ class Program
         unchecked { for(ulong i=0;i<n;++i)x=(33*x+i)&1048575;return x; }
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
+    static ulong GcdProgram(ulong n) {
+        ulong checksum=123;
+        for(ulong i=0;i<n;++i){
+            ulong a=123+(i*17)%997,b=101+(i*29)%991;
+            while(b!=0){ulong r=a%b;a=b;b=r;}
+            checksum=(checksum*33+a)&1048575;
+        }
+        return checksum;
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
     static ulong Batch(ulong n,ulong reps,ulong mode) {
+        if(mode==3)return GcdProgram(n);
         ulong check=0;
         for(ulong i=0;i<reps;++i){
             ulong x=ulong.MaxValue-i;
@@ -190,6 +222,11 @@ def run(args, env=None):
 
 def expected(n, reps, mode):
     # Independent iterative coefficient oracle, outside measured time.
+    if mode == 3:
+        checksum=123
+        for i in range(n):
+            checksum=(checksum*33+math.gcd(123+i*17%997,101+i*29%991))&1048575
+        return checksum
     a,c,y=1,0,17
     if mode == 2:
         for i in range(n):
@@ -241,14 +278,16 @@ def main():
                         ["gcc","clang","rustc","node","dotnet"]},
             "dotnet_tiered_compilation":False,
             "samples":args.samples,"warmups":5,
-            "scope":"resident external value kernels only; no causal history",
+            "scope":"resident external value kernels and finite gcd program; no causal history",
             "rss_scope":"whole-process peak RSS incl runtime/startup, KiB; not guest live memory",
             "results":[]}
     cases=[(mode,turns//8,turns) for turns in [128,1024,10000,100000,999992] for mode in [0,1]]
     cases += [(2,n,None) for n in [1000,2000000]]
+    cases += [(3,n,None) for n in [128,512]]
     print("competitive,backend,kernel,iterations,ubc_equivalent_turns,reps,p50_ns,p95_ns,p99_ns,peak_rss_kib",flush=True)
     for case,(mode,n,turns) in enumerate(cases):
-        reps=4096 if mode==1 else min(8192,max(4,2000000//n))
+        # GCD is one finite program per sample; no repeated constant call hoisting.
+        reps=1 if mode==3 else 4096 if mode==1 else min(8192,max(4,2000000//n))
         oracle=expected(n,reps,mode)
         order=list(commands)
         order=order[case%len(order):]+order[:case%len(order)]
@@ -260,7 +299,7 @@ def main():
             if len(rows)!=args.samples or any(v!=oracle for _,v in rows):
                 raise RuntimeError(f"oracle mismatch: {backend}/{mode}/{n}: {rows[:2]} != {oracle}")
             ns=sorted(t/reps for t,_ in rows)
-            row={"backend":backend,"kernel":["pair-loop","pair-power","mix"][mode],
+            row={"backend":backend,"kernel":["pair-loop","pair-power","mix","gcd-program"][mode],
                  "iterations":n,"ubc_equivalent_turns":turns,"reps":reps,
                  "p50_ns":statistics.median(ns),"p95_ns":percentile(ns,.95),
                  "p99_ns":percentile(ns,.99),"peak_rss_kib":int(rssfile.read_text().strip()),

@@ -576,3 +576,29 @@ with repeated fixed inputs, moving repeated oracle computation out of the
 profiled batch. PMU counters remain whole-process measurements, with
 initialization and one oracle, and may be unavailable on hosted runners.
 No synthetic counters or cross-run speedups are inferred.
+
+### Finite application comparison: GCD checksum
+
+The same finite program processes 128 or 512 pairs
+`(123 + (i*17)%997, 101 + (i*29)%991)`, computes each greatest
+common divisor via Euclid and folds it into
+`checksum = (33*checksum + gcd) & 1048575`, starting at 123.
+It exercises mutable bindings, calls, conditional loops and non-affine
+integer remainder rather than a preselected affine power. Every run
+must return the independently computed checksum; Ubytec must terminate
+normally, not exhaust fuel.
+
+`FiniteGcdProgramComparison` measures managed temporal execution
+(including admission/snapshot construction) and native self-hosted
+materialized scheduling (admission/preparation separately; no disk).
+Both use the same typed function plan. Native reserved bytes are explicit
+test fixture allocations including the bounded full journal, not RSS.
+Managed allocated bytes are cumulative allocation, not peak memory.
+External `gcd-program` cases in `run_competitive.py` run on the same
+runner using GCC, Clang, Rust, V8 WASM and .NET JIT. Each timed sample is
+a full terminating program call, with five warmups and an independent
+Python GCD oracle. External runtimes have no causal history or fuel.
+Source compilation and process startup are excluded from these timings.
+The self-hosted measurement is deliberately the full materialized
+baseline, not yet the optimized paged/TJIT coordinator; do not infer
+production-loader throughput or memory parity from these rows.
