@@ -15,9 +15,12 @@ public sealed partial class PortableSelfHostedTemporalTests
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PROGRAM_BENCH") != "1") return;
         Console.WriteLine("finite-program,backend,pairs,sample,prepare_ns,execute_ns,events,managed_allocated_bytes,native_reserved_bytes,checksum");
-        foreach (int pairs in new[] { 128, 512 })
+        Console.WriteLine("program-suite,backend,workload,size,sample,prepare_ns,execute_ns,events,managed_allocated_bytes,native_reserved_bytes,checksum");
+        foreach ((string workload, int pairs) in new (string, int)[]
+            { ("gcd-program", 128), ("gcd-program", 512), ("packed-sort", 16), ("packed-sort", 64),
+              ("matrix-generated", 4), ("matrix-generated", 8), ("mandelbrot-fixed", 8), ("mandelbrot-fixed", 16) })
         {
-            string source = $$"""
+            string source = workload == "gcd-program" ? $$"""
                 process Root = Main
                 module (name:"finite-gcd",version:"0.1",author:"Ubytec")
                 {
@@ -46,7 +49,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                         return @a
                     }
                 }
-                """;
+                """ : GeneralProgramSource(workload, pairs);
             var batch = PortableTypedProcessSource.Compile(source);
             var original = PortableTypedBinary.DecodeModule(batch.Image);
             // The common-medium scheduler requires an admitted medium.
@@ -55,14 +58,15 @@ public sealed partial class PortableSelfHostedTemporalTests
             var plan = original with { Topology = original.Topology! with { Media = [medium] } };
             byte[] bytes = PortableTypedBinary.EncodePayload(plan);
             byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
-            ulong expected = 123;
-            for (int i = 0; i < pairs; i++)
+            ulong expected = GeneralProgramOracle(workload, pairs);
+            int fuel = workload switch
             {
-                ulong gcd = (ulong)System.Numerics.BigInteger.GreatestCommonDivisor(
-                    123 + i * 17 % 997, 101 + i * 29 % 991);
-                expected = (expected * 33 + gcd) & 1048575;
-            }
-            int fuel = pairs * 512 + 1024, eventCapacity = fuel + 128;
+                "packed-sort" => pairs * 4096 + 1024,
+                "matrix-generated" => 4096 + 128 * pairs * pairs * pairs,
+                "mandelbrot-fixed" => 4096 + 2048 * pairs * pairs,
+                _ => pairs * 512 + 1024
+            };
+            int eventCapacity = fuel + 128;
             var runtime = NativeRuntime.Value;
             var buffers = new List<nint>();
             long reserved = 0;
@@ -124,7 +128,11 @@ public sealed partial class PortableSelfHostedTemporalTests
                         Assert.Equal(expected, Read(states, 5));
                         Assert.Equal(count, Read(events, checked((int)((count - 1) * 39 + 4))));
                         if (sample >= 0)
-                            Console.WriteLine(FormattableString.Invariant($"finite-program,ubytec-self-hosted-materialized,{pairs},{sample},{preparation:F0},{execution:F0},{count},,{reserved},{expected}"));
+                        {
+                            if (workload == "gcd-program")
+                                Console.WriteLine(FormattableString.Invariant($"finite-program,ubytec-self-hosted-materialized,{pairs},{sample},{preparation:F0},{execution:F0},{count},,{reserved},{expected}"));
+                            Console.WriteLine(FormattableString.Invariant($"program-suite,ubytec-self-hosted-materialized,{workload},{pairs},{sample},{preparation:F0},{execution:F0},{count},,{reserved},{expected}"));
+                        }
                     }
                     else
                     {
@@ -141,11 +149,191 @@ public sealed partial class PortableSelfHostedTemporalTests
                         Assert.Null(result.Fault);
                         Assert.Equal(expected, unchecked((ulong)result.Value!.Value.Bits));
                         if (sample >= 0)
-                            Console.WriteLine(FormattableString.Invariant($"finite-program,ubytec-dotnet-temporal,{pairs},{sample},,{elapsed:F0},{managed.Events.Count},{allocated},,{expected}"));
+                        {
+                            if (workload == "gcd-program")
+                                Console.WriteLine(FormattableString.Invariant($"finite-program,ubytec-dotnet-temporal,{pairs},{sample},,{elapsed:F0},{managed.Events.Count},{allocated},,{expected}"));
+                            Console.WriteLine(FormattableString.Invariant($"program-suite,ubytec-dotnet-temporal,{workload},{pairs},{sample},,{elapsed:F0},{managed.Events.Count},{allocated},,{expected}"));
+                        }
                     }
                 }
             }
             finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
         }
+    }
+
+    // These intentionally use the common scalar profile: packed nibble
+    // sorting and generated matrix elements are not array-memory tests.
+    private static string GeneralProgramSource(string workload, int n) => workload switch
+    {
+        "packed-sort" => $$"""
+            process Root = Main
+            module (name:"packed-sort",version:"0.1",author:"Ubytec")
+            {
+                func Main() -> t_uint64
+                {
+                    t_uint64 i 0
+                    t_uint64 checksum 123
+                    while @i < {{n}}UL
+                        checksum = (@checksum * 33UL + SortBlock(@i)) & 1048575UL
+                        ++i
+                    end
+                    return @checksum
+                }
+                func SortBlock(t_uint64 input) -> t_uint64
+                {
+                    t_uint64 seed 0
+                    t_uint64 packed 0
+                    t_uint64 place 0
+                    t_uint64 pass 0
+                    t_uint64 j 0
+                    t_uint64 a 0
+                    t_uint64 b 0
+                    seed = 123UL + @input * 31UL
+                    place = 1UL
+                    while @j < 8UL
+                        seed = (@seed * 17UL + 13UL) & 255UL
+                        packed = @packed + (@seed / 16UL) * @place
+                        place = @place * 16UL
+                        ++j
+                    end
+                    while @pass < 7UL
+                        j = 0UL
+                        place = 1UL
+                        while @j < 7UL - @pass
+                            a = (@packed / @place) % 16UL
+                            b = (@packed / (@place * 16UL)) % 16UL
+                            if @a > @b
+                                packed = @packed + (@a - @b) * @place * 15UL
+                            end
+                            place = @place * 16UL
+                            ++j
+                        end
+                        ++pass
+                    end
+                    return @packed
+                }
+            }
+            """,
+        "matrix-generated" => $$"""
+            process Root = Main
+            module (name:"matrix-generated",version:"0.1",author:"Ubytec")
+            {
+                func Main() -> t_uint64
+                {
+                    t_uint64 i 0
+                    t_uint64 j 0
+                    t_uint64 checksum 123
+                    while @i < {{n}}UL
+                        j = 0UL
+                        while @j < {{n}}UL
+                            checksum = (@checksum * 33UL + Dot(@i, @j)) & 1048575UL
+                            ++j
+                        end
+                        ++i
+                    end
+                    return @checksum
+                }
+                func Dot(t_uint64 i,t_uint64 j) -> t_uint64
+                {
+                    t_uint64 k 0
+                    t_uint64 total 0
+                    while @k < {{n}}UL
+                        total = @total + ((@i * 17UL + @k * 13UL + 3UL) % 31UL) * ((@k * 7UL + @j * 11UL + 5UL) % 29UL)
+                        ++k
+                    end
+                    return @total
+                }
+            }
+            """,
+        "mandelbrot-fixed" => $$"""
+            process Root = Main
+            module (name:"mandelbrot-fixed",version:"0.1",author:"Ubytec")
+            {
+                func Main() -> t_int64
+                {
+                    t_int64 i 0
+                    t_int64 j 0
+                    t_int64 checksum 123
+                    while @i < {{n}}L
+                        j = 0L
+                        while @j < {{n}}L
+                            checksum = (@checksum * 33L + Escape(@j * 768L / {{n}}L - 512L, @i * 512L / {{n}}L - 256L)) & 1048575L
+                            ++j
+                        end
+                        ++i
+                    end
+                    return @checksum
+                }
+                func Escape(t_int64 cx,t_int64 cy) -> t_int64
+                {
+                    t_int64 x 0
+                    t_int64 y 0
+                    t_int64 nextX 0
+                    t_int64 steps 0
+                    while @steps < 16L
+                        if @x * @x + @y * @y > 262144L
+                            break
+                        end
+                        nextX = (@x * @x - @y * @y) / 256L + @cx
+                        y = (2L * @x * @y) / 256L + @cy
+                        x = @nextX
+                        ++steps
+                    end
+                    return @steps
+                }
+            }
+            """,
+        _ => throw new ArgumentOutOfRangeException(nameof(workload))
+    };
+
+    private static ulong GeneralProgramOracle(string workload, int n)
+    {
+        ulong checksum = 123;
+        void Add(ulong value) => checksum = (checksum * 33 + value) & 1048575;
+        if (workload == "gcd-program")
+        {
+            for (int i = 0; i < n; i++)
+                Add((ulong)System.Numerics.BigInteger.GreatestCommonDivisor(123 + i * 17 % 997, 101 + i * 29 % 991));
+        }
+        else if (workload == "packed-sort")
+        {
+            for (int i = 0; i < n; i++)
+            {
+                int seed = 123 + i * 31;
+                var digits = new int[8];
+                for (int j = 0; j < 8; j++)
+                {
+                    seed = (seed * 17 + 13) & 255;
+                    digits[j] = seed / 16;
+                }
+                Array.Sort(digits);
+                ulong packed = 0;
+                for (int j = 0; j < 8; j++) packed |= (ulong)digits[j] << (4 * j);
+                Add(packed);
+            }
+        }
+        else if (workload == "matrix-generated")
+        {
+            for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+                Add((ulong)Enumerable.Range(0, n).Sum(k => ((i * 17 + k * 13 + 3) % 31) * ((k * 7 + j * 11 + 5) % 29)));
+        }
+        else if (workload == "mandelbrot-fixed")
+        {
+            for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+            {
+                long cx = j * 768 / n - 512, cy = i * 512 / n - 256, x = 0, y = 0;
+                ulong count = 0;
+                while (count < 16 && x * x + y * y <= 262144)
+                {
+                    (x, y) = ((x * x - y * y) / 256 + cx, 2 * x * y / 256 + cy);
+                    count++;
+                }
+                Add(count);
+            }
+        }
+        else throw new ArgumentOutOfRangeException(nameof(workload));
+        return checksum;
     }
 }

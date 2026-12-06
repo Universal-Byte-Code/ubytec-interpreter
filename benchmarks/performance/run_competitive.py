@@ -46,7 +46,44 @@ static NOINLINE uint64_t gcd_program(uint64_t n) {
     }
     return checksum;
 }
+
+static NOINLINE uint64_t general_program(uint64_t n,uint64_t mode) {
+    uint64_t checksum=123;
+    if(mode==4) {
+        for(uint64_t i=0;i<n;++i) {
+            uint64_t seed=123+i*31,packed=0,place=1;
+            for(uint64_t j=0;j<8;++j){seed=(seed*17+13)&255;packed+=(seed/16)*place;place*=16;}
+            for(uint64_t pass=0;pass<7;++pass) {
+                place=1;
+                for(uint64_t j=0;j<7-pass;++j) {
+                    uint64_t a=(packed/place)%16,b=(packed/(place*16))%16;
+                    if(a>b)packed+=(a-b)*place*15;
+                    place*=16;
+                }
+            }
+            checksum=(checksum*33+packed)&1048575;
+        }
+    } else if(mode==5) {
+        for(uint64_t i=0;i<n;++i)for(uint64_t j=0;j<n;++j) {
+            uint64_t sum=0;
+            for(uint64_t k=0;k<n;++k)sum+=((i*17+k*13+3)%31)*((k*7+j*11+5)%29);
+            checksum=(checksum*33+sum)&1048575;
+        }
+    } else {
+        for(int64_t i=0;i<(int64_t)n;++i)for(int64_t j=0;j<(int64_t)n;++j) {
+            int64_t cx=j*768/(int64_t)n-512,cy=i*512/(int64_t)n-256,x=0,y=0;
+            uint64_t steps=0;
+            while(steps<16 && x*x+y*y<=262144) {
+                int64_t next=(x*x-y*y)/256+cx;
+                y=2*x*y/256+cy;x=next;++steps;
+            }
+            checksum=(checksum*33+steps)&1048575;
+        }
+    }
+    return checksum;
+}
 uint64_t batch(uint64_t n,uint64_t reps,uint64_t mode) {
+    if(mode>=4)return general_program(n,mode);
     if(mode==3)return gcd_program(n);
     uint64_t check=0;
     for(uint64_t i=0;i<reps;++i){
@@ -95,8 +132,46 @@ fn gcd_program(n:u64)->u64 {
     }
     checksum
 }
+
+#[inline(never)]
+fn general_program(n:u64,mode:u64)->u64 {
+    let mut checksum=123u64;
+    if mode==4 {
+        for i in 0..n {
+            let (mut seed,mut packed,mut place)=(123+i*31,0u64,1u64);
+            for _ in 0..8 {seed=(seed*17+13)&255;packed+=(seed/16)*place;place*=16;}
+            for pass in 0..7 {
+                place=1;
+                for _ in 0..7-pass {
+                    let a=(packed/place)%16;let b=(packed/(place*16))%16;
+                    if a>b {packed+=(a-b)*place*15;}
+                    place*=16;
+                }
+            }
+            checksum=(checksum*33+packed)&1048575;
+        }
+    } else if mode==5 {
+        for i in 0..n {for j in 0..n {
+            let mut sum=0;
+            for k in 0..n {sum+=((i*17+k*13+3)%31)*((k*7+j*11+5)%29);}
+            checksum=(checksum*33+sum)&1048575;
+        }}
+    } else {
+        let n=n as i64;
+        for i in 0..n {for j in 0..n {
+            let (cx,cy)=(j*768/n-512,i*512/n-256);
+            let (mut x,mut y,mut steps)=(0i64,0i64,0u64);
+            while steps<16 && x*x+y*y<=262144 {
+                (x,y)=((x*x-y*y)/256+cx,2*x*y/256+cy);steps+=1;
+            }
+            checksum=(checksum*33+steps)&1048575;
+        }}
+    }
+    checksum
+}
 #[no_mangle]
 pub extern "C" fn batch(n:u64,reps:u64,mode:u64)->u64 {
+    if mode>=4 {return general_program(n,mode);}
     if mode==3 {return gcd_program(n);}
     let mut check=0;
     for i in 0..reps {
@@ -171,8 +246,45 @@ class Program
         }
         return checksum;
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static ulong GeneralProgram(ulong n,ulong mode) {
+        ulong checksum=123;
+        if(mode==4) {
+            for(ulong i=0;i<n;++i) {
+                ulong seed=123+i*31,packed=0,place=1;
+                for(int j=0;j<8;++j){seed=(seed*17+13)&255;packed+=(seed/16)*place;place*=16;}
+                for(int pass=0;pass<7;++pass) {
+                    place=1;
+                    for(int j=0;j<7-pass;++j) {
+                        ulong a=(packed/place)%16,b=(packed/(place*16))%16;
+                        if(a>b)packed+=(a-b)*place*15;
+                        place*=16;
+                    }
+                }
+                checksum=(checksum*33+packed)&1048575;
+            }
+        } else if(mode==5) {
+            for(ulong i=0;i<n;++i)for(ulong j=0;j<n;++j) {
+                ulong sum=0;
+                for(ulong k=0;k<n;++k)sum+=((i*17+k*13+3)%31)*((k*7+j*11+5)%29);
+                checksum=(checksum*33+sum)&1048575;
+            }
+        } else {
+            for(long i=0;i<(long)n;++i)for(long j=0;j<(long)n;++j) {
+                long cx=j*768/(long)n-512,cy=i*512/(long)n-256,x=0,y=0;
+                ulong steps=0;
+                while(steps<16 && x*x+y*y<=262144) {
+                    (x,y)=((x*x-y*y)/256+cx,2*x*y/256+cy);++steps;
+                }
+                checksum=(checksum*33+steps)&1048575;
+            }
+        }
+        return checksum;
+    }
     [MethodImpl(MethodImplOptions.NoInlining)]
     static ulong Batch(ulong n,ulong reps,ulong mode) {
+        if(mode>=4)return GeneralProgram(n,mode);
         if(mode==3)return GcdProgram(n);
         ulong check=0;
         for(ulong i=0;i<reps;++i){
@@ -222,6 +334,35 @@ def run(args, env=None):
 
 def expected(n, reps, mode):
     # Independent iterative coefficient oracle, outside measured time.
+    if mode >= 4:
+        checksum=123
+        def add(value):
+            nonlocal checksum
+            checksum=(checksum*33+value)&1048575
+        if mode == 4:
+            for i in range(n):
+                seed=123+i*31
+                digits=[]
+                for _ in range(8):
+                    seed=(seed*17+13)&255
+                    digits.append(seed//16)
+                add(sum(v << (4*j) for j,v in enumerate(sorted(digits))))
+        elif mode == 5:
+            for i in range(n):
+                for j in range(n):
+                    add(sum(((i*17+k*13+3)%31)*((k*7+j*11+5)%29) for k in range(n)))
+        else:
+            def div256(v):
+                return v//256 if v>=0 else -((-v)//256)
+            for i in range(n):
+                for j in range(n):
+                    cx,cy=j*768//n-512,i*512//n-256
+                    x=y=steps=0
+                    while steps<16 and x*x+y*y<=262144:
+                        x,y=div256(x*x-y*y)+cx,div256(2*x*y)+cy
+                        steps+=1
+                    add(steps)
+        return checksum
     if mode == 3:
         checksum=123
         for i in range(n):
@@ -278,16 +419,19 @@ def main():
                         ["gcc","clang","rustc","node","dotnet"]},
             "dotnet_tiered_compilation":False,
             "samples":args.samples,"warmups":5,
-            "scope":"resident external value kernels and finite gcd program; no causal history",
+            "scope":"resident external value kernels and finite scalar programs; no causal history",
             "rss_scope":"whole-process peak RSS incl runtime/startup, KiB; not guest live memory",
             "results":[]}
     cases=[(mode,turns//8,turns) for turns in [128,1024,10000,100000,999992] for mode in [0,1]]
     cases += [(2,n,None) for n in [1000,2000000]]
     cases += [(3,n,None) for n in [128,512]]
+    cases += [(4,n,None) for n in [16,64]]
+    cases += [(5,n,None) for n in [4,8]]
+    cases += [(6,n,None) for n in [8,16]]
     print("competitive,backend,kernel,iterations,ubc_equivalent_turns,reps,p50_ns,p95_ns,p99_ns,peak_rss_kib",flush=True)
     for case,(mode,n,turns) in enumerate(cases):
         # GCD is one finite program per sample; no repeated constant call hoisting.
-        reps=1 if mode==3 else 4096 if mode==1 else min(8192,max(4,2000000//n))
+        reps=1 if mode>=3 else 4096 if mode==1 else min(8192,max(4,2000000//n))
         oracle=expected(n,reps,mode)
         order=list(commands)
         order=order[case%len(order):]+order[:case%len(order)]
@@ -299,7 +443,7 @@ def main():
             if len(rows)!=args.samples or any(v!=oracle for _,v in rows):
                 raise RuntimeError(f"oracle mismatch: {backend}/{mode}/{n}: {rows[:2]} != {oracle}")
             ns=sorted(t/reps for t,_ in rows)
-            row={"backend":backend,"kernel":["pair-loop","pair-power","mix","gcd-program"][mode],
+            row={"backend":backend,"kernel":["pair-loop","pair-power","mix","gcd-program","packed-sort","matrix-generated","mandelbrot-fixed"][mode],
                  "iterations":n,"ubc_equivalent_turns":turns,"reps":reps,
                  "p50_ns":statistics.median(ns),"p95_ns":percentile(ns,.95),
                  "p99_ns":percentile(ns,.99),"peak_rss_kib":int(rssfile.read_text().strip()),

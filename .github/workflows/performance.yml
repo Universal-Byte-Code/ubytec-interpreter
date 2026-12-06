@@ -86,7 +86,7 @@ jobs:
         env:
           UBYTEC_NATIVE_HISTORY_BENCH: '1'
         run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableSelfHostedCausalHistoryBenchmarkTests.FiveNativeHistoryProfiles --logger "console;verbosity=detailed" --logger "trx;LogFileName=native-history.trx" --results-directory artifacts/native-history
-      - name: Finite branching program across Ubytec runtimes
+      - name: Finite program suite across Ubytec runtimes
         env:
           UBYTEC_PROGRAM_BENCH: '1'
         run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableSelfHostedTemporalTests.FiniteGcdProgramComparison --logger "console;verbosity=detailed" --logger "trx;LogFileName=finite-program.trx" --results-directory artifacts/programs

@@ -602,3 +602,24 @@ Source compilation and process startup are excluded from these timings.
 The self-hosted measurement is deliberately the full materialized
 baseline, not yet the optimized paged/TJIT coordinator; do not infer
 production-loader throughput or memory parity from these rows.
+
+### Finite scalar program suite
+
+The same-runner performance workflow extends the GCD program with packed
+eight-nibble bubble sort (16/64 blocks), generated matrix multiplication
+(4/8 square dimensions) and signed fixed-point Mandelbrot (8/16 square
+grid, scale 256, 16 iterations maximum). All programs terminate normally,
+produce the same checked checksum in every backend, and receive no
+manual algebraic shortcuts. The independent oracles use library GCD,
+sorted digits, direct dot products and signed truncation toward zero.
+The source sizes are fixed for UBC; external backends receive the size
+at runtime. These are small scalar programs, not array-memory benchmarks:
+the full common-medium aggregate/memory path is not yet a comparable
+target. Matrix elements are generated inside the measured computation.
+The materialized self-hosted run reports admission/preparation separately
+from execution; the managed temporal path includes its admission/session
+setup. External resident programs exclude runtime startup and perform no
+temporal publication. Allocated bytes, reserved native bytes, and external
+whole-process RSS are different metrics. The optimized paged/virtual
+scheduler, actual array sorting, and equivalent durable history are
+separate future comparison rows, not claims made by this suite.
