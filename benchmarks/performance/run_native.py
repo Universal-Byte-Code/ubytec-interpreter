@@ -209,12 +209,17 @@ def main():
         targets={name:(exe,i) for i,name in enumerate(names)}
         # Link canonical variants separately: their internal symbols may
         # collide with legacy implementations even with distinct exports.
-        for name,flags in [("ubcm",[]),("ubcm_tail",["--tail-calls"]),("ubcm_regs",["--scalar-regions"]),("ubcm_frame",["--scalar-frame-registers"]),("ubcm_imm",["--scalar-frame-registers","--scalar-immediates"])]:
+        for name,flags in [("ubcm",[]),("ubcm_tail",["--tail-calls"]),("ubcm_regs",["--scalar-regions"]),("ubcm_frame",["--scalar-frame-registers"]),("ubcm_imm",["--scalar-frame-registers","--scalar-immediates"]),("ubcm_branch",["--scalar-frame-registers","--scalar-immediates","--scalar-branches"])]:
             asm=out/(name+".nasm"); obj=out/(name+".o"); module=out/(name+".ubcm")
             build(name+"_compile",["dotnet",compiler,out/"kernels.ubc","--portable-x64","--library",
                 *flags,"--portable-module",module,"--host-export",f"Mix=ubytec_host_{name}_Mix",
                 "--host-export",f"Sum=ubytec_host_{name}_Sum","-o",asm],asm)
             run(["dotnet",compiler,"--verify-module",module])
+            if name=="ubcm_branch":
+                branch_sites=asm.read_text().count("; scalar-branch")
+                report["scalar_branch_sites"]=branch_sites
+                print("native-scalar-branch,"+str(branch_sites),flush=True)
+                if branch_sites==0: raise RuntimeError("scalar-branch benchmark did not fuse a predicate")
             if name=="ubcm_imm":
                 immediate_sites=asm.read_text().count("; scalar-immediate")
                 report["scalar_immediate_sites"]=immediate_sites

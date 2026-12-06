@@ -459,6 +459,28 @@ public class PortableX64BackendTests
         Assert.Equal(usesImmediate, optimized.Assembly.Contains("; scalar-immediate", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("push 3\npush 5\nlt", 11L)]
+    [InlineData("push 5\npush 3\nlt", 22L)]
+    [InlineData("push 3\npush 5\nlt\npush 0\neq", 22L)]
+    [InlineData("push 5\npush 3\nlt\npush 0\neq", 11L)]
+    [InlineData("push 3\npush 5\nlt\npush 0\nneq", 11L)]
+    [InlineData("push 5\npush 3\nlt\npush 0\nneq", 22L)]
+    [InlineData("push 0\npush 1\nsub\npush 1\nlt", 11L)]
+    [InlineData("push 0\npush 1\nsub\npush 1\nult", 22L)]
+    public void ScalarBranchLoweringPreservesSignedUnsignedAndInvertedPredicates(string condition, long expected)
+    {
+        string body = condition + "\nif\npush 11\nelse\npush 22\nend\nreturn";
+        byte[] bytes = EncodeIndexed(SourceCompiler.Compile(ExportedMain(body), emitProcessEntryPoint: false));
+        var original = PortableX64Backend.Compile(bytes, optimizeScalarImmediates: true);
+        var optimized = PortableX64Backend.Compile(bytes, optimizeScalarImmediates: true, optimizeScalarBranches: true);
+        Assert.Equal(expected, RunNoArguments(original.Assembly, original.GetFunctionLabel(0)));
+        Assert.Equal(expected, RunNoArguments(optimized.Assembly, optimized.GetFunctionLabel(0)));
+        Assert.Contains("; scalar-branch", optimized.Assembly);
+        Assert.DoesNotContain("setl ", optimized.Assembly);
+        Assert.DoesNotContain("setb ", optimized.Assembly);
+    }
+
     private static string ExportedMain(string body) => $$"""
         export Main as Execute () -> t_int64
         module (name:"portable-differential", version:"0.1", author:"Ubytec")
