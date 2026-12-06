@@ -210,6 +210,13 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
     // Zero is also the counter of an absent coordinate; trusted handles only.
     func TemporalTypedCausalHierarchyCounter(t_uint64 arena,t_uint64 extent,t_uint64 root,t_uint64 dimension,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
     {
+        return TemporalTypedCausalHierarchyCounterLimit(@arena, @extent, @root, @dimension, @scratch, @scratchExtent, 0xFFFF_FFFF_FFFF_FFFF)
+    }
+
+    // Clipped exact maximum. Once a matching counter reaches the
+    // requested limit, further traversal cannot change the result.
+    func TemporalTypedCausalHierarchyCounterLimit(t_uint64 arena,t_uint64 extent,t_uint64 root,t_uint64 dimension,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 limit) -> t_uint64
+    {
         local
         {
             t_uint64 used 0 t_uint64 known 0 t_uint64 top 0 t_uint64 tree 0
@@ -218,7 +225,7 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
             t_uint64 residueBit 0 t_uint64 stride 0
         }
         used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
-        if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @root) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent)
+        if @limit == 0 || @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @root) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent)
             return 0
         end
         residueBit = 1UL << (@dimension & 63)
@@ -259,6 +266,9 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
                             end
                         end
                     end
+                end
+                if @known >= @limit
+                    return @limit
                 end
             end
             root = TemporalCellGet(@arena, @root + 2)
@@ -577,5 +587,76 @@ module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
         end
         call TemporalCellSet(@arena, 1, @used + @leafCells)
         return TemporalTypedCausalHierarchyCarryExisting(@arena, @root, @used)
+    }
+
+    // A conservative pointwise upper bound without visiting leaves.
+    // Root envelopes, occupied residues and hull reject incompatible
+    // root trees. No value-dependent result is cached.
+    func TemporalTypedCausalHierarchyPointCeiling(t_uint64 arena,t_uint64 root,t_uint64 dimension) -> t_uint64
+    {
+        local
+        {
+            t_uint64 known 0 t_uint64 tree 0 t_uint64 first 0
+            t_uint64 modulus 0 t_uint64 residueBit 0 t_uint64 ceiling 0
+        }
+        residueBit = 1UL << (@dimension & 63)
+        while @root != 0
+            tree = TemporalCellGet(@arena, @root + 1)
+            first = TemporalCellGet(@arena, @tree + 2)
+            ceiling = TemporalCellGet(@arena, @tree + 4)
+            if @ceiling > @known && @dimension >= @first && @dimension <= TemporalCellGet(@arena, @tree + 3) && (TemporalCellGet(@arena, @tree + 8) & @residueBit) != 0
+                modulus = TemporalCellGet(@arena, @tree + 5)
+                if @modulus <= 1 || (@dimension - @first) % @modulus == 0
+                    known = @ceiling
+                end
+            end
+            root = TemporalCellGet(@arena, @root + 2)
+        end
+        return @known
+    }
+
+    // Exact pointwise meet: min(max(left), max(right)), not max of
+    // corresponding leaf minima. Aligned single-root DAGs share one
+    // geometry traversal. Every other case uses bounded exact maxima.
+    func TemporalTypedCausalHierarchyMeetCounter(t_uint64 arena,t_uint64 extent,t_uint64 lhs,t_uint64 rhs,t_uint64 dimension,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 used 0 t_uint64 leftCeiling 0 t_uint64 rightCeiling 0
+            t_uint64 leftTree 0 t_uint64 rightTree 0 t_uint64 limit 0
+            t_uint64 value 0
+        }
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent)
+        if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @lhs) || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @rhs) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent)
+            return 0
+        end
+        if @lhs == 0 || @rhs == 0
+            return 0
+        end
+        if @lhs == @rhs
+            return TemporalTypedCausalHierarchyCounter(@arena, @extent, @lhs, @dimension, @scratch, @scratchExtent)
+        end
+        leftCeiling = TemporalTypedCausalHierarchyPointCeiling(@arena, @lhs, @dimension)
+        rightCeiling = TemporalTypedCausalHierarchyPointCeiling(@arena, @rhs, @dimension)
+        if @leftCeiling == 0 || @rightCeiling == 0
+            return 0
+        end
+        limit = @leftCeiling
+        if @rightCeiling < @limit
+            limit = @rightCeiling
+        end
+        if @scratchExtent >= 128 && TemporalCellGet(@arena, @lhs + 2) == 0 && TemporalCellGet(@arena, @rhs + 2) == 0
+            leftTree = TemporalCellGet(@arena, @lhs + 1)
+            rightTree = TemporalCellGet(@arena, @rhs + 1)
+            if TemporalTypedCausalTopologyDagAligned(@arena, @leftTree, @rightTree)
+                return TemporalTypedCausalTopologyDagMeetAligned(@arena, @leftTree, @rightTree, @dimension, @limit, @scratch)
+            end
+        end
+        if @leftCeiling <= @rightCeiling
+            value = TemporalTypedCausalHierarchyCounterLimit(@arena, @extent, @lhs, @dimension, @scratch, @scratchExtent, @limit)
+            return TemporalTypedCausalHierarchyCounterLimit(@arena, @extent, @rhs, @dimension, @scratch, @scratchExtent, @value)
+        end
+        value = TemporalTypedCausalHierarchyCounterLimit(@arena, @extent, @rhs, @dimension, @scratch, @scratchExtent, @limit)
+        return TemporalTypedCausalHierarchyCounterLimit(@arena, @extent, @lhs, @dimension, @scratch, @scratchExtent, @value)
     }
 }

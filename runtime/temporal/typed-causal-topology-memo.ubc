@@ -485,4 +485,94 @@ module (name:"temporal_typed_causal_topology_memo",version:"0.1",author:"Ubytec"
         plan = TemporalCellGet(@arena, @tree + 9)
         return @coordinate <= TemporalCellGet(@arena, @plan) && (TemporalCellGet(@arena, @plan + 1) & (1UL << (@coordinate & 63))) != 0
     }
+
+    // Same plan identity and absolute placement certify corresponding
+    // geometric rows at every descendant. Values are never compared
+    // or interned. Both roots are owner-issued immutable occurrences.
+    func TemporalTypedCausalTopologyDagAligned(t_uint64 arena,t_uint64 lhs,t_uint64 rhs) -> t_uint64
+    {
+        t_uint64 kind = TemporalCellGet(@arena, @lhs)
+        if (@kind != 5 && @kind != 6) || TemporalCellGet(@arena, @rhs) != @kind
+            return 0
+        end
+        return TemporalTypedCausalTopologyDagPlan(@arena, @lhs) == TemporalTypedCausalTopologyDagPlan(@arena, @rhs) && TemporalCellGet(@arena, @lhs + 2) == TemporalCellGet(@arena, @rhs + 2) && TemporalCellGet(@arena, @lhs + 5) == TemporalCellGet(@arena, @rhs + 5)
+    }
+
+    // Shared geometry walk over aligned bindings. Independent maxima
+    // are essential: the winning row can differ on the two sides.
+    // Two cells per stack entry, at most 64 entries. Each exact row
+    // membership test is evaluated once for both values.
+    func TemporalTypedCausalTopologyDagMeetAligned(t_uint64 arena,t_uint64 lhs,t_uint64 rhs,t_uint64 dimension,t_uint64 limit,t_uint64 scratch) -> t_uint64
+    {
+        local
+        {
+            t_uint64 leftMax 0 t_uint64 rightMax 0 t_uint64 top 1
+            t_uint64 leftTree 0 t_uint64 rightTree 0 t_uint64 anchor 0
+            t_uint64 step 0 t_uint64 coordinate 0 t_uint64 kind 0
+            t_uint64 plan 0 t_uint64 count 0 t_uint64 candidates 0 t_uint64 i 0
+            t_uint64 first 0 t_uint64 value 0 t_uint64 rowStep 0
+            t_uint64 residueBit 0
+        }
+        if @limit == 0
+            return 0
+        end
+        residueBit = 1UL << (@dimension & 63)
+        call TemporalCellSet(@scratch, 0, @lhs)
+        call TemporalCellSet(@scratch, 1, @rhs)
+        while @top != 0
+            --top
+            leftTree = TemporalCellGet(@scratch, @top * 2)
+            rightTree = TemporalCellGet(@scratch, @top * 2 + 1)
+            anchor = TemporalCellGet(@arena, @leftTree + 2)
+            if (TemporalCellGet(@arena, @leftTree + 4) > @leftMax || TemporalCellGet(@arena, @rightTree + 4) > @rightMax) && @dimension >= @anchor && @dimension <= TemporalCellGet(@arena, @leftTree + 3) && (TemporalCellGet(@arena, @leftTree + 8) & @residueBit) != 0
+                step = TemporalCellGet(@arena, @leftTree + 5)
+                if @step == 0
+                    step = 1
+                end
+                if (@dimension - @anchor) % @step == 0
+                    coordinate = (@dimension - @anchor) / @step
+                    kind = TemporalCellGet(@arena, @leftTree)
+                    plan = TemporalTypedCausalTopologyDagPlan(@arena, @leftTree)
+                    if @kind == 6
+                        if (TemporalCellGet(@arena, @plan + 1) & (1UL << (@coordinate & 63))) != 0
+                            call TemporalCellSet(@scratch, @top * 2, TemporalCellGet(@arena, @leftTree + 7))
+                            call TemporalCellSet(@scratch, @top * 2 + 1, TemporalCellGet(@arena, @rightTree + 7))
+                            call TemporalCellSet(@scratch, (@top + 1) * 2, TemporalCellGet(@arena, @leftTree + 6))
+                            call TemporalCellSet(@scratch, (@top + 1) * 2 + 1, TemporalCellGet(@arena, @rightTree + 6))
+                            top = @top + 2
+                        end
+                    else
+                        count = TemporalCellGet(@arena, @plan)
+                        candidates = TemporalCellGet(@arena, @plan + 1 + @count * 3 + (@coordinate & 63))
+                        i = 0
+                        while @candidates != 0
+                            if (@candidates & 1) != 0
+                                first = TemporalCellGet(@arena, @plan + 1 + @i * 3)
+                                rowStep = TemporalCellGet(@arena, @plan + 3 + @i * 3)
+                                if @coordinate >= @first && @coordinate <= TemporalCellGet(@arena, @plan + 2 + @i * 3) && (@coordinate - @first) % @rowStep == 0
+                                    value = TemporalCellGet(@arena, @leftTree + 10 + @i)
+                                    if @value > @leftMax
+                                        leftMax = @value
+                                    end
+                                    value = TemporalCellGet(@arena, @rightTree + 10 + @i)
+                                    if @value > @rightMax
+                                        rightMax = @value
+                                    end
+                                end
+                            end
+                            candidates = @candidates / 2
+                            ++i
+                        end
+                    end
+                end
+            end
+            if @leftMax >= @limit && @rightMax >= @limit
+                return @limit
+            end
+        end
+        if @leftMax < @rightMax
+            return @leftMax
+        end
+        return @rightMax
+    }
 }

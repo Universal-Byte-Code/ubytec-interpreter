@@ -8543,6 +8543,66 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeCausalHierarchyMeetSharesAlignedDagGeometryAndPreservesIndependentMaxima()
+    {
+        const int extent = 8192;
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(extent * 8), catalog = Marshal.AllocHGlobal(34 * 8),
+            input = Marshal.AllocHGlobal(16 * 8), scratch = Marshal.AllocHGlobal(128 * 8);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCausal" + name], args.AsSpan());
+            ulong Read(nint p, ulong i) => unchecked((ulong)Marshal.ReadInt64(p, checked((int)i * 8)));
+            void Write(int i, ulong value) => Marshal.WriteInt64(input, i * 8, unchecked((long)value));
+            ulong Append(ulong root, ulong origin, bool high)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    Write(i * 4, origin + (ulong)(i * 3));
+                    Write(i * 4 + 1, origin + (ulong)(i * 3 + 12));
+                    Write(i * 4 + 2, 3);
+                    Write(i * 4 + 3, high ? 100UL - (ulong)i : 2UL + (ulong)i);
+                }
+                ulong next = Invoke("TopologyMemoAppend", Addr(arena), extent, root, Addr(input), 16, 4, Addr(catalog), 34, Addr(scratch), 128);
+                Assert.NotEqual(0UL, next);
+                return next;
+            }
+            ulong Tree(ulong root) => Read(arena, root + 1);
+            ulong Counter(ulong root, ulong d) => Invoke("HierarchyCounter", Addr(arena), extent, root, d, Addr(scratch), 128);
+            ulong Meet(ulong lhs, ulong rhs, ulong d, ulong cells = 128) =>
+                Invoke("HierarchyMeetCounter", Addr(arena), extent, lhs, rhs, d, Addr(scratch), cells);
+            Assert.Equal(1UL, Invoke("HierarchyInit", Addr(arena), extent));
+            Assert.Equal(1UL, Invoke("TopologyMemoInit", Addr(catalog), 34));
+            ulong lhs = Append(Append(0, 100, true), 106, false);
+            ulong rhs = Append(Append(0, 100, false), 106, true);
+            Assert.Equal(6UL, Read(arena, Tree(lhs)));
+            Assert.Equal(1UL, Invoke("TopologyDagAligned", Addr(arena), Tree(lhs), Tree(rhs)));
+            // At 106 the left and right maxima come from different
+            // children. Pairwise min of corresponding rows is wrong.
+            Assert.Equal(100UL, Meet(lhs, rhs, 106));
+            ulong shifted = Append(Append(0, 101, true), 107, false);
+            ulong forest = Append(lhs, 200, true);
+            for (ulong d = 0; d < 250; d++)
+            {
+                ulong expected = Math.Min(Counter(lhs, d), Counter(rhs, d));
+                Assert.Equal(expected, Meet(lhs, rhs, d));
+                Assert.Equal(expected, Meet(rhs, lhs, d));
+                Assert.Equal(expected, Meet(lhs, rhs, d, 64));
+                Assert.Equal(Math.Min(Counter(lhs, d), Counter(shifted, d)), Meet(lhs, shifted, d));
+                Assert.Equal(Math.Min(Counter(forest, d), Counter(rhs, d)), Meet(forest, rhs, d));
+                Assert.Equal(Counter(lhs, d), Meet(lhs, lhs, d));
+                Assert.Equal(0UL, Meet(0, rhs, d));
+                Assert.Equal(Math.Min(Counter(lhs, d), 3UL), Invoke("HierarchyCounterLimit", Addr(arena), extent, lhs, d, Addr(scratch), 128, 3));
+            }
+            Assert.Equal(1UL, Invoke("TopologyMemoInit", Addr(catalog), 34));
+            Assert.Equal(100UL, Meet(lhs, rhs, 106));
+        }
+        finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(catalog); Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(scratch); }
+    }
+
+    [Fact]
     public void NativeCausalTopologyDagInternsRelativeBranchesAcrossHistoricalPlacements()
     {
         const int extent = 4096;

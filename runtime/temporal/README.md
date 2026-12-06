@@ -871,3 +871,21 @@ in persistent union. This stage does not yet memoize union-created
 carries, compile meet kernels, or integrate scheduler ownership.
 Tests cover scaled/translated branch reuse, two levels of DAG,
 historical roots, identity union and directory reset. CI pending.
+
+## SH-C2d3a: aligned DAG point-meet specialization
+
+HierarchyMeetCounter computes the exact pointwise minimum of the two
+forest maxima. Root point ceilings reject impossible queries and
+bound the evaluation. The ordinary fallback evaluates the smaller
+ceiling first and clips the second maximum at the first result.
+When two single-root memoized DAG occurrences share plan identity
+and absolute placement, a paired DFS evaluates each normalized row
+membership once, accumulating independent left and right maxima.
+This is not a max of corresponding row minima: maxima may come
+from unrelated children. Two-cell stack entries use 128 scratch
+cells; the 64-cell ordinary fallback remains available. No persistent
+allocation or cached counters, no dependency on the live catalog.
+The test exercises cross-child maxima, aligned and shifted DAGs,
+mixed forests, bounded fallback, empty/self meet and index reset.
+This is a point-query kernel, not materialized meet, general comparison
+or generated native TJIT code. CI pending.
