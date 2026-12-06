@@ -954,6 +954,56 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
     // the immutable window and the owner for the entire retry sequence.
     // 1 = complete (including an already projected window), 0 = rejected
     // or partial prefix. Only the successful prefix survives a failure.
+    // Symbolic public single-context history. A pending VEM descriptor
+    // certifies consecutive local occurrences, with no remote edges.
+    // The host binds the causal owner to this same session. Only an
+    // already admitted affine tail is eligible; no fallback mutations.
+    // Status 7 records causal projection, NOT durable journal admission.
+    func TemporalTypedMediumVemCausalCatchUp(t_uint64 control,t_uint64 controlExtent,t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 descriptor 0 t_uint64 prior 0 t_uint64 count 0
+            t_uint64 last 0 t_uint64 published 0 t_uint64 item 0 t_uint64 profile 0
+        }
+        descriptor = TemporalTypedMediumVemPending(@control, @controlExtent)
+        if @descriptor == 0 || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent)
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@control, 20, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@control, 20, @arena, @extent) || !TemporalTypedJournalDisjoint(@descriptor, 195, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@descriptor, 195, @arena, @extent)
+            return 0
+        end
+        profile = TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000
+        if (@profile != 0xC000_0000_0000_0000 && @profile != 0xE000_0000_0000_0000) || TemporalCellGet(@owner, 866) == 0
+            return 0
+        end
+        prior = TemporalCellGet(@descriptor, 1)
+        count = TemporalCellGet(@descriptor, 7)
+        last = @prior + @count
+        published = TemporalCellGet(@owner, 2)
+        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1)
+        if TemporalCellGet(@item, 1) != 1 || TemporalCellGet(@item, 3) == 0 || TemporalCellGet(@item, 3) > @prior
+            return 0
+        end
+        if @profile == 0xE000_0000_0000_0000 && TemporalCellGet(@item, 4) != 1
+            return 0
+        end
+        if @published == @last
+            if TemporalTypedMediumCausalCompactTick(@owner, @item, @last) != @last
+                return 0
+            end
+        else
+            if @published != @prior || TemporalCellGet(@control, 0) != 6
+                return 0
+            end
+            if TemporalTypedMediumCausalAffinePublishExtent(@owner, @ownerExtent, @arena, @extent, @prior, TemporalCellGet(@item, 0), 1, @prior, @count) != @count
+                return 0
+            end
+        end
+        call TemporalCellSet(@control, 0, 7)
+        return 1
+    }
+
     func TemporalTypedMediumPagedCausalCatchUp(t_uint64 control,t_uint64 controlExtent,t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 eager) -> t_uint64
     {
         local

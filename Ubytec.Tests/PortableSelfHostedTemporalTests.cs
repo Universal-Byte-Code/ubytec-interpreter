@@ -4891,6 +4891,66 @@ public sealed partial class PortableSelfHostedTemporalTests
                 ScalarTurn(current + 1); // last fuel, partial cycle
                 Assert.Equal(0L, Execute(current + 1, 128, 128 * 39));
             }
+            // VEM commit integrates the exact same pair cycle, but
+            // never materializes its row stream on the hot path.
+            nint vem = Alloc(195), owner = Alloc(871), history = Alloc(4096), causalScratch = Alloc(512);
+            long CatchRows() => Invoke("TemporalTypedMediumPagedCausalCatchUp", Address(control), "20",
+                Address(owner), "871", Address(history), "4096", Address(causalScratch), "512", "0");
+            long CatchVem() => Invoke("TemporalTypedMediumVemCausalCatchUp", Address(control), "20",
+                Address(owner), "871", Address(history), "4096");
+            long ExecuteVem(long ordinal, int budget) => Invoke("TemporalTypedMediumExecuteAffinePairVem",
+                Address(control), "20", ordinal.ToString(), budget.ToString(), Address(vem), "195");
+            long AckVem(long ordinal) => Invoke("TemporalTypedMediumVemAcknowledge", Address(control), "20", ordinal.ToString());
+            Assert.Equal(1L, Admit());
+            Assert.Equal(1L, Prepare());
+            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
+            Assert.Equal(1L, Invoke("TemporalTypedMediumCausalCompactIntervalInit",
+                Address(owner), "871", Address(history), "4096", "1", "3"));
+            Assert.Equal(5L, Paged());
+            Assert.Equal(1L, CatchRows());
+            Assert.Equal(1L, Ack(1));
+            for (long ordinal = 2; ordinal <= 3; ordinal++)
+            {
+                Assert.Equal(4L, Paged());
+                Assert.Equal(5L, Invoke("TemporalTypedMediumPagedResolve", Address(control), "20",
+                    Address(window), "0", "0", "0", "0"));
+                Assert.Equal(1L, CatchRows());
+                Assert.Equal(1L, Ack(ordinal));
+            }
+            Assert.Equal(0L, ExecuteVem(3, 15));
+            Assert.Equal(6L, ExecuteVem(3, 64));
+            Assert.Equal(64L, Marshal.ReadInt64(control, 18 * 8));
+            Assert.Equal(0L, Ack(67));
+            Assert.Equal(0L, AckVem(67));
+            Assert.Equal(0L, CatchRows());
+            Assert.Equal(0L, Paged());
+            Assert.Equal(0L, Invoke("TemporalTypedJournalProviderRoute", Address(control), "20"));
+            for (int i = 0; i < turns; i++)
+            {
+                Assert.Equal(1L, Invoke("TemporalTypedMediumVemRead", Address(vem), "9",
+                    i.ToString(), Address(reconstructed), "39"));
+                var actual = new long[39];
+                Marshal.Copy(reconstructed, actual, 0, 39);
+                Assert.Equal(scalarRows.Skip(i * 39).Take(39), actual);
+            }
+            Assert.Equal(1L, CatchVem());
+            Assert.Equal(1L, CatchVem());
+            Assert.Equal(67L, Marshal.ReadInt64(owner, 2 * 8));
+            Assert.Equal(1L, Marshal.ReadInt64(owner, 866 * 8));
+            for (int i = 1; i <= 67; i++)
+                Assert.Equal((long)i, Invoke("TemporalTypedMediumCausalCompactCounter", Address(owner),
+                    "871", Address(history), "4096", i.ToString(), "1", Address(causalScratch), "512"));
+            Assert.Equal(0L, AckVem(66));
+            Assert.Equal(1L, AckVem(67));
+            Assert.Equal(0L, AckVem(67));
+            Assert.Equal(scalarBits[^1], ReadStack());
+            var vemState = new long[11]; var vemControl = new long[20]; var vemFrames = new long[13];
+            Marshal.Copy(state, vemState, 0, 11);
+            Marshal.Copy(control, vemControl, 0, 20);
+            Marshal.Copy(frames, vemFrames, 0, 13);
+            Assert.Equal(scalarState, vemState);
+            Assert.Equal(scalarControl, vemControl);
+            Assert.Equal(scalarFrames, vemFrames);
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }

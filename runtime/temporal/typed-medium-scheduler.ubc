@@ -1367,6 +1367,50 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return 1
     }
 
+    // Validate the pending descriptor against the private continuation.
+    // The coordinator owns the immutable workspace until acknowledge.
+    func TemporalTypedMediumVemPending(t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if @extent != 20 || !TemporalTypedVectorExtent(@control, @extent) || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 19) != 0 || TemporalCellGet(@control, 15) != 1 || TemporalCellGet(@control, 3) != 1 || TemporalCellGet(@control, 4) != 1
+            return 0
+        end
+        if TemporalCellGet(@control, 0) != 6 && TemporalCellGet(@control, 0) != 7
+            return 0
+        end
+        t_uint64 descriptor = TemporalCellGet(@control, 17)
+        if !TemporalTypedMediumVemValidate(@descriptor, 9)
+            return 0
+        end
+        t_uint64 count = TemporalCellGet(@descriptor, 7)
+        t_uint64 last = TemporalCellGet(@descriptor, 1) + @count
+        t_uint64 state = TemporalCellGet(@control, 6)
+        t_uint64 run = TemporalCellGet(@control, 5)
+        if @state == 0 || TemporalTypedInternedPool(@run) == 0 || TemporalCellGet(@run, 1) != TemporalCellGet(@control, 14)
+            return 0
+        end
+        t_uint64 frame = TemporalTypedActivationTop(TemporalTypedMediumContextStorage(@run, 1, 0))
+        if @frame == 0 || @count % TemporalCellGet(@descriptor, 6) != 0 || TemporalCellGet(@control, 18) != @count || TemporalCellGet(@control, 1) != @last || TemporalCellGet(@control, 2) != @last - 1
+            return 0
+        end
+        if TemporalCellGet(@state, 0) != 1 || TemporalCellGet(@state, 1) != TemporalCellGet(@descriptor, 8) - @count || TemporalCellGet(@state, 2) != @last || TemporalCellGet(@state, 3) != @last || TemporalCellGet(@state, 10) != @last || TemporalCellGet(@frame, 0) != TemporalCellGet(@descriptor, 3) || TemporalCellGet(@frame, 1) != TemporalCellGet(@descriptor, 4) || TemporalCellGet(@frame, 2) != TemporalCellGet(@descriptor, 5)
+            return 0
+        end
+        return @descriptor
+    }
+
+    // Trusted host acknowledgement AFTER durable descriptor admission
+    // and successful causal projection (state 7). This is not fsync.
+    func TemporalTypedMediumVemAcknowledge(t_uint64 control,t_uint64 extent,t_uint64 lastOrdinal) -> t_uint64
+    {
+        if TemporalTypedMediumVemPending(@control, @extent) == 0 || TemporalCellGet(@control, 0) != 7 || TemporalCellGet(@control, 1) != @lastOrdinal
+            return 0
+        end
+        call TemporalCellSet(@control, 17, 0)
+        call TemporalCellSet(@control, 18, 0)
+        call TemporalCellSet(@control, 0, 1)
+        return 1
+    }
+
     // Random access to the exact 39-cell canonical row. Zero-based
     // offset. Rejected requests leave destination untouched.
     func TemporalTypedMediumVemRead(t_uint64 descriptor,t_uint64 extent,t_uint64 offset,t_uint64 output,t_uint64 outputExtent) -> t_uint64
@@ -1402,6 +1446,19 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // unspecified. On success every published row overwrites scratch.
     func TemporalTypedMediumExecuteAffinePairCycle(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent) -> t_uint64
     {
+        return TemporalTypedMediumExecuteAffinePairCore(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 0)
+    }
+
+    // Opt-in VEM execution. The caller retains the 195-cell workspace
+    // until acknowledgement; only its first nine cells are the descriptor.
+    // Status 6 is a symbolic pending interval, never a row window.
+    func TemporalTypedMediumExecuteAffinePairVem(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent) -> t_uint64
+    {
+        return TemporalTypedMediumExecuteAffinePairCore(@control, @extent, @expectedOrdinal, @budget, @window, @windowExtent, 1)
+    }
+
+    func TemporalTypedMediumExecuteAffinePairCore(t_uint64 control,t_uint64 extent,t_uint64 expectedOrdinal,t_uint64 budget,t_uint64 window,t_uint64 windowExtent,t_uint64 symbolic) -> t_uint64
+    {
         local
         {
             t_uint64 limit 0 t_uint64 run 0 t_uint64 receipt 0 t_uint64 frame 0
@@ -1411,14 +1468,23 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             t_uint64 state 0 t_uint64 fuel 0 t_uint64 round 0 t_uint64 activation 0
             t_uint64 i 0 t_uint64 index 0 t_uint64 bytes 0 t_uint64 length 0
         }
-        if @windowExtent < 234 || !TemporalTypedVectorExtent(@window, @windowExtent)
+        if @symbolic > 1 || !TemporalTypedVectorExtent(@window, @windowExtent)
             return 0
         end
-        if @budget > 128
-            budget = 128
-        end
-        if @budget > @windowExtent / 39
-            budget = @windowExtent / 39
+        if @symbolic == 0
+            if @windowExtent < 234
+                return 0
+            end
+            if @budget > 128
+                budget = 128
+            end
+            if @budget > @windowExtent / 39
+                budget = @windowExtent / 39
+            end
+        else
+            if @windowExtent != 195
+                return 0
+            end
         end
         limit = TemporalTypedMediumCertifiedLocalPrefix(@control, @extent, @expectedOrdinal, @budget, 3)
         if @limit < 6
@@ -1426,7 +1492,11 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         run = TemporalCellGet(@control, 5)
         receipt = TemporalCellGet(@run, 1)
-        cells = @limit * 39
+        if @symbolic
+            cells = 195
+        else
+            cells = @limit * 39
+        end
         if !TemporalTypedMediumCheckpointOutput(@control, @window, @cells) || !TemporalTypedJournalDisjoint(@window, @cells, @run, 11) || !TemporalTypedJournalDisjoint(@window, @cells, @receipt, 18)
             return 0
         end
@@ -1486,6 +1556,29 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@state, 6, 0)
         call TemporalCellSet(@state, 7, 0)
         call TemporalCellSet(@state, 9, 0)
+        if @symbolic
+            // All region guards and algebra have succeeded. Publish
+            // only a private geometry descriptor, not a row stream.
+            call TemporalCellSet(@window, 0, 1)
+            call TemporalCellSet(@window, 1, @expectedOrdinal)
+            call TemporalCellSet(@window, 2, @round)
+            call TemporalCellSet(@window, 3, @activation)
+            call TemporalCellSet(@window, 4, @fn)
+            call TemporalCellSet(@window, 5, @pc)
+            call TemporalCellSet(@window, 6, @period)
+            call TemporalCellSet(@window, 7, @count)
+            call TemporalCellSet(@window, 8, @fuel)
+            call TemporalCellSet(@state, 1, @fuel - @count)
+            call TemporalCellSet(@state, 2, @expectedOrdinal + @count)
+            call TemporalCellSet(@state, 3, @expectedOrdinal + @count)
+            call TemporalCellSet(@state, 10, @expectedOrdinal + @count)
+            call TemporalTypedMediumSuspend(@control, @expectedOrdinal + @count, @round + @count, 1, 1)
+            drop 0
+            call TemporalCellSet(@control, 17, @window)
+            call TemporalCellSet(@control, 18, @count)
+            call TemporalCellSet(@control, 0, 6)
+            return 6
+        end
         i = 0
         while @i < @count
             call TemporalCellSet(@state, 1, @fuel - @i - 1)
