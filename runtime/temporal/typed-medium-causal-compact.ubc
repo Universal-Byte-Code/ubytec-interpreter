@@ -642,6 +642,82 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
         return @i
     }
 
+    // Admit the longest exact unit-affine continuation of the current
+    // tail. Every input row is authenticated by the private caller; this
+    // proves the causal shape, not instruction execution or durability.
+    // The existing scalar projector has established the tail and base.
+    // No remote edge is summarized. Rejecting a suffix preserves only
+    // its valid prefix, exactly as repeated scalar projection would.
+    func TemporalTypedMediumCausalAffineExtendRows(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 rows,t_uint64 rowExtent,t_uint64 count,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 published 0 t_uint64 item 0 t_uint64 context 0
+            t_uint64 sequence 0 t_uint64 row 0 t_uint64 i 0
+        }
+        if @count == 0 || @count > @rowExtent / 39 || @rowExtent != @count * 39 || @scratchExtent < 81 || !TemporalTypedVectorExtent(@rows, @rowExtent) || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedMediumCausalCompactCapacity(@owner, @ownerExtent, @arena, @extent)
+            return 0
+        end
+        if (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) != 0xC000_0000_0000_0000 || TemporalCellGet(@owner, 866) == 0
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@rows, @rowExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @arena, @extent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@scratch, @scratchExtent, @arena, @extent)
+            return 0
+        end
+        published = TemporalCellGet(@owner, 2)
+        item = TemporalTypedMediumCausalCompactIntervalSlot(@owner, TemporalCellGet(@owner, 866) - 1)
+        context = TemporalCellGet(@item, 1)
+        sequence = TemporalTypedMediumCausalCompactTick(@owner, @item, @published)
+        while @i < @count
+            if @published == 0xFFFF_FFFF_FFFF_FFFF || @sequence == 0xFFFF_FFFF_FFFF_FFFF
+                break
+            end
+            row = TemporalTypedMediumEvent(@rows, @i)
+            if TemporalCellGet(@row, 1) != @context || TemporalCellGet(@row, 2) != @sequence + 1 || TemporalCellGet(@row, 3) == 0 || TemporalCellGet(@row, 4) != @published + 1 || TemporalCellGet(@row, 13) != @published || TemporalCellGet(@row, 12) != 0 || TemporalCellGet(@row, 14) != 0 || TemporalCellGet(@row, 21) != 0 || TemporalCellGet(@row, 22) != 0
+                break
+            end
+            ++published
+            ++sequence
+            ++i
+        end
+        if @i != 0
+            call TemporalCellSet(@owner, 2, @published)
+        end
+        return @i
+    }
+
+    // Regional projection of already resolved rows. Keep the scalar batch
+    // entry as a same-image baseline and exact fallback for every other
+    // profile. Local affine runs publish one extent, not one row at a time.
+    func TemporalTypedMediumCausalProjectRegional(t_uint64 owner,t_uint64 ownerExtent,t_uint64 arena,t_uint64 extent,t_uint64 rows,t_uint64 rowExtent,t_uint64 count,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 eager) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 admitted 0
+        }
+        if @eager > 1 || @count == 0 || @count > @rowExtent / 39 || @rowExtent != @count * 39 || !TemporalTypedVectorExtent(@rows, @rowExtent) || !TemporalTypedVectorExtent(@owner, @ownerExtent)
+            return 0
+        end
+        if @eager != 0 || @ownerExtent < 867 || (TemporalCellGet(@owner, 3) & 0xE000_0000_0000_0000) != 0xC000_0000_0000_0000
+            return TemporalTypedMediumCausalProjectBatch(@owner, @ownerExtent, @arena, @extent, @rows, @rowExtent, @count, @scratch, @scratchExtent, @eager)
+        end
+        if !TemporalTypedJournalDisjoint(@rows, @rowExtent, @owner, @ownerExtent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @arena, @extent) || !TemporalTypedJournalDisjoint(@rows, @rowExtent, @scratch, @scratchExtent)
+            return 0
+        end
+        while @i < @count
+            row = TemporalTypedMediumEvent(@rows, @i)
+            if !TemporalTypedMediumCausalCompactProject(@owner, @ownerExtent, @arena, @extent, @row, 39, @scratch, @scratchExtent)
+                return @i
+            end
+            ++i
+            if @i < @count && TemporalCellGet(TemporalTypedMediumEvent(@rows, @i), 1) == TemporalCellGet(@row, 1)
+                admitted = TemporalTypedMediumCausalAffineExtendRows(@owner, @ownerExtent, @arena, @extent, TemporalTypedMediumEvent(@rows, @i), (@count - @i) * 39, @count - @i, @scratch, @scratchExtent)
+                i = @i + @admitted
+            end
+        end
+        return @i
+    }
+
     // Trusted scheduler adapter: catch the private index up to the exact
     // resolved pending window. No journal acknowledgement, durability or
     // replay decision is implied. The caller retains exclusive custody of
@@ -692,7 +768,7 @@ module (name:"temporal_typed_medium_causal_compact",version:"0.1",author:"Ubytec
             return 1
         end
         i = @published - @first
-        result = TemporalTypedMediumCausalProjectBatch(@owner, @ownerExtent, @arena, @extent, TemporalTypedMediumEvent(@window, @i), (@count - @i) * 39, @count - @i, @scratch, @scratchExtent, @eager)
+        result = TemporalTypedMediumCausalProjectRegional(@owner, @ownerExtent, @arena, @extent, TemporalTypedMediumEvent(@window, @i), (@count - @i) * 39, @count - @i, @scratch, @scratchExtent, @eager)
         return @result == @count - @i
     }
 

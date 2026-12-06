@@ -225,6 +225,46 @@ public sealed partial class PortableSelfHostedTemporalTests
                     if (sample >= 0)
                         output(FormattableString.Invariant($"native-history-batch,{pattern},{events},{mode},{sample},{batchNs:F1},{admitNs / batchNs:F3}"));
 
+                    // The affine regional path is an exact compression of
+                    // resolved rows, not a synthetic guest-execution rate.
+                    // Measure against the same-image scalar batch above.
+                    if (mode == "affine")
+                    {
+                        Assert.Equal(1UL, runtime.Image.Invoke(Entry(initName), init.AsSpan()));
+                        int regionalEntry = Entry("MediumCausalProjectRegional");
+                        start = Stopwatch.GetTimestamp();
+                        ulong regional = runtime.Image.Invoke(regionalEntry, batch.AsSpan());
+                        double regionalNs = Elapsed(start, events);
+                        Assert.Equal((ulong)events, regional);
+                        Assert.Equal((ulong)events, Read(owner, 2));
+                        Assert.Equal(arenaUsed, Read(arena, 1));
+                        Assert.Equal(directoryUsed, 867UL + 4UL * Read(owner, 866));
+                        ulong sum = 0;
+                        foreach (var q in queries)
+                        {
+                            counter[4] = (ulong)q.Left; counter[5] = (ulong)q.Dimension;
+                            sum += runtime.Image.Invoke(counterEntry, counter.AsSpan());
+                        }
+                        Assert.Equal(queryExpected, sum);
+                        if (sample == 0)
+                        {
+                            for (int i = 1; i <= events; i++)
+                            for (int d = 1; d <= dimensions; d++)
+                            {
+                                counter[4] = (ulong)i; counter[5] = (ulong)d;
+                                Assert.Equal(expected[i, d], runtime.Image.Invoke(counterEntry, counter.AsSpan()));
+                            }
+                            foreach (var q in queries)
+                            {
+                                meet[4] = (ulong)q.Left; meet[5] = (ulong)q.Right; meet[6] = (ulong)q.Dimension;
+                                Assert.Equal(Math.Min(expected[q.Left, q.Dimension], expected[q.Right, q.Dimension]),
+                                    runtime.Image.Invoke(meetEntry, meet.AsSpan()));
+                            }
+                        }
+                        if (sample >= 0)
+                            output(FormattableString.Invariant($"native-history-regional,{pattern},{events},{sample},{regionalNs:F1},{batchNs / regionalNs:F3}"));
+                    }
+
                     // Isolated adaptive detector: the private action only stages scratch.
                     // Compare a two-cycle hit and a cold miss on the identical five-row
                     // independent ring prefix, not a repeatedly mutated published state.
@@ -341,6 +381,79 @@ public sealed partial class PortableSelfHostedTemporalTests
         {
             Marshal.FreeHGlobal(control); Marshal.FreeHGlobal(scratch);
             Marshal.FreeHGlobal(window); Marshal.FreeHGlobal(owner); Marshal.FreeHGlobal(arena);
+        }
+    }
+
+    [Fact]
+    public void NativeAffineRegionalProjectionPreservesEveryCutAndRejectsBadSuffix()
+    {
+        const int events = 64, ownerCells = 871, extent = 4096, scratchCells = 512;
+        var runtime = NativeRuntime.Value;
+        ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+        ulong Invoke(string name, params ulong[] args) =>
+            runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTyped" + name], args.AsSpan());
+        ulong Read(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+        void Put(nint p, int i, ulong value) => Marshal.WriteInt64(p, i * 8, unchecked((long)value));
+        nint owner = 0, arena = 0, rows = 0, scratch = 0;
+        try
+        {
+            owner = Marshal.AllocHGlobal(ownerCells * 8);
+            arena = Marshal.AllocHGlobal(extent * 8);
+            rows = Marshal.AllocHGlobal(events * 39 * 8);
+            scratch = Marshal.AllocHGlobal(scratchCells * 8);
+            void Init() => Assert.Equal(1UL, Invoke("MediumCausalCompactIntervalInit",
+                Addr(owner), ownerCells, Addr(arena), extent, 1, 3));
+            ulong Project(int offset, int count) => Invoke("MediumCausalProjectRegional",
+                Addr(owner), ownerCells, Addr(arena), extent, Addr(rows + offset * 39 * 8),
+                (ulong)(count * 39), (ulong)count, Addr(scratch), scratchCells, 0);
+            ulong Counter(int ordinal, ulong context) => Invoke("MediumCausalCompactCounter",
+                Addr(owner), ownerCells, Addr(arena), extent, (ulong)ordinal, context, Addr(scratch), scratchCells);
+            for (int i = 0; i < events * 39; i++) Put(rows, i, 0);
+            for (int i = 0; i < events; i++)
+            {
+                Put(rows, i * 39 + 1, 1);
+                Put(rows, i * 39 + 2, (ulong)i + 1);
+                Put(rows, i * 39 + 3, (ulong)i + 1);
+                Put(rows, i * 39 + 4, (ulong)i + 1);
+                Put(rows, i * 39 + 13, (ulong)i);
+            }
+            // Even a single descriptor can preserve the entire history;
+            // exercise every boundary between scalar and regional paths.
+            for (int cut = 1; cut < events; cut++)
+            {
+                Init();
+                Assert.Equal((ulong)cut, Project(0, cut));
+                Assert.Equal((ulong)(events - cut), Project(cut, events - cut));
+                Assert.Equal(1UL, Read(owner, 866));
+                Assert.Equal(2UL, Read(arena, 1));
+                for (int i = 1; i <= events; i++)
+                {
+                    Assert.Equal((ulong)i, Counter(i, 1));
+                    Assert.Equal(0UL, Counter(i, 2));
+                }
+            }
+            const int invalid = 19;
+            foreach (int field in new[] { 2, 3, 4, 12, 13, 14, 21, 22 })
+            {
+                Init();
+                int cell = invalid * 39 + field;
+                ulong original = Read(rows, cell);
+                Put(rows, cell, field is 12 or 14 or 21 or 22 ? (ulong)invalid + 1 : 0UL);
+                Assert.Equal((ulong)invalid, Project(0, events));
+                Assert.Equal((ulong)invalid, Read(owner, 2));
+                Assert.Equal(1UL, Read(owner, 866));
+                Assert.Equal(2UL, Read(arena, 1));
+                Assert.Equal((ulong)invalid, Counter(invalid, 1));
+                Assert.Equal(0UL, Project(invalid, events - invalid));
+                Put(rows, cell, original);
+                Assert.Equal((ulong)(events - invalid), Project(invalid, events - invalid));
+                Assert.Equal((ulong)events, Counter(events, 1));
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(scratch); Marshal.FreeHGlobal(rows);
+            Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(owner);
         }
     }
 
