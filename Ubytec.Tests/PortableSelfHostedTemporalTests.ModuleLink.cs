@@ -95,6 +95,52 @@ public sealed partial class PortableSelfHostedTemporalTests
         }
         Case(nominal, 4);
         Case(nestedArray, 3);
+        // Independent nominal declarations with equal leaf geometry retain
+        // distinct catalogue keys. Two paths to the same declared type
+        // resolve to the same key without collapsing their path ordinals.
+        var contracts = new[] { nominal, nominal.SelectSubtree(0).Contract!, nominal.SelectSubtree(1).Contract! };
+        nint directory = Marshal.AllocHGlobal(6 * 8);
+        nint output = Marshal.AllocHGlobal(7 * 8);
+        nint scratch = Marshal.AllocHGlobal(6 * 8);
+        var pointers = new List<nint>();
+        try
+        {
+            for (int i = 0; i < contracts.Length; i++)
+            {
+                byte[] descriptor = contracts[i].EncodeDescriptor();
+                nint pointer = Marshal.AllocHGlobal(descriptor.Length);
+                pointers.Add(pointer);
+                Marshal.Copy(descriptor, 0, pointer, descriptor.Length);
+                Marshal.WriteInt64(directory, i * 16, pointer.ToInt64());
+                Marshal.WriteInt64(directory, i * 16 + 8, descriptor.Length);
+                Assert.Equal((ulong)i + 1, Invoke("TemporalTypedTrustedAggregateKey", Addr(directory),
+                    (ulong)i + 1, ((ulong)i + 1) * 2, Addr(pointer), (ulong)descriptor.Length));
+            }
+            ulong Child(ulong ordinal, ulong count = 3) =>
+                Invoke("TemporalTypedTrustedAggregateChildKey", Addr(directory), count, count * 2,
+                    1, ordinal, Addr(scratch), 6, Addr(output), 6);
+            Assert.Equal(2UL, Child(0));
+            Assert.Equal(0L, Marshal.ReadInt64(output, 4 * 8));
+            Assert.Equal(3UL, Child(1));
+            Assert.Equal(1L, Marshal.ReadInt64(output, 4 * 8));
+            Assert.Equal(2UL, Child(2));
+            Assert.Equal(2L, Marshal.ReadInt64(output, 4 * 8));
+            Assert.Equal(3UL, Child(3));
+            for (int i = 0; i < 7; i++) Marshal.WriteInt64(output, i * 8, 1234567);
+            Assert.Equal(0UL, Child(1, 2)); // missing child contract
+            for (int i = 0; i < 7; i++) Assert.Equal(1234567L, Marshal.ReadInt64(output, i * 8));
+            Marshal.WriteInt64(directory, 4 * 8, pointers[1].ToInt64());
+            Marshal.WriteInt64(directory, 5 * 8, contracts[1].EncodeDescriptor().Length);
+            Assert.Equal(0UL, Child(0)); // duplicate exact type
+        }
+        finally
+        {
+            foreach (nint pointer in pointers) Marshal.FreeHGlobal(pointer);
+            Marshal.FreeHGlobal(directory);
+            Marshal.FreeHGlobal(output);
+            Marshal.FreeHGlobal(scratch);
+        }
+
     }
 
     [Fact]

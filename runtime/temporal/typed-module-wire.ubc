@@ -1387,6 +1387,83 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         return @inner + @innerCount <= @outer + @outerCount;
     }
 
+    // Host-owned immutable descriptor directory. Row = address, byte
+    // extent. A key is the one-based directory ordinal, never a hash,
+    // address, guest wire index or flattened storage layout.
+    // The entire directory belongs to a single trusted residence group.
+    // The host must authenticate nominal declarations independently.
+    func TemporalTypedTrustedAggregateKey(t_uint64 catalog,t_uint64 count,t_uint64 extent,t_uint64 bytes,t_uint64 size) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 candidate 0 t_uint64 length 0
+            t_uint64 result 0 t_uint64 j 0 t_uint64 budget 16777216
+            t_uint64 measure 0
+        }
+        if @catalog == 0 || @count == 0 || @count > 4096 || @extent < @count * 2 || @bytes == 0 || @size == 0 || @size > 4194304;
+            return 0;
+        end;
+        while @i < @count;
+            row = TemporalCellAddress(@catalog, @i * 2);
+            candidate = TemporalCellGet(@row, 0);
+            length = TemporalCellGet(@row, 1);
+            if @candidate == 0 || @length == 0 || @length > 4194304 || @length > @budget;
+                return 0;
+            end;
+            budget = @budget - @length;
+            if @length == @size;
+                j = 0;
+                while @j < @size && TemporalAuthorityReadByte(@candidate, @j) == TemporalAuthorityReadByte(@bytes, @j);
+                    ++j;
+                end;
+                if @j == @size;
+                    if @result != 0;
+                        return 0;
+                    end;
+                    result = @i + 1;
+                end;
+            end;
+            ++i;
+        end;
+        if @result == 0;
+            return 0;
+        end;
+        measure = TemporalTypedAggregateMeasure(@bytes, @size, 0, 0);
+        if @measure == 0 || (@measure & 8388607) != @size || (@measure >>> 36) == 0;
+            return 0;
+        end;
+        return @result;
+    }
+
+    // Resolve a selected child to the same exact trusted type key as a
+    // separately declared aggregate. The geometry is published only on
+    // success. Scratch/output and the immutable directory are disjoint.
+    func TemporalTypedTrustedAggregateChildKey(t_uint64 catalog,t_uint64 count,t_uint64 extent,t_uint64 parentKey,t_uint64 ordinal,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 row 0 t_uint64 bytes 0 t_uint64 size 0 t_uint64 child 0
+        }
+        if @catalog == 0 || @count == 0 || @count > 4096 || @extent < @count * 2 || @parentKey == 0 || @parentKey > @count || @scratch == 0 || @scratchExtent < 6 || @output == 0 || @outputExtent < 6 || !TemporalTypedJournalDisjoint(@scratch, 6, @output, 6);
+            return 0;
+        end;
+        row = TemporalCellAddress(@catalog, (@parentKey - 1) * 2);
+        bytes = TemporalCellGet(@row, 0);
+        size = TemporalCellGet(@row, 1);
+        if TemporalTypedTrustedAggregateKey(@catalog, @count, @extent, @bytes, @size) != @parentKey;
+            return 0;
+        end;
+        if !TemporalTypedTrustedAggregateSubtree(@bytes, @size, @bytes, @size, @ordinal, @scratch, @scratchExtent);
+            return 0;
+        end;
+        child = TemporalTypedTrustedAggregateKey(@catalog, @count, @extent, @bytes + TemporalCellGet(@scratch, 2), TemporalCellGet(@scratch, 3));
+        if @child == 0;
+            return 0;
+        end;
+        call TemporalTypedFlowCopy(@scratch, @output, 6);
+        return @child;
+    }
+
     // The independently linked conventional module has no trusted nominal
     // catalogue, just like managed PortableTypedModuleLinker.DecodeModule.
     // Its only self-describing executable aggregate is a fixed scalar

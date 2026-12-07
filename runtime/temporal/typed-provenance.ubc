@@ -196,7 +196,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         local
         {
             t_uint64 result 0 t_uint64 count 0 t_uint64 first 0
-            t_uint64 second 0 t_uint64 chosen 0 t_uint64 base 0
+            t_uint64 second 0 t_uint64 chosen 0 t_uint64 parentOrigin 0
         }
         if @left == @right;
             return @left;
@@ -229,8 +229,8 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                     left = TemporalTypedOriginNext(@left);
                 end;
             end;
-            base = @chosen & 16383;
-            if @base < 2 || @base > 8194 || ((@chosen & 16384) != 0 && @base >= 8194);
+            parentOrigin = @chosen & 16383;
+            if @parentOrigin < 2 || @parentOrigin > 8194 || ((@chosen & 16384) != 0 && @parentOrigin >= 8194);
                 return 0;
             end;
             call TemporalCellSet(@arena, 3 + @count, @chosen);

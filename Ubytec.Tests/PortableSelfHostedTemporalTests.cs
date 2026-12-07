@@ -1842,6 +1842,74 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeTypedEffectsInferAll64ConvergentReturnOrigins()
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var boolean = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Bool,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var loan = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 1);
+        const int alternatives = 64;
+        int returnPc = (alternatives - 1) * 5 + 2;
+        var body = new List<PortableTypedInstruction>();
+        for (int i = 0; i < alternatives - 1; i++)
+        {
+            int start = body.Count;
+            body.Add(new(PortableTypedOperation.Push, LiteralType: boolean, LiteralBits: 1));
+            body.Add(new(PortableTypedOperation.BranchFalse, start + 5));
+            body.Add(new(PortableTypedOperation.Designate, i));
+            body.Add(new(PortableTypedOperation.Evaluate));
+            body.Add(new(PortableTypedOperation.Jump, returnPc));
+        }
+        body.Add(new(PortableTypedOperation.Designate, alternatives - 1));
+        body.Add(new(PortableTypedOperation.Evaluate));
+        body.Add(new(PortableTypedOperation.Return));
+        PortableTypedFunction[] plan =
+        [
+            new([], 0, integer,
+                [new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 0),
+                 new(PortableTypedOperation.Return)], RequiresOwnedAuthority: true),
+            new(Enumerable.Repeat(loan, alternatives).ToArray(), alternatives, loan,
+                body.ToArray(), RequiresOwnedAuthority: true)
+        ];
+        var expected = PortableDesignationProvenance.InferModule(plan);
+        Assert.Equal(Enumerable.Range(0, alternatives), expected[1].ReturnArguments);
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(0, plan, AuthorityDigest: new string('0', 64)));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(21).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int size) { nint p = Marshal.AllocHGlobal(size); buffers.Add(p); return p; }
+        try
+        {
+            const int flowCells = 65536, workCells = 131072, directoryCells = 2048;
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length),
+                types = Alloc(directoryCells * 8), functions = Alloc(directoryCells * 8),
+                sites = Alloc(directoryCells * 8), flow = Alloc(flowCells * 8),
+                origins = Alloc((workCells + 1) * 8), effects = Alloc(128 * 8);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            Marshal.WriteInt64(origins, workCells * 8, 1234567);
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries[name], args.AsSpan());
+            Assert.Equal(1UL, Invoke("TemporalTypedReadFunctions", Addr(input), (ulong)bytes.Length,
+                Addr(types), directoryCells, Addr(functions), directoryCells, Addr(trusted), (ulong)binding.Length));
+            Assert.Equal(1UL, Invoke("TemporalTypedBuildSites", Addr(input), (ulong)bytes.Length,
+                Addr(types), Addr(functions), Addr(sites), directoryCells));
+            Assert.Equal(1UL, Invoke("TemporalTypedInferEffects", Addr(input), (ulong)bytes.Length,
+                Addr(types), Addr(functions), Addr(sites), Addr(flow), flowCells, Addr(origins), workCells, Addr(effects), 128));
+            for (ulong i = 0; i < alternatives; i++)
+                Assert.Equal(4UL, Invoke("TemporalTypedEffectGet", Addr(effects), 1, i));
+            Assert.Equal(1234567L, Marshal.ReadInt64(origins, workCells * 8));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
     public void NativeWideOriginSetsReachManagedLimitAndRemainCanonical()
     {
         var runtime = NativeRuntime.Value;
