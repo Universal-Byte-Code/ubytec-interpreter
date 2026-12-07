@@ -81,6 +81,27 @@ public sealed class ContextGrammarTests
         });
     }
 
+    [Theory]
+    [InlineData("<<", "operator.left-shift.ubytec")]
+    [InlineData(">>", "operator.right-shift.ubytec")]
+    [InlineData("<<<", "operator.unsigned-left-shift.ubytec")]
+    [InlineData(">>>", "operator.unsigned-right-shift.ubytec")]
+    public void BalancedExpressionsDoNotAccumulateLexicalScopes(string op, string scope)
+    {
+        LexicalAnalyst.InitializeGrammar();
+        string line = "call F(@x); return (@x) " + op + " (@y);";
+        string source = string.Join("\n", Enumerable.Repeat(line, 256)) + "\nsentinel";
+        var tokens = LexicalAnalyst.Tokenize(source);
+        var shifts = tokens.Where(token => token.Source == op).ToArray();
+        Assert.Equal(256, shifts.Length);
+        Assert.All(shifts, token => Assert.Contains(scope, token.Scopes.DataSource));
+        var sentinel = Assert.Single(tokens, token => token.Source == "sentinel");
+        Assert.DoesNotContain("meta.grouping.ubytec", sentinel.Scopes.DataSource);
+        Assert.DoesNotContain("meta.angle.grouping.ubytec", sentinel.Scopes.DataSource);
+        Assert.Equal(tokens.First(token => token.Line == 0 && token.Source == "call").Scopes.DataSource.ToArray(),
+            tokens.First(token => token.Line == 255 && token.Source == "call").Scopes.DataSource.ToArray());
+    }
+
     [Fact]
     public void DuplicateContextMemberIsRejected() =>
         Assert.ThrowsAny<Exception>(() => Parse("local t_int64 x 0\nlocal { t_int64 x 1 }"));

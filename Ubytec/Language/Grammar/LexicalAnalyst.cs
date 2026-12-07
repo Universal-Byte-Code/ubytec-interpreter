@@ -53,7 +53,13 @@ public static class LexicalAnalyst
                 return;
             // Construct the replacement first. A failed grammar load must not
             // poison the previously admitted grammar or mutate its options.
-            var options = new UbytecRegistryOptions { GrammarJson = grammarJson };
+            // The compiler consumes lexical scopes, not editor colors. A local
+            // default theme keeps registry construction independent of network I/O.
+            var options = new UbytecRegistryOptions
+            {
+                GrammarJson = grammarJson,
+                ThemeJson = """{"name":"Ubytec compiler","settings":[{"settings":{"foreground":"#000000","background":"#FFFFFF"}}]}"""
+            };
             var registry = new TextMateSharp.Registry.Registry(options);
             var grammar = registry.LoadGrammar(UBYTEC_SOURCE)
                 ?? throw new FetchLexiconException(0x9E1B2DAEBFC4E73B, "Ubytec lexicon was not correctly loaded.");

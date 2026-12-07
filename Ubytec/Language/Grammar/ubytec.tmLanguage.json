@@ -298,19 +298,19 @@
             "patterns": [
                 {
                     "name": "operator.unsigned-right-shift.ubytec",
-                    "match": "(?<=((?:[A-Za-z_][A-Za-z0-9_]*|(?:0x[0-9A-Fa-f]+)|(?:0b[01]+)|(?:\\d+(?:\\.\\d+)?))\\s*))>>>(?=\\s*((?:[A-Za-z_][A-Za-z0-9_]*|(?:0x[0-9A-Fa-f]+)|(?:0b[01]+)|(?:\\d+(?:\\.\\d+)?))))"
+                    "match": ">>>"
                 },
                 {
                     "name": "operator.unsigned-left-shift.ubytec",
-                    "match": "(?<=((?:[A-Za-z_][A-Za-z0-9_]*|(?:0x[0-9A-Fa-f]+)|(?:0b[01]+)|(?:\\d+(?:\\.\\d+)?))\\s*))<<<(?=\\s*((?:[A-Za-z_][A-Za-z0-9_]*|(?:0x[0-9A-Fa-f]+)|(?:0b[01]+)|(?:\\d+(?:\\.\\d+)?))))"
+                    "match": "<<<"
                 },
                 {
                     "name": "operator.left-shift.ubytec",
-                    "match": "(?<=((?:[A-Za-z_][A-Za-z0-9_]*|(?:0x[0-9A-Fa-f]+)|(?:0b[01]+)|(?:\\d+(?:\\.\\d+)?))\\s*))<<(?!<)(?=\\s*((?:[A-Za-z_][A-Za-z0-9_]*|(?:0x[0-9A-Fa-f]+)|(?:0b[01]+)|(?:\\d+(?:\\.\\d+)?))))"
+                    "match": "<<(?!<)"
                 },
                 {
                     "name": "operator.right-shift.ubytec",
-                    "match": "(?<=((?:[A-Za-z_][A-Za-z0-9_]*|(?:0x[0-9A-Fa-f]+)|(?:0b[01]+)|(?:\\d+(?:\\.\\d+)?))\\s*))>>(?!>)(?=\\s*((?:[A-Za-z_][A-Za-z0-9_]*|(?:0x[0-9A-Fa-f]+)|(?:0b[01]+)|(?:\\d+(?:\\.\\d+)?))))"
+                    "match": ">>(?!>)"
                 },
                 {
                     "name": "operator.pipe.ubytec",
@@ -490,7 +490,7 @@
             "patterns": [
                 {
                     "name": "invalid.illegal.ubytec",
-                    "match": "\\S+"
+                    "match": "[^\\s(){}\\[\\]<>]+|\\S"
                 }
             ]
         },
