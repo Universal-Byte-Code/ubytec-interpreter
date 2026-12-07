@@ -4,15 +4,8 @@ permissions:
 concurrency:
   group: region-receipts-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+# Experimental campaigns are explicit, not per-commit regression gates.
 on:
-  pull_request:
-    branches: [ "main", "integration/**" ]
-    paths:
-      - 'Directory.Build.props'
-      - 'global.json'
-      - 'benchmarks/performance/region-research/**'
-      - '.github/workflows/region-receipts.yml'
-      - 'Ubytec/Language/Portable/PortableTypedTemporal.cs'
   workflow_dispatch:
 jobs:
   paired:

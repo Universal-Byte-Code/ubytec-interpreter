@@ -2,15 +2,8 @@ name: Journal Bloom scale benchmark
 permissions:
   contents: read
 
+# Experimental campaigns are explicit, not per-commit regression gates.
 on:
-  pull_request:
-    branches: [ "main", "integration/**" ]
-    paths:
-      - 'Directory.Build.props'
-      - 'global.json'
-      - 'Ubytec.Tests/JournalRetirementFilterBenchmarkTests.cs'
-      - 'Ubytec/Language/Portable/JournalRetirementCandidateFilter.cs'
-      - '.github/workflows/journal-bloom-benchmark.yml'
   workflow_dispatch:
 
 concurrency:

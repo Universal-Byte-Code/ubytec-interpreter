@@ -4,22 +4,8 @@ permissions:
 concurrency:
   group: managed-sampling-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+# Experimental campaigns are explicit, not per-commit regression gates.
 on:
-  pull_request:
-    branches: [ "main", "integration/**" ]
-    paths:
-      - 'Directory.Build.props'
-      - 'global.json'
-      - 'benchmarks/performance/RuntimeProfile/**'
-      - '.github/workflows/runtime-profile.yml'
-      - 'Ubytec/Language/Portable/**'
-      - 'Ubytec/Language/Operations/**'
-      - 'Ubytec.Tests/PortablePublicationShapeBenchmarkTests.cs'
-      - 'Ubytec.Tests/PortableTypedReferenceTests.cs'
-      - 'Ubytec.Tests/PortableTypedProcessSourceTests.cs'
-      - 'Ubytec.Tests/PortableTypedFlowTests.cs'
-      - 'Ubytec.Tests/PortableCausalBoundaryTopologyMemoTests.cs'
-      - 'Ubytec.Tests/RuntimeActivationsTests.cs'
   workflow_dispatch:
 jobs:
   focused-regressions:

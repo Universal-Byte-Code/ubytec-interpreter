@@ -4,24 +4,8 @@ permissions:
 concurrency:
   group: performance-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+# Experimental campaigns are explicit, not per-commit regression gates.
 on:
-  pull_request:
-    branches: [ "main", "integration/**" ]
-    paths:
-      - 'Directory.Build.props'
-      - 'global.json'
-      - 'benchmarks/**'
-      - 'Ubytec.Tests/PortableExecutionBenchmarkTests.cs'
-      - 'Ubytec.Tests/PortableSelfHostedCausalHistoryBenchmarkTests.cs'
-      - 'Ubytec.Tests/PortableSelfHostedTemporalTests.cs'
-      - 'Ubytec.Tests/PortableSelfHostedTemporalTests.Programs.cs'
-      - 'runtime/temporal/**'
-      - 'Ubytec.Tests/PortableCausalArchiveBenchmarkTests.cs'
-      - 'Ubytec.Tests/PortableCausalBoundary*.cs'
-      - 'Ubytec.Tests/SegmentedCausalPageStoreTests.cs'
-      - 'Ubytec/Language/Portable/**'
-      - 'Ubytec/Language/Operations/**'
-      - '.github/workflows/performance.yml'
   workflow_dispatch:
 jobs:
   native:

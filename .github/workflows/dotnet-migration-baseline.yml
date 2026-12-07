@@ -1,13 +1,8 @@
 name: .NET 9 to 10 paired migration baseline
 permissions:
   contents: read
+# Experimental campaigns are explicit, not per-commit regression gates.
 on:
-  pull_request:
-    branches: [ "main", "integration/**" ]
-    paths:
-      - 'Directory.Build.props'
-      - 'global.json'
-      - '.github/workflows/dotnet-migration-baseline.yml'
   workflow_dispatch:
 concurrency:
   group: dotnet-migration-baseline-${{ github.event.pull_request.number || github.ref }}

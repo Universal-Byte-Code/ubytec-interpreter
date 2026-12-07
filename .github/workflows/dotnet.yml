@@ -12,9 +12,78 @@ on:
   pull_request:
     # Stacked feature PRs require the same verification as main-targeting PRs.
     branches: [ "main", "feat/**", "integration/**" ]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Iteration (all Linux unit tests), focused (selected tests), or full integration"
+        type: choice
+        options: [iteration, focused, full]
+        default: iteration
+      test_filter:
+        description: "Required VSTest filter in focused mode; not a full regression"
+        type: string
+        required: false
 
 jobs:
+  iteration:
+    name: iteration (Linux)
+    if: (github.event_name == 'pull_request' && github.event.pull_request.draft) || (github.event_name == 'workflow_dispatch' && inputs.mode != 'full')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: 10.0.x
+    - name: Check conformance inventory and generated fixtures
+      run: python3 runtime/temporal/conformance.py --self-test
+    - name: Build once with analyzers
+      run: dotnet build Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false -p:EnableNETAnalyzers=true -p:RunAnalyzers=true -p:ErrorLog=analyzers.sarif
+    - name: Install native tools
+      run: |
+        if ! command -v nasm >/dev/null || ! command -v gcc >/dev/null || ! command -v clang >/dev/null; then
+          sudo apt-get update && sudo apt-get install -y nasm gcc clang time
+        fi
+    - name: Linux regression (all unit tests)
+      if: github.event_name != 'workflow_dispatch' || inputs.mode == 'iteration'
+      run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --no-restore --logger trx --logger "console;verbosity=normal" --blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none --results-directory artifacts/tests
+    - name: Require exact executed conformance evidence
+      if: github.event_name != 'workflow_dispatch' || inputs.mode == 'iteration'
+      run: python3 runtime/temporal/conformance.py --trx-dir artifacts/tests --report-dir artifacts/conformance
+    - name: Focused developer regression (not full conformance)
+      if: github.event_name == 'workflow_dispatch' && inputs.mode == 'focused'
+      env:
+        TEST_FILTER: ${{ inputs.test_filter }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        test -n "$TEST_FILTER"
+        dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --no-restore --filter "$TEST_FILTER" --logger trx --logger "console;verbosity=normal" --blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none --results-directory artifacts/tests
+        python3 - <<'PY'
+        import pathlib
+        import xml.etree.ElementTree as ET
+        results = [r for p in pathlib.Path("artifacts/tests").rglob("*.trx")
+                   for r in ET.parse(p).getroot().findall(".//{*}UnitTestResult")]
+        if not results or any(r.get("outcome") != "Passed" for r in results):
+            raise SystemExit("Focused run requires at least one test and all selected tests passed.")
+        print(f"Focused evidence only: {len(results)} passed results")
+        PY
+    - name: Preserve iteration evidence
+      if: always()
+      uses: actions/upload-artifact@v6
+      with:
+        name: iteration-evidence
+        retention-days: 7
+        path: |
+          artifacts/tests/*.trx
+          artifacts/conformance/*.json
+          artifacts/conformance/*.md
+          **/analyzers.sarif
+
   build:
+    # Preserve the existing full validation matrix and corpus for review candidates.
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name == 'workflow_dispatch' && inputs.mode == 'full')
     strategy:
       fail-fast: false
       matrix:
