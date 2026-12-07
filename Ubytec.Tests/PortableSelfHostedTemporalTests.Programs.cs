@@ -114,7 +114,8 @@ public sealed partial class PortableSelfHostedTemporalTests
             }
             int siteCells = 2 + plan.Functions.Count + plan.Functions.Sum(f => f.Code.Count);
             int flowCells = plan.Functions.Max(f => f.Code.Count * 69 + 65);
-            int originCells = plan.Functions.Max(f => (f.Code.Count + 2) * (65 + f.Bindings.Count) + f.Code.Count * 2 + 1);
+            // Exact native minimum includes the three-cell wide-origin arena header.
+            int originCells = plan.Functions.Max(f => (f.Code.Count + 2) * (65 + f.Bindings.Count) + f.Code.Count * 2 + 4);
             int poolCells = 4096;
             var runtime = NativeRuntime.Value;
             var buffers = new List<nint>();

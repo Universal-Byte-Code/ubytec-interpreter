@@ -160,6 +160,60 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.NotEqual(0UL, designation);
             Assert.Equal(innerKey, Invoke("TemporalTypedInternEvaluate", Addr(pool), designation));
             Assert.Equal(0UL, Invoke("TemporalTypedInternDesignate", Addr(pool), 1, 1, 0, 0));
+            // The staged module table uses canonical fingerprints and
+            // independently admitted exact nominal descriptors. Recursive
+            // wire designation layers map to the same DAG nodes.
+            var flat = PortableAggregateContract.Bind(
+                StaticStorageLayout.ArrayOf(StaticStorageLayout.Scalar(new(PrimitiveType.Int32), 8), 2),
+                new NominalTypeCatalog([]), new Dictionary<Guid, NominalTypeUse>());
+            byte[] raw = new PortableAggregateContractTable([.. contracts, flat]).Encode();
+            byte[] unknown = new PortableAggregateContractTable([nestedArray]).Encode();
+            nint rawTable = Marshal.AllocHGlobal(Math.Max(raw.Length, unknown.Length));
+            nint map = Marshal.AllocHGlobal(14 * 8);
+            nint hash = Marshal.AllocHGlobal(352);
+            nint wire = Marshal.AllocHGlobal(128);
+            try
+            {
+                ulong Admit(byte[] bytes, ulong mapExtent = 13)
+                {
+                    Marshal.Copy(bytes, 0, rawTable, bytes.Length);
+                    return Invoke("TemporalTypedInternTrustedModuleTable", Addr(pool), Addr(rawTable),
+                        (ulong)bytes.Length, Addr(map), mapExtent, Addr(hash), 352);
+                }
+                ulong Resolve(byte[] descriptor)
+                {
+                    Marshal.Copy(descriptor, 0, wire, descriptor.Length);
+                    return Invoke("TemporalTypedInternTrustedWireType", Addr(pool), Addr(wire),
+                        (ulong)descriptor.Length, Addr(map), 13, Addr(scratch), 6);
+                }
+                byte[] Wire(PortableAggregateContract contract, int depth = 0) =>
+                    [.. Enumerable.Repeat((byte)1, depth), 3, .. Convert.FromHexString(contract.Fingerprint)];
+                Marshal.WriteInt64(map, 13 * 8, 1234567);
+                Assert.Equal(1UL, Admit(raw));
+                Assert.Equal(rootKey, Resolve(Wire(nominal)));
+                Assert.Equal(leftKey, Resolve(Wire(contracts[1])));
+                Assert.Equal(designation, Resolve(Wire(contracts[2], 1)));
+                ulong flatKey = Resolve(Wire(flat));
+                Assert.NotEqual(0UL, flatKey);
+                Assert.Equal(flatKey, Invoke("TemporalTypedInternArray", Addr(pool), 2, (ulong)PrimitiveType.Int32));
+                Assert.Equal(0UL, Resolve(Wire(nestedArray)));
+                Assert.Equal(0UL, Admit(unknown));
+                Assert.Equal(0UL, Resolve(Wire(nominal)));
+                Assert.Equal(0UL, Admit(raw, 12));
+                byte[] tampered = raw.ToArray();
+                tampered[^1] ^= 1;
+                Assert.Equal(0UL, Admit(tampered));
+                Assert.Equal(1UL, Admit(raw));
+                Assert.Equal(innerKey, Resolve(Wire(contracts[2])));
+                Assert.Equal(1234567L, Marshal.ReadInt64(map, 13 * 8));
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(rawTable);
+                Marshal.FreeHGlobal(map);
+                Marshal.FreeHGlobal(hash);
+                Marshal.FreeHGlobal(wire);
+            }
             Assert.Equal(1234567L, Marshal.ReadInt64(pool, poolCells * 8));
             for (int i = 0; i < 7; i++) Marshal.WriteInt64(output, i * 8, 1234567);
             Assert.Equal(0UL, Child(1, 2)); // missing child contract
