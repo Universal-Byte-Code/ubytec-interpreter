@@ -14,6 +14,9 @@ namespace Ubytec.Language.Operations
         /// <param name="Variables">Retained expression metadata.</param>
         public readonly record struct RETURN(UType? BlockType = null, SyntaxExpression? Variables = null) : IOpCode, IOpCodeFactory
         {
+            /// <summary>Source-only result expression.</summary>
+            [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+            public ScalarExpressionFragment? Expression { get; init; }
             /// <summary>RETURN opcode byte.</summary>
             public const byte OP = 0x09;
             /// <inheritdoc/>
@@ -42,7 +45,10 @@ namespace Ubytec.Language.Operations
                     context.HasReturn = true;
                     if (ReferenceEquals(context, frame)) break;
                 }
-                return (expected.Type == PrimitiveType.Void ? "xor eax, eax" : "pop rax\n  " + FunctionCode.Canonicalize(expected)) +
+                if (Expression is not null && expected.Type == PrimitiveType.Void)
+                    throw new SyntaxException(0xBAD073, "Void RETURN cannot have a value expression.");
+                string value = Expression is { } expression ? ScalarExpressions.CompileNative(expression, null, scopes) : "";
+                return value + (expected.Type == PrimitiveType.Void ? "xor eax, eax" : "pop rax\n  " + FunctionCode.Canonicalize(expected)) +
                     $"\n  jmp {frame.EndLabel}";
             }
         }

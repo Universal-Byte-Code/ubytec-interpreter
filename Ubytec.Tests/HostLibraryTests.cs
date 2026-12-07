@@ -8,15 +8,15 @@ public class HostLibraryTests
         module (name:"host", version:"0.1", author:"Ubytec")
         {
         func Main() -> t_int64 {
-        push 42
-        return
+        push 42;
+        return;
         }
         func Subtract(t_int64 left, t_int64 right) -> t_int64
         {
-        load @left
-        load @right
-        sub
-        return
+        load left;
+        load right;
+        sub;
+        return;
         }
         }
         """;
@@ -54,9 +54,9 @@ public class HostLibraryTests
     public void HostAdapterExecutesArgumentOrderAndFullWidthResult(int count)
     {
         string arguments = string.Join(", ", Enumerable.Range(0, count).Select(i => $"t_int64 a{i}"));
-        string body = "push 4294967297\n" + string.Join("\n",
-            Enumerable.Range(0, count).Select(i => $"push 10\nmul\nload @a{i}\nadd"));
-        string source = $"module (name:\"abi\", version:\"0.1\", author:\"Ubytec\") {{ func Value({arguments}) -> t_int64 {{ {body}\nreturn }} }}";
+        string body = "push 4294967297;\n" + string.Join("\n",
+            Enumerable.Range(0, count).Select(i => $"push 10;\nmul;\nload a{i};\nadd;"));
+        string source = $"module (name:\"abi\", version:\"0.1\", author:\"Ubytec\") {{ func Value({arguments}) -> t_int64 {{ {body}\nreturn; }} }}";
         var library = SourceCompiler.Compile(source, emitProcessEntryPoint: false);
         string adapter = library.GetLinuxSystemVAdapter("Value", "ubytec_host_value");
         // Preserve the Windows outer harness's nonvolatile registers and output pointer.
@@ -76,7 +76,7 @@ public class HostLibraryTests
     public void MoreThanSixHostArgumentsAreRejected()
     {
         string args = string.Join(", ", Enumerable.Range(0, 7).Select(i => $"t_int64 a{i}"));
-        var library = SourceCompiler.Compile($"module (name:\"abi\", version:\"0.1\", author:\"Ubytec\") {{ func Value({args}) -> t_int64 {{\npush 0\nreturn\n}} }}",
+        var library = SourceCompiler.Compile($"module (name:\"abi\", version:\"0.1\", author:\"Ubytec\") {{ func Value({args}) -> t_int64 {{\npush 0;\nreturn;\n}} }}",
             emitProcessEntryPoint: false);
         Assert.Throws<ArgumentException>(() => library.GetLinuxSystemVAdapter("Value", "ubytec_host_value"));
     }

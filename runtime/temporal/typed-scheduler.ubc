@@ -1,0 +1,323 @@
+module (name:"temporal_typed_scheduler",version:"0.1",author:"Ubytec")
+{
+    // Private deterministic schedule projection, not the public temporal
+    // wire journal. State rows: phase (1 live,2 done,3 trap,4 denied,
+    // 5 fuel exhausted), remaining fuel, sequence, clock, result key/bits.
+    // Event rows: round, context, sequence, clock, global commit, kind,
+    // activation, function, PC, remaining fuel, result key, result bits.
+    // Kinds: 1 ordinary instruction, 2 CALL, 3 RETURN, 4 final RETURN,
+    // 5 trap, 6 denied, 7 fuel exhausted, 8 root admission.
+    // All output remains private until a confidentiality-aware projector
+    // exists. No shared-memory or pipe events are admitted in this profile.
+    // Common committed-step result algebra. These are private dispatch
+    // statuses, NOT effect-commit statuses, activation IDs or wire events.
+    // 0 structural failure, 1 instruction, 2 trap/resource limit,
+    // 3 committed CALL, 4 completed RETURN, 6 proven guest denial.
+    // 5 is reserved for a pending effect in the interned dispatcher and
+    // must not reach this committed-local-step projection.
+    // Map to the stable private journal kind; zero rejects the run.
+    func TemporalTypedStepEventKind(t_uint64 status,t_uint64 depth) -> t_uint64
+    {
+        if @status == 4 && @depth == 0;
+            return 4;
+        end;
+        if @depth == 0 || @depth > 128;
+            return 0;
+        end;
+        if @status == 1;
+            return 1;
+        end;
+        if @status == 2;
+            return 5;
+        end;
+        if @status == 3;
+            return 2;
+        end;
+        if @status == 4;
+            return 3;
+        end;
+        if @status == 6;
+            return 6;
+        end;
+        return 0;
+    }
+
+    // Only the nominal scheduler has a distinct denied phase (4).
+    // Scalar and common-medium batches encode all semantic faults as 3.
+    func TemporalTypedStepPhase(t_uint64 kind,t_uint64 denialPhase) -> t_uint64
+    {
+        if @denialPhase != 3 && @denialPhase != 4;
+            return 0;
+        end;
+        if @kind >= 1 && @kind <= 3;
+            return 1;
+        end;
+        if @kind == 4;
+            return 2;
+        end;
+        if @kind == 5;
+            return 3;
+        end;
+        if @kind == 6;
+            return @denialPhase;
+        end;
+        return 0;
+    }
+
+    // The effect and pipe adapters have their own bounded status spaces.
+    // Reject unknown outcomes before interpreting any output buffer.
+    func TemporalTypedPipeOutcomeValid(t_uint64 status) -> t_uint64 => @status == 1 || @status == 2 || @status == 4;
+
+    func TemporalTypedMediumOutcomeValid(t_uint64 status) -> t_uint64 => @status >= 1 && @status <= 4;
+
+    func TemporalTypedScheduleState(t_uint64 states,t_uint64 index) -> t_uint64 => TemporalCellAddress(@states, @index * 6);
+
+    func TemporalTypedScheduleEvent(t_uint64 events,t_uint64 commit) -> t_uint64 => TemporalCellAddress(@events, @commit * 12);
+
+    func TemporalTypedScheduleWrite(t_uint64 events,t_uint64 commit,t_uint64 round,t_uint64 context,t_uint64 state,t_uint64 kind,t_uint64 activation,t_uint64 fn,t_uint64 pc) -> t_void
+    {
+        t_uint64 row = TemporalTypedScheduleEvent(@events, @commit);
+        t_uint64 seq = TemporalCellGet(@state, 2) + 1;
+        t_uint64 logical = TemporalCellGet(@state, 3) + 1;
+        call TemporalCellSet(@state, 2, @seq);
+        call TemporalCellSet(@state, 3, @logical);
+        call TemporalCellSet(@row, 0, @round);
+        call TemporalCellSet(@row, 1, @context);
+        call TemporalCellSet(@row, 2, @seq);
+        call TemporalCellSet(@row, 3, @logical);
+        call TemporalCellSet(@row, 4, @commit + 1);
+        call TemporalCellSet(@row, 5, @kind);
+        call TemporalCellSet(@row, 6, @activation);
+        call TemporalCellSet(@row, 7, @fn);
+        call TemporalCellSet(@row, 8, @pc);
+        call TemporalCellSet(@row, 9, TemporalCellGet(@state, 1));
+        call TemporalCellSet(@row, 10, 0);
+        call TemporalCellSet(@row, 11, 0);
+        if @kind == 4;
+            call TemporalCellSet(@row, 10, TemporalCellGet(@state, 4));
+            call TemporalCellSet(@row, 11, TemporalCellGet(@state, 5));
+        end;
+        return;
+    }
+
+    // Abort a private context in reverse activation order, retaining
+    // monotonic counters. A failing run never leaves live authority.
+    func TemporalTypedScheduleAbort(t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 operands) -> t_void
+    {
+        t_uint64 frame = 0;
+        t_uint64 depth = 0;
+        t_uint64 context = TemporalCellGet(@frames, 1);
+        while TemporalCellGet(@frames, 3) != 0;
+            depth = TemporalCellGet(@frames, 3);
+            frame = TemporalTypedActivationTop(@frames);
+            call TemporalTypedActivationCleanup(@arena, @ledger, @bank, @context, TemporalCellGet(@frame, 0));
+            call TemporalTypedScopeInit(TemporalTypedOperandScope(@operands, @depth), 0);
+            call TemporalCellSet(@frame, 0, 0);
+            call TemporalCellSet(@frames, 3, @depth - 1);
+        end;
+        return;
+    }
+
+    // Trusted contiguous private buffers. All extents measured in cells.
+    // Context IDs are 1..contexts, never supplied by the guest. Same
+    // authenticated executable and immutable policy for every context.
+    // Quantum one: at most one instruction per live context per round,
+    // committed in ascending context order. No worker/host turn callback.
+    // Return event count, or zero on infrastructure failure. Zero means
+    // no projection may be consumed. Context faults are recorded results.
+    func TemporalTypedSchedule(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 directory,t_uint64 policy,t_uint64 effects,t_uint64 bank,t_uint64 contexts,t_uint64 fuel,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 states,t_uint64 stateExtent,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 edges,t_uint64 edgeExtent,t_uint64 events,t_uint64 eventExtent) -> t_uint64
+    {
+        return TemporalTypedScheduleCore(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @bank, @contexts, @fuel, @frameCapacity, @individualCapacity, @loanCapacity, @states, @stateExtent, @frames, @frameExtent, @arenas, @arenaExtent, @loans, @loanExtent, @operands, @operandExtent, @arguments, @argumentExtent, @edges, @edgeExtent, @events, @eventExtent, 0, 0);
+    }
+
+    // Compare each row immediately after its private commit. In ordinary
+    // mode the absent expected projection admits every completed row.
+    func TemporalTypedScheduleReplayMatch(t_uint64 events,t_uint64 expected,t_uint64 count,t_uint64 index) -> t_uint64
+    {
+        if @expected == 0;
+            return 1;
+        end;
+        if @index >= @count;
+            return 0;
+        end;
+        t_uint64 actualRow = TemporalTypedScheduleEvent(@events, @index);
+        t_uint64 expectedRow = TemporalTypedScheduleEvent(@expected, @index);
+        t_uint64 i 0;
+        while @i < 12;
+            if TemporalCellGet(@actualRow, @i) != TemporalCellGet(@expectedRow, @i);
+                return 0;
+            end;
+            ++i;
+        end;
+        return 1;
+    }
+
+    func TemporalTypedScheduleCore(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 directory,t_uint64 policy,t_uint64 effects,t_uint64 bank,t_uint64 contexts,t_uint64 fuel,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 states,t_uint64 stateExtent,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 edges,t_uint64 edgeExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedCount) -> t_uint64
+    {
+        local
+        {
+            t_uint64 frameCells 0 t_uint64 arenaCells 0 t_uint64 loanCells 0 t_uint64 operandCells 0
+            t_uint64 i 0 t_uint64 state 0 t_uint64 frameBase 0 t_uint64 arena 0 t_uint64 ledger 0
+            t_uint64 operandBase 0 t_uint64 frame 0 t_uint64 activation 0 t_uint64 fn 0 t_uint64 pc 0
+            t_uint64 commit 0 t_uint64 round 0 t_uint64 live 0 t_uint64 kind 0 t_uint64 status 0
+            t_uint64 context 0 t_uint64 output 0 t_uint64 failed 0 t_uint64 j 0
+        }
+        if @receipt == 0 || @events == 0 || TemporalCellGet(@receipt, 0) != 1 || @bank == 0 || !TemporalAuthorityEmpty(@bank) || @contexts == 0 || @contexts > 128 || @fuel == 0 || @fuel > 1_000_000;
+            return 0;
+        end;
+        frameCells = TemporalTypedActivationCells(@frameCapacity);
+        arenaCells = TemporalTypedIndividualCells(@individualCapacity);
+        loanCells = TemporalTypedLoanCells(@loanCapacity);
+        operandCells = TemporalTypedOperandCells(@frameCapacity);
+        if @frameCells == 0 || @arenaCells == 0 || @loanCells == 0 || @operandCells == 0 || @argumentExtent < 320 || @contexts * 6 > @stateExtent || @contexts * @frameCells > @frameExtent || @contexts * @arenaCells > @arenaExtent || @contexts * @loanCells > @loanExtent || @contexts * @operandCells > @operandExtent;
+            return 0;
+        end;
+        if @eventExtent / 12 < @contexts || @eventExtent / 12 > 1_000_000;
+            return 0;
+        end;
+        // Initialize every context before any admission, so global failure
+        // can safely unwind every initialized activation stack.
+        while @i < @contexts;
+            context = @i + 1;
+            state = TemporalTypedScheduleState(@states, @i);
+            frameBase = TemporalCellAddress(@frames, @i * @frameCells);
+            arena = TemporalCellAddress(@arenas, @i * @arenaCells);
+            ledger = TemporalCellAddress(@loans, @i * @loanCells);
+            j = 0;
+            while @j < 6;
+                call TemporalCellSet(@state, @j, 0);
+                ++j;
+            end;
+            call TemporalCellSet(@state, 1, @fuel);
+            if !TemporalTypedActivationInit(@frameBase, @frameCells, @context, @frameCapacity) || !TemporalTypedIndividualInit(@arena, @arenaCells, @context, @individualCapacity) || !TemporalTypedLoanInit(@ledger, @loanCells, @context, @loanCapacity);
+                return 0;
+            end;
+            ++i;
+        end;
+        i = 0;
+        while @i < @contexts;
+            context = @i + 1;
+            state = TemporalTypedScheduleState(@states, @i);
+            frameBase = TemporalCellAddress(@frames, @i * @frameCells);
+            arena = TemporalCellAddress(@arenas, @i * @arenaCells);
+            ledger = TemporalCellAddress(@loans, @i * @loanCells);
+            operandBase = TemporalCellAddress(@operands, @i * @operandCells);
+            activation = TemporalTypedStartRoot(@receipt, @bytes, @types, @functions, @directory, @policy, @frameBase, @arena, @ledger, @bank, @edges, @edgeExtent, @operandBase, @operandCells);
+            if @activation == 0;
+                failed = 1;
+                break;
+            end;
+            call TemporalCellSet(@state, 0, 1);
+            call TemporalTypedScheduleWrite(@events, @commit, 0, @context, @state, 8, @activation, TemporalCellGet(@types, 1), 4294967295);
+            if !TemporalTypedScheduleReplayMatch(@events, @expected, @expectedCount, @commit);
+                failed = 1;
+                break;
+            end;
+            ++commit;
+            ++live;
+            ++i;
+        end;
+        while @live != 0 && @failed == 0;
+            ++round;
+            i = 0;
+            while @i < @contexts;
+                context = @i + 1;
+                state = TemporalTypedScheduleState(@states, @i);
+                if TemporalCellGet(@state, 0) != 1;
+                    ++i;
+                    continue;
+                end;
+                if @commit >= @eventExtent / 12;
+                    failed = 1;
+                    break;
+                end;
+                frameBase = TemporalCellAddress(@frames, @i * @frameCells);
+                arena = TemporalCellAddress(@arenas, @i * @arenaCells);
+                ledger = TemporalCellAddress(@loans, @i * @loanCells);
+                operandBase = TemporalCellAddress(@operands, @i * @operandCells);
+                frame = TemporalTypedActivationTop(@frameBase);
+                if @frame == 0;
+                    failed = 1;
+                    break;
+                end;
+                activation = TemporalCellGet(@frame, 0);
+                fn = TemporalCellGet(@frame, 1);
+                pc = TemporalCellGet(@frame, 2);
+                output = TemporalCellAddress(@state, 4);
+                kind = 1;
+                if TemporalCellGet(@state, 1) == 0;
+                    kind = 7;
+                    call TemporalCellSet(@state, 0, 5);
+                else;
+                    call TemporalCellSet(@state, 1, TemporalCellGet(@state, 1) - 1);
+                    status = TemporalTypedCommitStep(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @frameBase, @arena, @ledger, @bank, @operandBase, @operandCells, @arguments, @argumentExtent, @edges, @edgeExtent, @output);
+                    kind = TemporalTypedStepEventKind(@status, TemporalCellGet(@frameBase, 3));
+                    if @kind == 0;
+                        failed = 1;
+                        break;
+                    end;
+                    call TemporalCellSet(@state, 0, TemporalTypedStepPhase(@kind, 4));
+                end;
+                if TemporalCellGet(@state, 0) != 1;
+                    --live;
+                    if @kind != 4;
+                        call TemporalTypedScheduleAbort(@frameBase, @arena, @ledger, @bank, @operandBase);
+                        call TemporalCellSet(@state, 4, 0);
+                        call TemporalCellSet(@state, 5, 0);
+                    end;
+                end;
+                call TemporalTypedScheduleWrite(@events, @commit, @round, @context, @state, @kind, @activation, @fn, @pc);
+                if !TemporalTypedScheduleReplayMatch(@events, @expected, @expectedCount, @commit);
+                    failed = 1;
+                    break;
+                end;
+                ++commit;
+                ++i;
+            end;
+        end;
+        if @expected != 0 && @commit != @expectedCount;
+            failed = 1;
+        end;
+        if @failed != 0 || !TemporalAuthorityEmpty(@bank);
+            i = 0;
+            while @i < @contexts;
+                call TemporalTypedScheduleAbort(TemporalCellAddress(@frames, @i * @frameCells), TemporalCellAddress(@arenas, @i * @arenaCells), TemporalCellAddress(@loans, @i * @loanCells), @bank, TemporalCellAddress(@operands, @i * @operandCells));
+                state = TemporalTypedScheduleState(@states, @i);
+                j = 0;
+                while @j < 6;
+                    call TemporalCellSet(@state, @j, 0);
+                    ++j;
+                end;
+                ++i;
+            end;
+            call TemporalAuthorityDiscardRun(@bank);
+            return 0;
+        end;
+        return @commit;
+    }
+
+    // Exact private replay against a previously captured projection.
+    // The expected and observed buffers must be trusted and disjoint,
+    // including from all other mutable scratch. Return the event count
+    // only on exact agreement. First divergent row aborts the private run;
+    // no later guest instruction is executed. No rollback of that row's
+    // private mutations or rewind of nominal token counters is claimed.
+    // This is not a public journal, authentication or host-effect replay.
+    func TemporalTypedScheduleReplay(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 directory,t_uint64 policy,t_uint64 effects,t_uint64 bank,t_uint64 contexts,t_uint64 fuel,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 states,t_uint64 stateExtent,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 edges,t_uint64 edgeExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedExtent,t_uint64 expectedCount) -> t_uint64
+    {
+        if @expected == 0 || @events == 0 || @expectedCount == 0 || @expectedCount > 1_000_000 || @expectedCount > @expectedExtent / 12 || @expectedCount > @eventExtent / 12;
+            return 0;
+        end;
+        t_uint64 size = @expectedCount * 12 * 8;
+        if @expected >= @events;
+            if @expected - @events < @size;
+                return 0;
+            end;
+        else;
+            if @events - @expected < @size;
+                return 0;
+            end;
+        end;
+        return TemporalTypedScheduleCore(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @bank, @contexts, @fuel, @frameCapacity, @individualCapacity, @loanCapacity, @states, @stateExtent, @frames, @frameExtent, @arenas, @arenaExtent, @loans, @loanExtent, @operands, @operandExtent, @arguments, @argumentExtent, @edges, @edgeExtent, @events, @expectedCount * 12, @expected, @expectedCount);
+    }
+}

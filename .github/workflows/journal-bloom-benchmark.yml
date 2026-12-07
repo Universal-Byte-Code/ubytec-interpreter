@@ -1,0 +1,38 @@
+name: Journal Bloom scale benchmark
+permissions:
+  contents: read
+
+# Experimental campaigns are explicit, not per-commit regression gates.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: journal-bloom-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  population:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [mapped, buffered]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      UBYTEC_BLOOM_BENCH_COUNT: '9999999'
+      UBYTEC_BLOOM_BENCH_PROBES: '1000000'
+      UBYTEC_BLOOM_BENCH_BUDGET: '1048576'
+      UBYTEC_BLOOM_BENCH_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet --info
+      - name: Full population and negative probes
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false --filter FullyQualifiedName~JournalRetirementFilterBenchmarkTests.ExtendedFullPopulation --logger "console;verbosity=detailed" --logger "trx;LogFileName=bloom.trx" --results-directory artifacts/bloom
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: bloom-${{ matrix.mode }}
+          path: artifacts/bloom

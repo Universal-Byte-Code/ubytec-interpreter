@@ -6,13 +6,13 @@ public class HostIOCompilationTests
     private const string Source="""
     module (name:"hostio",version:"0.1",author:"Ubytec") {
     func Main() -> t_int64 {
-    push 257
-    push 0
-    push 0
-    push 0
-    push 0
-    call HostRead
-    return
+    push 257;
+    push 0;
+    push 0;
+    push 0;
+    push 0;
+    call HostRead;
+    return;
     }
     }
     """;
@@ -27,7 +27,7 @@ public class HostIOCompilationTests
     }
     [Fact]
     public void HostCallsValidateFiveCellArgumentDepth() =>
-        Assert.ThrowsAny<Exception>(()=>SourceCompiler.Compile(Source.Replace("push 257",""),emitProcessEntryPoint:false,enableModuleCalls:true,enableHostIO:true));
+        Assert.ThrowsAny<Exception>(()=>SourceCompiler.Compile(Source.Replace("push 257;",""),emitProcessEntryPoint:false,enableModuleCalls:true,enableHostIO:true));
     [Theory]
     [InlineData("HostRead")] [InlineData("HostWrite")]
     public void HostNamesCannotBeRedefined(string name)=>

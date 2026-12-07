@@ -1,0 +1,57 @@
+name: Regional journal regression comparison
+permissions:
+  contents: read
+concurrency:
+  group: region-journal-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+# Experimental campaigns are explicit, not per-commit regression gates.
+on:
+  workflow_dispatch:
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            9.0.x
+            10.0.x
+      - run: dotnet --info
+      - name: Check out pinned comparison revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=a97ae17b34923e84f8ecae41ca68451ff4ab461f
+          mixed=f7bf32aa1c7c9fb2008423ecd992eeb0ad7bbe3d
+          git fetch --no-tags --depth=1 origin "$baseline" "$mixed"
+          git worktree add --detach "$RUNNER_TEMP/r4b" "$baseline"
+          git worktree add --detach "$RUNNER_TEMP/r4c-mixed" "$mixed"
+          for root in "$RUNNER_TEMP/r4b" "$RUNNER_TEMP/r4c-mixed"; do
+            printf '%s\n' '{"sdk":{"version":"9.0.100","rollForward":"latestFeature","allowPrerelease":false}}' > "$root/global.json"
+          done
+          git rev-parse HEAD
+      - name: Build exact baseline, mixed and candidate revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for root in "$RUNNER_TEMP/r4b" "$RUNNER_TEMP/r4c-mixed" "$GITHUB_WORKSPACE"; do
+            (
+              cd "$root"
+              dotnet --info
+              dotnet build benchmarks/performance/RuntimeProfile/RuntimeProfile.csproj -c Release -p:EnableDocFxOnBuild=false
+              dotnet build Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false
+            )
+          done
+      - name: Compare on the same runner with balanced process ordering
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/journal-regression
+          python benchmarks/performance/region-research/journal-revisions.py "$RUNNER_TEMP/r4b" "$RUNNER_TEMP/r4c-mixed" "$GITHUB_WORKSPACE" --blocks 6 | tee artifacts/journal-regression/comparison.csv
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: regional-journal-regression
+          path: artifacts/journal-regression

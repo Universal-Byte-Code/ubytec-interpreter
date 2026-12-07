@@ -99,8 +99,9 @@ internal static class FunctionStackValidator
                 }
                 if (op is SWITCH selection)
                 {
-                    Need(1);
-                    int baseline = depth - 1;
+                    int consumed = selection.Expression is null ? 1 : 0;
+                    Need(consumed);
+                    int baseline = depth - consumed;
                     var context = new FlowContext("switch", selection.TableIDx, baseline, null);
                     controls.Add(context);
                     var outcomes = new List<int?>();
@@ -150,9 +151,11 @@ internal static class FunctionStackValidator
                 }
                 if (op is BRANCH or ELSE)
                     throw new SyntaxException(0xBAD08B, "Branch marker outside its owning control structure.");
-                if (op is RETURN)
+                if (op is RETURN ret)
                 {
-                    Need(result.Type == PrimitiveType.Void ? 0 : 1);
+                    if (ret.Expression is not null && result.Type == PrimitiveType.Void)
+                        throw new SyntaxException(0xBAD073, "Void RETURN cannot have a value expression.");
+                    Need(result.Type == PrimitiveType.Void || ret.Expression is not null ? 0 : 1);
                     state = null;
                     continue;
                 }
@@ -166,8 +169,11 @@ internal static class FunctionStackValidator
                 if (op is FunctionOperations.CALL call)
                 {
                     var target = scopes.ResolveCallable(call.FunctionName);
-                    Need(target.ArgumentCount);
-                    state = depth - target.ArgumentCount + (target.ReturnType.Type == PrimitiveType.Void ? 0 : 1);
+                    if (call.ArgumentExpressions is { } args && args.Length != target.ArgumentCount)
+                        throw new SyntaxException(0xBAD065, $"CALL '{call.FunctionName}' expects {target.ArgumentCount} arguments.");
+                    int consumed = call.ArgumentExpressions is null ? target.ArgumentCount : 0;
+                    Need(consumed);
+                    state = depth - consumed + (target.ReturnType.Type == PrimitiveType.Void ? 0 : 1);
                     continue;
                 }
                 if (op is FunctionOperations.FNADDR address)
@@ -209,6 +215,7 @@ internal static class FunctionStackValidator
                 (int required, int delta) = op switch
                 {
                     NULL or DEFAULT or StackOperations.PUSH => (0, 1),
+                    StackOperations.POP { Expression: not null } => (0, 0),
                     StackOperations.POP => (1, -1),
                     StackOperations.DUP => (1, 1),
                     StackOperations.SWAP => (2, 0),

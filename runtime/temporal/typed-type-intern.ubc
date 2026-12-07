@@ -1,0 +1,804 @@
+module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
+{
+    // Private exact type DAG. Header: published, capacity, count, wire count.
+    // Wire mapping, 2*capacity+1 hash buckets, then seven-cell nodes:
+    // tag, binder low/high, content ID, depth, terminal primitive/flags.
+    // Node IDs are one-based, scoped to this table; zero is invalid, not void.
+    // Hashes are only accelerators. Compare the entire structural tuple.
+    func TemporalTypedInternCells(t_uint64 capacity,t_uint64 wireCount) -> t_uint64
+    {
+        if @capacity == 0 || @capacity > 65536 || @wireCount > 8192;
+            return 0;
+        end;
+        return 5 + @wireCount + @capacity * 9;
+    }
+
+    func TemporalTypedInternBuckets(t_uint64 pool) -> t_uint64 => TemporalCellAddress(@pool, 4 + TemporalCellGet(@pool, 3));
+
+    func TemporalTypedInternRow(t_uint64 pool,t_uint64 identity) -> t_uint64 => TemporalCellAddress(TemporalTypedInternBuckets(@pool), TemporalCellGet(@pool, 1) * 2 + 1 + (@identity - 1) * 7);
+
+    func TemporalTypedInternValid(t_uint64 pool,t_uint64 identity) -> t_uint64
+    {
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1;
+            return 0;
+        end;
+        if @identity == 0 || @identity > TemporalCellGet(@pool, 2);
+            return 0;
+        end;
+        return @identity != 1 || TemporalCellGet(TemporalTypedInternRow(@pool, @identity), 0) != 5;
+    }
+
+    func TemporalTypedInternMod(t_uint64 value,t_uint64 modulus) -> t_uint64 => @value - (@value / @modulus) * @modulus;
+
+    // Bounded open addressing, fail closed if an adversarial collision
+    // cluster exceeds 256 probes. No mutation before an exact hit/empty
+    // slot is found. Keys do not depend on memory addresses or hashes.
+    func TemporalTypedInternNode(t_uint64 pool,t_uint64 tag,t_uint64 lo,t_uint64 hi,t_uint64 content,t_uint64 primitive,t_uint64 flags) -> t_uint64
+    {
+        local
+        {
+            t_uint64 depth 0 t_uint64 row 0 t_uint64 count 0 t_uint64 capacity 0
+            t_uint64 modulus 0 t_uint64 bucket 0 t_uint64 buckets 0 t_uint64 probes 0
+            t_uint64 identity 0
+        }
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || @tag > 5;
+            return 0;
+        end;
+        if @tag == 0;
+            if @lo != 0 || @hi != 0 || @content != 0 || @primitive > 11 || (@flags & 1536) != @flags || (@primitive == 0 && @flags != 0);
+                return 0;
+            end;
+        else;
+            if @tag == 5;
+                // First node of a private catalogue-bound staging DAG.
+                // This anchor is not an entity type and has no content.
+                if TemporalCellGet(@pool, 3) != 0 || TemporalCellGet(@pool, 2) != 0 || @lo == 0 || @hi == 0 || @hi > 4096 || @content != 0 || @primitive != 0 || @flags != 0;
+                    return 0;
+                end;
+            else;
+                if @tag == 4;
+                    // Exact catalogue ordinal, scoped to the immutable anchor.
+                    if TemporalCellGet(@pool, 3) != 0 || TemporalCellGet(@pool, 2) == 0 || @lo == 0 || @hi == 0 || @hi > 4096 || @content != 0 || @primitive != 256 || @flags != 0;
+                        return 0;
+                    end;
+                    row = TemporalTypedInternRow(@pool, 1);
+                    if TemporalCellGet(@row, 0) != 5 || @lo > TemporalCellGet(@row, 2);
+                        return 0;
+                    end;
+                    t_uint64 nominalCatalog = TemporalCellGet(@row, 1);
+                    t_uint64 nominalCount = TemporalCellGet(@row, 2);
+                    t_uint64 nominalEntry = TemporalCellAddress(@nominalCatalog, (@lo - 1) * 2);
+                    t_uint64 nominalBytes = TemporalCellGet(@nominalEntry, 0);
+                    t_uint64 nominalSize = TemporalCellGet(@nominalEntry, 1);
+                    if TemporalTypedTrustedAggregateKey(@nominalCatalog, @nominalCount, @nominalCount * 2, @nominalBytes, @nominalSize) != @lo;
+                        return 0;
+                    end;
+                    t_uint64 nominalMeasure = TemporalTypedAggregateMeasure(@nominalBytes, @nominalSize, 0, 0);
+                    if @nominalMeasure == 0 || ((@nominalMeasure >>> 23) & 8191) != @hi || TemporalTypedModuleArrayShape(@nominalBytes, @nominalSize) != 0;
+                        return 0;
+                    end;
+                else;
+                    if @tag == 3;
+                        // The independent aggregate contract is exactly the
+                        // canonical fixed scalar array (count, leaf primitive).
+                        // Its verified descriptor has a unique representation.
+                        // Keep the existing closed-medium pool format unchanged.
+                        if TemporalCellGet(@pool, 3) != 0 || @lo == 0 || @lo > 4096 || @hi == 0 || @hi > 11 || @content != 0 || @primitive != 256 || @flags != 0;
+                            return 0;
+                        end;
+                    else;
+                        if !TemporalTypedInternValid(@pool, @content) || (@tag == 1 && (@lo != 0 || @hi != 0)) || (@tag == 2 && @lo == 0 && @hi == 0);
+                            return 0;
+                        end;
+                        row = TemporalTypedInternRow(@pool, @content);
+                        depth = TemporalCellGet(@row, 4) + 1;
+                        if @depth > 128 || TemporalCellGet(@row, 5) == 0 || @primitive != TemporalCellGet(@row, 5) || @flags != TemporalCellGet(@row, 6);
+                            return 0;
+                        end;
+                    end;
+                end;
+            end;
+        end;
+        capacity = TemporalCellGet(@pool, 1);
+        count = TemporalCellGet(@pool, 2);
+        modulus = @capacity * 2 + 1;
+        buckets = TemporalTypedInternBuckets(@pool);
+        bucket = TemporalTypedInternMod(@tag * 13 + TemporalTypedInternMod(@lo, @modulus) * 17 + TemporalTypedInternMod(@hi, @modulus) * 31 + @content * 37 + @primitive * 41 + @flags * 43, @modulus);
+        while @probes < 256 && @probes < @modulus;
+            identity = TemporalCellGet(@buckets, @bucket);
+            if @identity == 0;
+                if @count >= @capacity;
+                    return 0;
+                end;
+                identity = @count + 1;
+                row = TemporalTypedInternRow(@pool, @identity);
+                call TemporalCellSet(@row, 0, @tag);
+                call TemporalCellSet(@row, 1, @lo);
+                call TemporalCellSet(@row, 2, @hi);
+                call TemporalCellSet(@row, 3, @content);
+                call TemporalCellSet(@row, 4, @depth);
+                call TemporalCellSet(@row, 5, @primitive);
+                call TemporalCellSet(@row, 6, @flags);
+                call TemporalCellSet(@buckets, @bucket, @identity);
+                call TemporalCellSet(@pool, 2, @identity);
+                return @identity;
+            end;
+            if @identity > @count;
+                return 0;
+            end;
+            row = TemporalTypedInternRow(@pool, @identity);
+            if TemporalCellGet(@row, 0) == @tag && TemporalCellGet(@row, 1) == @lo && TemporalCellGet(@row, 2) == @hi && TemporalCellGet(@row, 3) == @content && TemporalCellGet(@row, 5) == @primitive && TemporalCellGet(@row, 6) == @flags;
+                return @identity;
+            end;
+            ++bucket;
+            if @bucket == @modulus;
+                bucket = 0;
+            end;
+            ++probes;
+        end;
+        return 0;
+    }
+
+    func TemporalTypedInternScalar(t_uint64 pool,t_uint64 primitive,t_uint64 flags) -> t_uint64 => TemporalTypedInternNode(@pool, 0, 0, 0, 0, @primitive, @flags);
+
+    // Construct an exact type even when the descriptor was absent from
+    // the executable. Evaluating it returns its already interned suffix.
+    func TemporalTypedInternDesignate(t_uint64 pool,t_uint64 content,t_uint64 tag,t_uint64 lo,t_uint64 hi) -> t_uint64
+    {
+        if !TemporalTypedInternValid(@pool, @content) || @tag == 0 || @tag > 2;
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedInternRow(@pool, @content);
+        return TemporalTypedInternNode(@pool, @tag, @lo, @hi, @content, TemporalCellGet(@row, 5), TemporalCellGet(@row, 6));
+    }
+
+    func TemporalTypedInternEvaluate(t_uint64 pool,t_uint64 identity) -> t_uint64
+    {
+        if !TemporalTypedInternValid(@pool, @identity);
+            return 0;
+        end;
+        return TemporalCellGet(TemporalTypedInternRow(@pool, @identity), 3);
+    }
+
+    func TemporalTypedInternWire(t_uint64 pool,t_uint64 index) -> t_uint64
+    {
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || @index >= TemporalCellGet(@pool, 3);
+            return 0;
+        end;
+        return TemporalCellGet(@pool, 4 + @index);
+    }
+
+    // Intern a validated descriptor from the terminal outwards. The
+    // scratch holds at most 128 layer offsets, not native pointers.
+    // Failure may leave valid previously created nodes in the pool.
+    func TemporalTypedInternDescriptor(t_uint64 pool,t_uint64 bytes,t_uint64 size,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 depthCode 0 t_uint64 depth 0 t_uint64 cursor 0 t_uint64 tag 0
+            t_uint64 identity 0 t_uint64 lo 0 t_uint64 hi 0 t_uint64 i 0
+        }
+        depthCode = TemporalTypedDomainType(@bytes, @size);
+        if @depthCode == 0 || @scratch == 0 || @scratchExtent < @depthCode - 1;
+            return 0;
+        end;
+        depth = @depthCode - 1;
+        while @i < @depth;
+            call TemporalCellSet(@scratch, @i, @cursor);
+            if TemporalAuthorityReadByte(@bytes, @cursor) == 2;
+                cursor = @cursor + 17;
+            else;
+                ++cursor;
+            end;
+            ++i;
+        end;
+        identity = TemporalTypedInternScalar(@pool, TemporalAuthorityReadByte(@bytes, @cursor + 1), TemporalReadU32(@bytes, @cursor + 2));
+        if @identity == 0;
+            return 0;
+        end;
+        while @i != 0;
+            --i;
+            cursor = TemporalCellGet(@scratch, @i);
+            tag = TemporalAuthorityReadByte(@bytes, @cursor);
+            lo = 0;
+            hi = 0;
+            if @tag == 2;
+                lo = TemporalTypedWireU64(@bytes, @cursor + 1);
+                hi = TemporalTypedWireU64(@bytes, @cursor + 9);
+            end;
+            identity = TemporalTypedInternDesignate(@pool, @identity, @tag, @lo, @hi);
+            if @identity == 0;
+                return 0;
+            end;
+        end;
+        return @identity;
+    }
+
+    // Shared initialization also supports a zero-wire DAG. Resident
+    // modules then keep their independent wire-index projections outside
+    // this pool; exact node IDs are shared across the linked image set.
+    func TemporalTypedInternEmpty(t_uint64 pool,t_uint64 extent,t_uint64 capacity,t_uint64 wireCount) -> t_uint64
+    {
+        if @pool == 0 || @extent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@pool, 0, 0);
+        t_uint64 needed = TemporalTypedInternCells(@capacity, @wireCount);
+        if @needed == 0 || @needed > @extent;
+            return 0;
+        end;
+        t_uint64 i = 0;
+        while @i < @needed;
+            call TemporalCellSet(@pool, @i, 0);
+            ++i;
+        end;
+        call TemporalCellSet(@pool, 1, @capacity);
+        call TemporalCellSet(@pool, 3, @wireCount);
+        call TemporalCellSet(@pool, 0, 1);
+        return 1;
+    }
+
+    // Import every wire entry and its recursive suffixes. A failed
+    // import invalidates the entire pool; no partially admitted map.
+    // Input directory must be the private result of domain preflight.
+    func TemporalTypedInternInit(t_uint64 pool,t_uint64 extent,t_uint64 capacity,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 count 0 t_uint64 needed 0 t_uint64 i 0 t_uint64 row 0
+            t_uint64 offset 0 t_uint64 size 0 t_uint64 identity 0
+        }
+        if @pool == 0 || @extent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@pool, 0, 0);
+        if @types == 0 || @bytes == 0 || @scratch == 0 || @scratchExtent < 128;
+            return 0;
+        end;
+        count = TemporalCellGet(@types, 3);
+        needed = TemporalTypedInternCells(@capacity, @count);
+        if @count == 0 || @needed == 0 || @needed > @extent || TemporalCellGet(@types, 0) != 20;
+            return 0;
+        end;
+        if !TemporalTypedInternEmpty(@pool, @extent, @capacity, @count);
+            return 0;
+        end;
+        while @i < @count;
+            row = TemporalTypedTypeRow(@types, @i);
+            offset = TemporalCellGet(@row, 0);
+            size = TemporalCellGet(@row, 1);
+            if @offset > @length || @size > @length - @offset;
+                call TemporalCellSet(@pool, 0, 0);
+                return 0;
+            end;
+            identity = TemporalTypedInternDescriptor(@pool, @bytes + @offset, @size, @scratch, @scratchExtent);
+            if @identity == 0;
+                call TemporalCellSet(@pool, 0, 0);
+                return 0;
+            end;
+            call TemporalCellSet(@pool, 4 + @i, @identity);
+            ++i;
+        end;
+        return 1;
+    }
+
+    // Metadata is an exact structural view of a valid pool-local ID.
+    // Never use the ID as a location, binder or execution capability.
+    func TemporalTypedInternDescribe(t_uint64 pool,t_uint64 identity,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedInternValid(@pool, @identity) || @output == 0 || @extent < 7;
+            return 0;
+        end;
+        call TemporalTypedFlowCopy(TemporalTypedInternRow(@pool, @identity), @output, 7);
+        return 1;
+    }
+
+    // Canonical checkpoint: header (marker, capacity, count, wire count),
+    // exact wire IDs and seven-cell nodes in ID order, padded through
+    // admitted capacity. Hash buckets are accelerators, not persisted state.
+    func TemporalTypedInternCheckpointCells(t_uint64 capacity,t_uint64 wireCount) -> t_uint64
+    {
+        if TemporalTypedInternCells(@capacity, @wireCount) == 0 || @wireCount == 0;
+            return 0;
+        end;
+        return 4 + @wireCount + @capacity * 7;
+    }
+
+    func TemporalTypedInternCheckpointRow(t_uint64 image,t_uint64 identity) -> t_uint64 => TemporalCellAddress(@image, 4 + TemporalCellGet(@image, 3) + (@identity - 1) * 7);
+
+    // Validate a structural node with its strictly earlier content
+    // row, or zero for a terminal. No hash or pointer identity is used.
+    func TemporalTypedInternCheckpointNodeValid(t_uint64 row,t_uint64 identity,t_uint64 contentRow) -> t_uint64
+    {
+        t_uint64 tag = TemporalCellGet(@row, 0);
+        t_uint64 lo = TemporalCellGet(@row, 1);
+        t_uint64 hi = TemporalCellGet(@row, 2);
+        t_uint64 content = TemporalCellGet(@row, 3);
+        t_uint64 depth = TemporalCellGet(@row, 4);
+        t_uint64 primitive = TemporalCellGet(@row, 5);
+        t_uint64 flags = TemporalCellGet(@row, 6);
+        if @tag > 2 || @primitive > 11 || (@flags & 1536) != @flags;
+            return 0;
+        end;
+        if @tag == 0;
+            return @lo == 0 && @hi == 0 && @content == 0 && @depth == 0 && (@primitive != 0 || @flags == 0);
+        end;
+        if @content == 0 || @content >= @identity || @contentRow == 0 || @depth == 0 || @depth > 128 || @primitive == 0 || (@tag == 1 && (@lo != 0 || @hi != 0)) || (@tag == 2 && @lo == 0 && @hi == 0);
+            return 0;
+        end;
+        return TemporalCellGet(@contentRow, 4) + 1 == @depth && TemporalCellGet(@contentRow, 5) == @primitive && TemporalCellGet(@contentRow, 6) == @flags;
+    }
+
+    // Trusted private live pool; no mutation or re-interning on capture.
+    // Validate the entire logical DAG before touching the destination.
+    func TemporalTypedInternCheckpointCapture(t_uint64 pool,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 content 0 t_uint64 parent 0
+            t_uint64 destination 0 t_uint64 j 0
+        }
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1;
+            return 0;
+        end;
+        t_uint64 capacity = TemporalCellGet(@pool, 1);
+        t_uint64 count = TemporalCellGet(@pool, 2);
+        t_uint64 wire = TemporalCellGet(@pool, 3);
+        t_uint64 needed = TemporalTypedInternCheckpointCells(@capacity, @wire);
+        if @needed == 0 || @needed != @outputExtent || @count == 0 || @count > @capacity || !TemporalTypedJournalDisjoint(@pool, TemporalTypedInternCells(@capacity, @wire), @output, @outputExtent);
+            return 0;
+        end;
+        while @i < @wire;
+            if !TemporalTypedInternValid(@pool, TemporalCellGet(@pool, 4 + @i));
+                return 0;
+            end;
+            ++i;
+        end;
+        i = 1;
+        while @i <= @count;
+            row = TemporalTypedInternRow(@pool, @i);
+            content = TemporalCellGet(@row, 3);
+            parent = 0;
+            if @content != 0 && @content < @i;
+                parent = TemporalTypedInternRow(@pool, @content);
+            end;
+            if !TemporalTypedInternCheckpointNodeValid(@row, @i, @parent);
+                return 0;
+            end;
+            ++i;
+        end;
+        call TemporalTypedFlowCopy(@pool, @output, 4 + @wire);
+        i = 1;
+        while @i <= @capacity;
+            destination = TemporalTypedInternCheckpointRow(@output, @i);
+            if @i <= @count;
+                call TemporalTypedFlowCopy(TemporalTypedInternRow(@pool, @i), @destination, 7);
+            else;
+                j = 0;
+                while @j < 7;
+                    call TemporalCellSet(@destination, @j, 0);
+                    ++j;
+                end;
+            end;
+            ++i;
+        end;
+        return 1;
+    }
+
+    // Restore into a freshly independently admitted, unpublished staging
+    // pool (never a live continuation). Exact immutable wire mapping and
+    // every existing admitted node must match. Additional nodes are
+    // interned in ID order so duplicates/collisions cannot renumber types.
+    // If insertion fails, invalidate staging; caller discards the entire
+    // candidate run. This grants no authority to operate on an individual.
+    func TemporalTypedInternCheckpointRebuild(t_uint64 pool,t_uint64 extent,t_uint64 image,t_uint64 imageExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 row 0 t_uint64 previous 0
+            t_uint64 content 0 t_uint64 parent 0 t_uint64 rebuilt 0
+        }
+        if @pool == 0 || @extent < 4 || @image == 0 || @imageExtent < 4 || TemporalCellGet(@pool, 0) != 1 || TemporalCellGet(@image, 0) != 1;
+            return 0;
+        end;
+        t_uint64 capacity = TemporalCellGet(@pool, 1);
+        t_uint64 wire = TemporalCellGet(@pool, 3);
+        t_uint64 prefix = TemporalCellGet(@pool, 2);
+        t_uint64 count = TemporalCellGet(@image, 2);
+        t_uint64 needed = TemporalTypedInternCheckpointCells(@capacity, @wire);
+        if @needed == 0 || @imageExtent != @needed || TemporalTypedInternCells(@capacity, @wire) > @extent || TemporalCellGet(@image, 1) != @capacity || TemporalCellGet(@image, 3) != @wire || @prefix == 0 || @count < @prefix || @count > @capacity || !TemporalTypedJournalDisjoint(@pool, @extent, @image, @imageExtent);
+            return 0;
+        end;
+        while @i < @wire;
+            if TemporalCellGet(@image, 4 + @i) != TemporalCellGet(@pool, 4 + @i) || !TemporalTypedInternValid(@pool, TemporalCellGet(@pool, 4 + @i));
+                return 0;
+            end;
+            ++i;
+        end;
+        i = 1;
+        while @i <= @capacity;
+            row = TemporalTypedInternCheckpointRow(@image, @i);
+            if @i <= @count;
+                content = TemporalCellGet(@row, 3);
+                parent = 0;
+                if @content != 0 && @content < @i;
+                    parent = TemporalTypedInternCheckpointRow(@image, @content);
+                end;
+                if !TemporalTypedInternCheckpointNodeValid(@row, @i, @parent);
+                    return 0;
+                end;
+                if @i <= @prefix;
+                    previous = TemporalTypedInternRow(@pool, @i);
+                    j = 0;
+                    while @j < 7;
+                        if TemporalCellGet(@row, @j) != TemporalCellGet(@previous, @j);
+                            return 0;
+                        end;
+                        ++j;
+                    end;
+                end;
+            else;
+                j = 0;
+                while @j < 7;
+                    if TemporalCellGet(@row, @j) != 0;
+                        return 0;
+                    end;
+                    ++j;
+                end;
+            end;
+            ++i;
+        end;
+        i = @prefix + 1;
+        while @i <= @count;
+            row = TemporalTypedInternCheckpointRow(@image, @i);
+            rebuilt = TemporalTypedInternNode(@pool, TemporalCellGet(@row, 0), TemporalCellGet(@row, 1), TemporalCellGet(@row, 2), TemporalCellGet(@row, 3), TemporalCellGet(@row, 5), TemporalCellGet(@row, 6));
+            if @rebuilt != @i;
+                call TemporalCellSet(@pool, 0, 0);
+                return 0;
+            end;
+            ++i;
+        end;
+        return 1;
+    }
+
+    // Exact aggregate terminal in a zero-wire resident DAG. No truncated
+    // fingerprint, pointer or local wire ordinal enters type equality.
+    // The pair is a lossless key for the admitted 16-byte descriptor.
+    func TemporalTypedInternArray(t_uint64 pool,t_uint64 count,t_uint64 primitive) -> t_uint64
+    {
+        return TemporalTypedInternNode(@pool, 3, @count, @primitive, 0, 256, 0);
+    }
+
+    func TemporalTypedInternArrayShape(t_uint64 pool,t_uint64 key) -> t_uint64
+    {
+        if !TemporalTypedInternValid(@pool, @key);
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedInternRow(@pool, @key);
+        if TemporalCellGet(@row, 0) != 3;
+            return 0;
+        end;
+        return TemporalCellGet(@row, 1) * 256 + TemporalCellGet(@row, 2);
+    }
+
+    // The catalogue is owned by the host and immutable for the entire
+    // lifetime of this staging pool. Binding is one-shot. The address
+    // identifies the catalogue scope, not a nominal type or guest entity.
+    // No executable receipt is produced by these helpers.
+    func TemporalTypedInternBindCatalogue(t_uint64 pool,t_uint64 catalog,t_uint64 count,t_uint64 extent) -> t_uint64
+    {
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || TemporalCellGet(@pool, 2) != 0 || TemporalCellGet(@pool, 3) != 0 || @catalog == 0 || @count == 0 || @count > 4096 || @extent < @count * 2;
+            return 0;
+        end;
+        if !TemporalTypedJournalDisjoint(@pool, TemporalTypedInternCells(TemporalCellGet(@pool, 1), 0), @catalog, @count * 2);
+            return 0;
+        end;
+        return TemporalTypedInternNode(@pool, 5, @catalog, @count, 0, 0, 0) == 1;
+    }
+
+    func TemporalTypedInternCatalogueAnchor(t_uint64 pool) -> t_uint64
+    {
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || TemporalCellGet(@pool, 2) == 0;
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedInternRow(@pool, 1);
+        if TemporalCellGet(@row, 0) != 5;
+            return 0;
+        end;
+        return @row;
+    }
+
+    // Only the independently trusted full descriptor match may
+    // introduce a nominal terminal. Flat arrays retain their old
+    // lossless structural key even in a catalogue-bound pool.
+    func TemporalTypedInternTrustedAggregate(t_uint64 pool,t_uint64 bytes,t_uint64 size) -> t_uint64
+    {
+        local
+        {
+            t_uint64 anchor 0 t_uint64 catalog 0 t_uint64 count 0
+            t_uint64 ordinal 0 t_uint64 measure 0 t_uint64 shape 0
+        }
+        anchor = TemporalTypedInternCatalogueAnchor(@pool);
+        if @anchor == 0;
+            return 0;
+        end;
+        catalog = TemporalCellGet(@anchor, 1);
+        count = TemporalCellGet(@anchor, 2);
+        ordinal = TemporalTypedTrustedAggregateKey(@catalog, @count, @count * 2, @bytes, @size);
+        if @ordinal == 0;
+            return 0;
+        end;
+        shape = TemporalTypedModuleArrayShape(@bytes, @size);
+        if @shape != 0;
+            return TemporalTypedInternArray(@pool, @shape / 256, @shape % 256);
+        end;
+        measure = TemporalTypedAggregateMeasure(@bytes, @size, 0, 0);
+        if @measure == 0;
+            return 0;
+        end;
+        return TemporalTypedInternNode(@pool, 4, @ordinal, (@measure >>> 23) & 8191, 0, 256, 0);
+    }
+
+    // Recover exact immutable descriptor evidence, not an authority grant.
+    // Output: descriptor address, extent, flattened cell count.
+    func TemporalTypedInternNominalDescriptor(t_uint64 pool,t_uint64 key,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 anchor 0 t_uint64 row 0 t_uint64 ordinal 0
+            t_uint64 entry 0 t_uint64 catalog 0 t_uint64 count 0
+            t_uint64 bytes 0 t_uint64 size 0 t_uint64 measure 0
+        }
+        if @output == 0 || @extent < 3 || !TemporalTypedInternValid(@pool, @key);
+            return 0;
+        end;
+        anchor = TemporalTypedInternCatalogueAnchor(@pool);
+        row = TemporalTypedInternRow(@pool, @key);
+        if @anchor == 0 || TemporalCellGet(@row, 0) != 4;
+            return 0;
+        end;
+        catalog = TemporalCellGet(@anchor, 1);
+        count = TemporalCellGet(@anchor, 2);
+        ordinal = TemporalCellGet(@row, 1);
+        if @ordinal == 0 || @ordinal > @count;
+            return 0;
+        end;
+        entry = TemporalCellAddress(@catalog, (@ordinal - 1) * 2);
+        bytes = TemporalCellGet(@entry, 0);
+        size = TemporalCellGet(@entry, 1);
+        if TemporalTypedTrustedAggregateKey(@catalog, @count, @count * 2, @bytes, @size) != @ordinal;
+            return 0;
+        end;
+        measure = TemporalTypedAggregateMeasure(@bytes, @size, 0, 0);
+        if @measure == 0 || ((@measure >>> 23) & 8191) != TemporalCellGet(@row, 2);
+            return 0;
+        end;
+        call TemporalCellSet(@output, 0, @bytes);
+        call TemporalCellSet(@output, 1, @size);
+        call TemporalCellSet(@output, 2, TemporalCellGet(@row, 2));
+        return 1;
+    }
+
+    // Compound projection shares the parent's catalogue and resolves the
+    // child descriptor into the very same DAG as an independent import.
+    // Output geometry is published only after the child type is interned.
+    func TemporalTypedInternNominalChild(t_uint64 pool,t_uint64 parentKey,t_uint64 ordinal,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 bytes 0 t_uint64 size 0 t_uint64 child 0
+        }
+        if @scratch == 0 || @scratchExtent < 6 || @output == 0 || @outputExtent < 6 || !TemporalTypedJournalDisjoint(@scratch, 6, @output, 6);
+            return 0;
+        end;
+        if !TemporalTypedInternNominalDescriptor(@pool, @parentKey, @scratch, @scratchExtent);
+            return 0;
+        end;
+        bytes = TemporalCellGet(@scratch, 0);
+        size = TemporalCellGet(@scratch, 1);
+        if !TemporalTypedTrustedAggregateSubtree(@bytes, @size, @bytes, @size, @ordinal, @scratch, @scratchExtent);
+            return 0;
+        end;
+        child = TemporalTypedInternTrustedAggregate(@pool, @bytes + TemporalCellGet(@scratch, 2), TemporalCellGet(@scratch, 3));
+        if @child == 0;
+            return 0;
+        end;
+        call TemporalTypedFlowCopy(@scratch, @output, 6);
+        return @child;
+    }
+
+    // Preflight one canonical module aggregate table against the
+    // independently admitted immutable catalogue. The published map is
+    // private staging evidence, scoped to this table, pool and lifetime.
+    // Header: valid, count, table address, table extent, pool.
+    // Rows: fingerprint byte offset, exact interned type key.
+    // Failed admission invalidates the map; already interned exact nodes
+    // remain harmless private type metadata, not executable authority.
+    func TemporalTypedInternTrustedModuleTable(t_uint64 pool,t_uint64 bytes,t_uint64 size,t_uint64 mapping,t_uint64 extent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 count 0 t_uint64 cursor 4 t_uint64 i 0
+            t_uint64 length 0 t_uint64 shape 0 t_uint64 key 0
+        }
+        if @mapping == 0 || @extent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@mapping, 0, 0);
+        if @extent < 5 || TemporalTypedInternCatalogueAnchor(@pool) == 0 || @bytes == 0 || @size < 4 || @scratch == 0 || @scratchExtent < 352;
+            return 0;
+        end;
+        if !TemporalTypedVerifyAggregateTable(@bytes, @size, @scratch, @scratchExtent);
+            return 0;
+        end;
+        count = TemporalReadU32(@bytes, 0);
+        if @count > (@extent - 5) / 2;
+            return 0;
+        end;
+        while @i < @count;
+            length = TemporalReadU32(@bytes, @cursor + 32);
+            shape = TemporalTypedModuleArrayShape(@bytes + @cursor + 36, @length);
+            if @shape != 0;
+                // Managed DecodeStructural admits canonical flat arrays
+                // without a separate nominal declaration.
+                key = TemporalTypedInternArray(@pool, @shape / 256, @shape % 256);
+            else;
+                key = TemporalTypedInternTrustedAggregate(@pool, @bytes + @cursor + 36, @length);
+            end;
+            if @key == 0;
+                return 0;
+            end;
+            call TemporalCellSet(@mapping, 5 + @i * 2, @cursor);
+            call TemporalCellSet(@mapping, 6 + @i * 2, @key);
+            cursor = @cursor + 36 + @length;
+            ++i;
+        end;
+        call TemporalCellSet(@mapping, 1, @count);
+        call TemporalCellSet(@mapping, 2, @bytes);
+        call TemporalCellSet(@mapping, 3, @size);
+        call TemporalCellSet(@mapping, 4, @pool);
+        call TemporalCellSet(@mapping, 0, 1);
+        return 1;
+    }
+
+    // Resolve a canonical recursive wire type using an already admitted
+    // module table. Matching the complete 32-byte fingerprint here is a
+    // lookup, not trust in a digest: the table preflight has independently
+    // matched its full nominal descriptor bytes to the trusted catalogue.
+    func TemporalTypedInternTrustedWireType(t_uint64 pool,t_uint64 descriptor,t_uint64 size,t_uint64 mapping,t_uint64 extent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 kind 0 t_uint64 depth 0 t_uint64 cursor 0 t_uint64 i 0
+            t_uint64 bytes 0 t_uint64 count 0 t_uint64 low 0 t_uint64 high 0
+            t_uint64 mid 0 t_uint64 target 0 t_uint64 key 0 t_uint64 tag 0
+            t_uint64 lo 0 t_uint64 hi 0 t_uint64 j 0 t_uint64 a 0 t_uint64 b 0
+        }
+        if @mapping == 0 || @extent < 5 || TemporalCellGet(@mapping, 0) != 1 || TemporalCellGet(@mapping, 4) != @pool || TemporalTypedInternCatalogueAnchor(@pool) == 0;
+            return 0;
+        end;
+        kind = TemporalTypedModuleType(@descriptor, @size);
+        if @kind == 0;
+            return 0;
+        end;
+        if @kind < 257;
+            return TemporalTypedInternDescriptor(@pool, @descriptor, @size, @scratch, @scratchExtent);
+        end;
+        count = TemporalCellGet(@mapping, 1);
+        bytes = TemporalCellGet(@mapping, 2);
+        if @count > (@extent - 5) / 2 || @count > 4096 || @bytes == 0 || TemporalCellGet(@mapping, 3) < 4;
+            return 0;
+        end;
+        depth = @kind - 257;
+        if @depth > 128 || @scratch == 0 || @scratchExtent < @depth;
+            return 0;
+        end;
+        while @i < @depth;
+            call TemporalCellSet(@scratch, @i, @cursor);
+            if TemporalAuthorityReadByte(@descriptor, @cursor) == 2;
+                cursor = @cursor + 17;
+            else;
+                ++cursor;
+            end;
+            ++i;
+        end;
+        high = @count;
+        while @low < @high;
+            mid = @low + (@high - @low) / 2;
+            target = TemporalCellGet(@mapping, 5 + @mid * 2);
+            if @target > TemporalCellGet(@mapping, 3) || TemporalCellGet(@mapping, 3) - @target < 36;
+                return 0;
+            end;
+            j = 0;
+            a = 0;
+            b = 0;
+            while @j < 32 && @a == @b;
+                a = TemporalAuthorityReadByte(@bytes, @target + @j);
+                b = TemporalAuthorityReadByte(@descriptor, @cursor + 1 + @j);
+                ++j;
+            end;
+            if @a == @b;
+                key = TemporalCellGet(@mapping, 6 + @mid * 2);
+                low = @high;
+            else;
+                if @a < @b;
+                    low = @mid + 1;
+                else;
+                    high = @mid;
+                end;
+            end;
+        end;
+        if !TemporalTypedInternValid(@pool, @key);
+            return 0;
+        end;
+        while @i != 0;
+            --i;
+            cursor = TemporalCellGet(@scratch, @i);
+            tag = TemporalAuthorityReadByte(@descriptor, @cursor);
+            lo = 0;
+            hi = 0;
+            if @tag == 2;
+                lo = TemporalTypedWireU64(@descriptor, @cursor + 1);
+                hi = TemporalTypedWireU64(@descriptor, @cursor + 9);
+            end;
+            key = TemporalTypedInternDesignate(@pool, @key, @tag, @lo, @hi);
+            if @key == 0;
+                return 0;
+            end;
+        end;
+        return @key;
+    }
+
+    // Consume a privately verified conventional type directory. Aggregate
+    // descriptors have already passed canonical SHA-256 reference checks;
+    // look up the exact descriptor shape before interning its layers.
+    // This is a type construction helper, never an execution admission.
+    func TemporalTypedInternModuleType(t_uint64 pool,t_uint64 bytes,t_uint64 types,t_uint64 index,t_uint64 scratch,t_uint64 extent) -> t_uint64
+    {
+        if @pool == 0 || @bytes == 0 || @types == 0 || TemporalCellGet(@types, 0) != 20 || @index >= TemporalCellGet(@types, 3);
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedTypeRow(@types, @index);
+        t_uint64 descriptor = @bytes + TemporalCellGet(@row, 0);
+        t_uint64 size = TemporalCellGet(@row, 1);
+        if TemporalCellGet(@row, 2) != 256;
+            return TemporalTypedInternDescriptor(@pool, @descriptor, @size, @scratch, @extent);
+        end;
+        t_uint64 shape = TemporalTypedModuleAggregateShape(@bytes, @types, @index);
+        t_uint64 depth = TemporalCellGet(@row, 3);
+        if @shape == 0 || @depth > 128 || @scratch == 0 || @extent < @depth || TemporalTypedModuleType(@descriptor, @size) != 257 + @depth;
+            return 0;
+        end;
+        t_uint64 cursor 0;
+        t_uint64 i 0;
+        while @i < @depth;
+            call TemporalCellSet(@scratch, @i, @cursor);
+            if TemporalAuthorityReadByte(@descriptor, @cursor) == 2;
+                cursor = @cursor + 17;
+            else;
+                ++cursor;
+            end;
+            ++i;
+        end;
+        t_uint64 identity = TemporalTypedInternArray(@pool, @shape / 256, @shape % 256);
+        if @identity == 0;
+            return 0;
+        end;
+        while @i != 0;
+            --i;
+            cursor = TemporalCellGet(@scratch, @i);
+            t_uint64 tag = TemporalAuthorityReadByte(@descriptor, @cursor);
+            t_uint64 lo 0;
+            t_uint64 hi 0;
+            if @tag == 2;
+                lo = TemporalTypedWireU64(@descriptor, @cursor + 1);
+                hi = TemporalTypedWireU64(@descriptor, @cursor + 9);
+            end;
+            identity = TemporalTypedInternDesignate(@pool, @identity, @tag, @lo, @hi);
+            if @identity == 0;
+                return 0;
+            end;
+        end;
+        return @identity;
+    }
+}

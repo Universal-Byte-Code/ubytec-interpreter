@@ -6,8 +6,10 @@ using static Ubytec.Language.Tools.FormattingHelper;
 
 namespace Ubytec.Language.HighLevel.NASM
 {
+    /// <summary>Legacy NASM emission helper. Append the legacy Linux x86-64 process entry point and optional argument-free Main call.</summary>
     public struct NASM_EntryPoint<T> where T : IUbytecHighLevelEntity
     {
+        /// <summary>Append the legacy Linux x86-64 process entry point and optional argument-free Main call.</summary>
         public NASM_EntryPoint(CompilationScopes scopes, StringBuilder sb, T contextEntity, bool nullableFunctions = false)
         {
             sb.AppendLine();

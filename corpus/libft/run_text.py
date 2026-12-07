@@ -78,7 +78,7 @@ def main():
                 # Unoptimized corpus stays on verified UBCM; legacy-only experiments opt in explicitly.
                 if any((a.stack_transfers,a.frame_values,a.frame_registers,a.loop_reductions,a.block_reductions,a.block_reductions_native,a.record_reductions,a.lookup_reductions,a.effect_registers)):
                     flags.insert(0,'--legacy-source-x64')
-                command([a.dotnet,(a.compiler or REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll'),src,*flags,'-o',asm])
+                command([a.dotnet,(a.compiler or REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll'),src,*flags,'-o',asm])
             report['assembly_sha256'][n]=digest(asm);report['composed_source_sha256'][n]=digest(src)
         if a.assembly_directory:
             proof=json.loads((a.assembly_directory/'text-provenance.json').read_text(encoding='utf-8-sig'))
@@ -94,7 +94,7 @@ def main():
             for key in ('source_sha256','assembly_sha256','composed_source_sha256'):
                 if proof[key]!=report[key]:raise RuntimeError('Compiler provenance drift: '+key)
             report['compiler_sha256']=proof['compiler_sha256']
-        else:report['compiler_sha256']=digest(a.compiler or REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll')
+        else:report['compiler_sha256']=digest(a.compiler or REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll')
         proof={k:report[k] for k in ('source_sha256','assembly_sha256','composed_source_sha256','compiler_sha256','stack_transfers','frame_values','frame_registers','loop_reductions','block_reductions','native_block_reductions','record_reductions','lookup_reductions','effect_registers')};(out/'text-provenance.json').write_text(json.dumps(proof,indent=2)+'\n',encoding='utf-8')
         if a.compile_only:print('Compiled Ubytec sources; native/protected tests not executed.');return
         report['environment']={cc:command([cc,'--version']).splitlines()[0] for cc in ('gcc','clang')}

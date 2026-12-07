@@ -152,7 +152,7 @@ def main():
         if a.assembly_directory:shutil.copyfile(a.assembly_directory/'arena.nasm',asm)
         else:
             command(['dotnet','build',REPO/'Ubytec/Ubytec.csproj','-c','Release','-p:EnableDocFxOnBuild=false','-p:GenerateDocumentationFile=false','--nologo'])
-            command(['dotnet',REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',ROOT/'ubytec/arena/arena.ubc','--library','-o',asm])
+            command(['dotnet',REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',ROOT/'ubytec/arena/arena.ubc','--library','-o',asm])
         report['assembly_sha256']=hashlib.sha256(asm.read_bytes()).hexdigest()
         command(['nasm','-f','elf64',asm,'-o',out/'arena.o'])
         command(['ld','-T',ROOT/'linux/module.ld','-e','ubytec_host_contract_ArenaTest','-z','noexecstack',out/'arena.o','-o',out/'arena.elf'])

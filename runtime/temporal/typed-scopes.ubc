@@ -1,0 +1,178 @@
+module (name:"temporal_typed_scopes",version:"0.1",author:"Ubytec")
+{
+    // Private per-activation scope state. Header: activation ordinal,
+    // current non-root depth, last dynamic scope ordinal. 127 pairs:
+    // static region entry PC, dynamic ordinal. Root is always ordinal 0.
+    // Scope identity is (context, activation, ordinal), not a wire PC.
+    // Tail: 127 BLOCK marks, indexed by dynamic scope position.
+    func TemporalTypedScopeCells() -> t_uint64 => 384;
+
+    // Capacity is a verified physical bound, not a new guest limit.
+    // The existing layout is exactly the capacity-127 case.
+    func TemporalTypedScopeCellsSized(t_uint64 capacity) -> t_uint64
+    {
+        if @capacity > 127;
+            return 0;
+        end;
+        return 3 + @capacity * 3;
+    }
+
+    // One-based encoded offset for a BLOCK mark; zero is invalid.
+    func TemporalTypedScopeMarkOffset(t_uint64 capacity,t_uint64 index) -> t_uint64
+    {
+        if @capacity > 127 || @index >= @capacity;
+            return 0;
+        end;
+        return 4 + @capacity * 2 + @index;
+    }
+
+    func TemporalTypedScopeRow(t_uint64 scope,t_uint64 index) -> t_uint64 => TemporalCellAddress(@scope, 3 + @index * 2);
+
+    func TemporalTypedScopeInit(t_uint64 scope,t_uint64 activation) -> t_void
+    {
+        call TemporalCellSet(@scope, 0, @activation);
+        call TemporalCellSet(@scope, 1, 0);
+        call TemporalCellSet(@scope, 2, 0);
+        return;
+    }
+
+    // Only scan already admitted immutable lexical bytes; function bounds
+    // and path extents were independently verified during admission.
+    func TemporalTypedScopePath(t_uint64 bytes,t_uint64 functionRow,t_uint64 pc) -> t_uint64
+    {
+        t_uint64 cursor = TemporalCellGet(@functionRow, 6) + TemporalCellGet(@functionRow, 1) * 4;
+        t_uint64 i = 0;
+        if @pc >= TemporalCellGet(@functionRow, 4);
+            return 0;
+        end;
+        cursor = @cursor + 4 + TemporalReadU32(@bytes, @cursor) * 4;
+        while @i < @pc;
+            cursor = @cursor + 1 + TemporalAuthorityReadByte(@bytes, @cursor) * 4;
+            ++i;
+        end;
+        return @cursor;
+    }
+
+    func TemporalTypedScopeIteration(t_uint64 bytes,t_uint64 functionRow,t_uint64 region) -> t_uint64
+    {
+        t_uint64 cursor = TemporalCellGet(@functionRow, 6) + TemporalCellGet(@functionRow, 1) * 4;
+        t_uint64 count = TemporalReadU32(@bytes, @cursor);
+        t_uint64 i = 0;
+        while @i < @count;
+            if TemporalReadU32(@bytes, @cursor + 4 + @i * 4) == @region;
+                return 1;
+            end;
+            ++i;
+        end;
+        return 0;
+    }
+
+    // Root maps to 1; non-root maps to dynamic ordinal + 1.
+    // Zero denotes an inactive region (never a root fallback).
+    func TemporalTypedScopeResolve(t_uint64 scope,t_uint64 activation,t_uint64 owner) -> t_uint64
+    {
+        return TemporalTypedScopeResolveSized(@scope, @activation, @owner, 127);
+    }
+
+    func TemporalTypedScopeResolveSized(t_uint64 scope,t_uint64 activation,t_uint64 owner,t_uint64 capacity) -> t_uint64
+    {
+        t_uint64 i = 0;
+        t_uint64 row = 0;
+        if @scope == 0 || @capacity > 127 || @activation == 0 || TemporalCellGet(@scope, 0) != @activation || TemporalCellGet(@scope, 1) > @capacity;
+            return 0;
+        end;
+        if @owner == 4294967295;
+            return 1;
+        end;
+        while @i < TemporalCellGet(@scope, 1);
+            row = TemporalTypedScopeRow(@scope, @i);
+            if TemporalCellGet(@row, 0) == @owner;
+                return TemporalCellGet(@row, 1) + 1;
+            end;
+            ++i;
+        end;
+        return 0;
+    }
+
+    // Retain the common ancestry; iteration reentry cuts the prefix at
+    // the reentered region. Validate the entire transition before mutation.
+    // Static flow and provenance have already proved surviving references
+    // safe. No guest can provide the scope state or select a region ordinal.
+    func TemporalTypedScopeTransition(t_uint64 bytes,t_uint64 functionRow,t_uint64 fromPc,t_uint64 toPc,t_uint64 scope,t_uint64 arena,t_uint64 context,t_uint64 activation) -> t_uint64
+    {
+        return TemporalTypedScopeTransitionSized(@bytes, @functionRow, @fromPc, @toPc, @scope, @arena, @context, @activation, 127);
+    }
+
+    func TemporalTypedScopeTransitionSized(t_uint64 bytes,t_uint64 functionRow,t_uint64 fromPc,t_uint64 toPc,t_uint64 scope,t_uint64 arena,t_uint64 context,t_uint64 activation,t_uint64 capacity) -> t_uint64
+    {
+        local
+        {
+            t_uint64 beforePath 0 t_uint64 afterPath 0 t_uint64 beforeDepth 0 t_uint64 afterDepth 0
+            t_uint64 retained 0 t_uint64 i 0 t_uint64 row 0 t_uint64 region 0 t_uint64 nextOrdinal 0
+        }
+        if @scope == 0 || @capacity > 127 || @activation == 0 || TemporalCellGet(@scope, 0) != @activation || !TemporalTypedIndividualContext(@arena, @context);
+            return 0;
+        end;
+        beforePath = TemporalTypedScopePath(@bytes, @functionRow, @fromPc);
+        afterPath = TemporalTypedScopePath(@bytes, @functionRow, @toPc);
+        if @beforePath == 0 || @afterPath == 0;
+            return 0;
+        end;
+        beforeDepth = TemporalAuthorityReadByte(@bytes, @beforePath);
+        afterDepth = TemporalAuthorityReadByte(@bytes, @afterPath);
+        if @beforeDepth > @capacity || @afterDepth > @capacity || @beforeDepth != TemporalCellGet(@scope, 1);
+            return 0;
+        end;
+        while @i < @beforeDepth;
+            row = TemporalTypedScopeRow(@scope, @i);
+            if TemporalCellGet(@row, 0) != TemporalReadU32(@bytes, @beforePath + 1 + @i * 4) || TemporalCellGet(@row, 1) == 0;
+                return 0;
+            end;
+            ++i;
+        end;
+        while @retained < @beforeDepth && @retained < @afterDepth;
+            region = TemporalReadU32(@bytes, @beforePath + 1 + @retained * 4);
+            if @region != TemporalReadU32(@bytes, @afterPath + 1 + @retained * 4);
+                break;
+            end;
+            if @region == @toPc && @toPc <= @fromPc && TemporalTypedScopeIteration(@bytes, @functionRow, @region);
+                break;
+            end;
+            ++retained;
+        end;
+        i = @retained;
+        while @i < @afterDepth;
+            if TemporalReadU32(@bytes, @afterPath + 1 + @i * 4) != @toPc;
+                return 0;
+            end;
+            ++i;
+        end;
+        nextOrdinal = TemporalCellGet(@scope, 2);
+        // Keep one spare encoding for Resolve's ordinal + 1.
+        if @afterDepth - @retained > 0xFFFF_FFFF_FFFF_FFFE - @nextOrdinal;
+            return 0;
+        end;
+        i = @beforeDepth;
+        while @i > @retained;
+            --i;
+            row = TemporalTypedScopeRow(@scope, @i);
+            call TemporalTypedIndividualRetire(@arena, @context, @activation, TemporalCellGet(@row, 1), 0);
+            drop 0;
+            call TemporalCellSet(@row, 0, 0);
+            call TemporalCellSet(@row, 1, 0);
+            call TemporalCellSet(@scope, 3 + @capacity * 2 + @i, 0);
+        end;
+        i = @retained;
+        while @i < @afterDepth;
+            ++nextOrdinal;
+            row = TemporalTypedScopeRow(@scope, @i);
+            call TemporalCellSet(@row, 0, TemporalReadU32(@bytes, @afterPath + 1 + @i * 4));
+            call TemporalCellSet(@row, 1, @nextOrdinal);
+            call TemporalCellSet(@scope, 3 + @capacity * 2 + @i, 0);
+            ++i;
+        end;
+        call TemporalCellSet(@scope, 2, @nextOrdinal);
+        call TemporalCellSet(@scope, 1, @afterDepth);
+        return 1;
+    }
+}

@@ -18,29 +18,29 @@ public class PortableStructuredControlTests
                     t_int64 total 0
                 }
 
-                while @value > 0
-                    load @total
-                    load @value
-                    add
-                    store @total
-                    load @value
-                    dec
-                    store @value
-                end
+                while @value > 0;
+                    load total;
+                    load value;
+                    add;
+                    store total;
+                    load value;
+                    dec;
+                    store value;
+                end;
 
-                load @total
-                push 3
-                gt
-                if
-                    load @total
-                    push 10
-                    add
-                else
-                    load @total
-                    push 20
-                    add
-                end
-                return
+                load total;
+                push 3;
+                gt;
+                if;
+                    load total;
+                    push 10;
+                    add;
+                else;
+                    load total;
+                    push 20;
+                    add;
+                end;
+                return;
             }
         }
         """;
@@ -84,8 +84,8 @@ public class PortableStructuredControlTests
     }
 
     [Theory]
-    [InlineData("switch 7", "branch 1", "break 7")]
-    [InlineData("switch", "branch 1 7", "break 7")]
+    [InlineData("switch 7;", "branch 1;", "break 7;")]
+    [InlineData("switch;", "branch 1 7;", "break 7;")]
     public void LabeledBreakResolvesToOuterSwitchWithoutSerializingSourceLabel(string selection, string branch, string transfer)
     {
         string source = $$"""
@@ -93,16 +93,16 @@ public class PortableStructuredControlTests
             {
                 func Main() -> t_int64
                 {
-                    push 1
+                    push 1;
                     {{selection}}
                     {{branch}}
-                    loop
+                    loop;
                     {{transfer}}
-                    end
-                    end
-                    end
-                    push 42
-                    return
+                    end;
+                    end;
+                    end;
+                    push 42;
+                    return;
                 }
             }
             """;
@@ -113,6 +113,7 @@ public class PortableStructuredControlTests
         PortableBinaryModule decoded = PortableBinaryCodec.Decode(bytes);
         var target = Assert.Single(decoded.Executable!.Functions[0].Instructions.OfType<PortableControlTransferInstruction>());
         Assert.Equal(1u, target.TargetOrdinal);
+        Assert.Equal(42L, Ubytec.Language.Operations.ManagedReferenceProgram.Compile(source).Run().Bits);
         Assert.Equal(bytes, PortableBinaryCodec.Encode(decoded));
         var native = PortableX64Backend.Compile(bytes);
         Assert.Equal(42L, Assert.Single(NativeStack.Run(
@@ -139,10 +140,10 @@ public class PortableStructuredControlTests
     }
 
     [Theory]
-    [InlineData("block t_int16\npush 65535\nend\nreturn", -1L)]
-    [InlineData("block\npush 42\nend\nreturn", 42L)]
-    [InlineData("block t_int16\nblock t_int16\npush 65535\nend\nend\nreturn", -1L)]
-    [InlineData("block t_int16\npush 42\nreturn\nend", 42L)]
+    [InlineData("block t_int16;\npush 65535;\nend;\nreturn;", -1L)]
+    [InlineData("block;\npush 42;\nend;\nreturn;", 42L)]
+    [InlineData("block t_int16;\nblock t_int16;\npush 65535;\nend;\nend;\nreturn;", -1L)]
+    [InlineData("block t_int16;\npush 42;\nreturn;\nend;", 42L)]
     public void BlocksPreserveLegacyResultSemantics(string body, long expected)
     {
         string source = $$"""
@@ -176,10 +177,10 @@ public class PortableStructuredControlTests
             {
                 func Main() -> t_int64
                 {
-                    block t_int16
-                    push 42
-                    end
-                    return
+                    block t_int16;
+                    push 42;
+                    end;
+                    return;
                 }
             }
             """;

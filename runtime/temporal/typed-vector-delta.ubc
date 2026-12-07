@@ -1,0 +1,280 @@
+module (name:"temporal_typed_vector_delta",version:"0.1",author:"Ubytec")
+{
+    // A ZigZag-encoded difference of two uint64 lanes needs up to 65
+    // bits. Represent it as a low word and a separate high bit. For
+    // a negative magnitude m, encode 2*(m-1)+1; no overflow or wrap.
+    func TemporalTypedVectorDeltaLow(t_uint64 magnitude,t_uint64 negative) -> t_uint64
+    {
+        t_uint64 half = @magnitude - @negative;
+        return (@half & 0x7FFF_FFFF_FFFF_FFFF) * 2 + @negative;
+    }
+
+    func TemporalTypedVectorDeltaHigh(t_uint64 magnitude,t_uint64 negative) -> t_uint64 => (@magnitude - @negative) / 0x8000_0000_0000_0000;
+
+    func TemporalTypedVectorWideSize(t_uint64 low,t_uint64 high) -> t_uint64
+    {
+        if @high != 0;
+            return 10;
+        end;
+        return TemporalTypedVectorVarSize(@low);
+    }
+
+    // Shift across the single high bit only on the first step.
+    func TemporalTypedVectorWideWrite(t_uint64 bytes,t_uint64 offset,t_uint64 low,t_uint64 high) -> t_uint64
+    {
+        if @high == 0;
+            return TemporalTypedVectorVarWrite(@bytes, @offset, @low);
+        end;
+        call TemporalTypedVectorByteSet(@bytes, @offset, @low % 128 + 128);
+        return 1 + TemporalTypedVectorVarWrite(@bytes, @offset + 1, @low / 128 + (@high << 57));
+    }
+
+    func TemporalTypedVectorWideReadSize(t_uint64 bytes,t_uint64 length,t_uint64 offset,t_uint64 mode) -> t_uint64
+    {
+        if @mode == 0;
+            return TemporalTypedVectorVarReadSize(@bytes, @length, @offset);
+        end;
+        if @mode != 1 || !TemporalTypedVectorByteExtent(@bytes, @length) || @offset >= @length;
+            return 0;
+        end;
+        t_uint64 i = 0;
+        t_uint64 octet = 0;
+        while @i < 10 && @i < @length - @offset;
+            octet = TemporalAuthorityReadByte(@bytes, @offset + @i);
+            if @i == 9 && @octet > 3;
+                return 0;
+            end;
+            if @octet < 128;
+                if @i != 0 && @octet == 0;
+                    return 0;
+                end;
+                return @i + 1;
+            end;
+            ++i;
+        end;
+        return 0;
+    }
+
+    func TemporalTypedVectorWideLow(t_uint64 bytes,t_uint64 offset,t_uint64 size) -> t_uint64
+    {
+        if @size < 10;
+            return TemporalTypedVectorVarValue(@bytes, @offset, @size);
+        end;
+        return TemporalTypedVectorVarValue(@bytes, @offset, 9) | ((TemporalAuthorityReadByte(@bytes, @offset + 9) & 1) << 63);
+    }
+
+    func TemporalTypedVectorWideHigh(t_uint64 bytes,t_uint64 offset,t_uint64 size) -> t_uint64
+    {
+        if @size == 10;
+            return TemporalAuthorityReadByte(@bytes, @offset + 9) / 2;
+        end;
+        return 0;
+    }
+
+    // Shared sorted traversal. Selector zero returns changed count+1;
+    // selector one returns encoded end offset. Output zero is sizing.
+    // The caller must validate both sorted vectors before entry.
+    func TemporalTypedVectorDeltaWalk(t_uint64 basis,t_uint64 basisCount,t_uint64 target,t_uint64 targetCount,t_uint64 mode,t_uint64 output,t_uint64 offset,t_uint64 selector) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 changes 0 t_uint64 previous 0
+            t_uint64 dimension 0 t_uint64 prior 0 t_uint64 nextValue 0
+            t_uint64 magnitude 0 t_uint64 negative 0 t_uint64 low 0 t_uint64 high 0
+            t_uint64 needed 0
+        }
+        while @i < @basisCount || @j < @targetCount;
+            prior = 0;
+            nextValue = 0;
+            if @j == @targetCount || (@i < @basisCount && TemporalCellGet(@basis, @i * 2) < TemporalCellGet(@target, @j * 2));
+                dimension = TemporalCellGet(@basis, @i * 2);
+                prior = TemporalCellGet(@basis, @i * 2 + 1);
+                ++i;
+            else;
+                dimension = TemporalCellGet(@target, @j * 2);
+                nextValue = TemporalCellGet(@target, @j * 2 + 1);
+                ++j;
+                if @i < @basisCount && TemporalCellGet(@basis, @i * 2) == @dimension;
+                    prior = TemporalCellGet(@basis, @i * 2 + 1);
+                    ++i;
+                end;
+            end;
+            if @prior != @nextValue;
+                negative = 0;
+                if @nextValue < @prior;
+                    if @mode == 0;
+                        return 0;
+                    end;
+                    magnitude = @prior - @nextValue;
+                    negative = 1;
+                else;
+                    magnitude = @nextValue - @prior;
+                end;
+                low = @magnitude;
+                high = 0;
+                if @mode == 1;
+                    low = TemporalTypedVectorDeltaLow(@magnitude, @negative);
+                    high = TemporalTypedVectorDeltaHigh(@magnitude, @negative);
+                end;
+                if @selector == 1;
+                    needed = TemporalTypedVectorVarSize(@dimension - @previous) + TemporalTypedVectorWideSize(@low, @high);
+                    if @needed > 0xFFFF_FFFF_FFFF_FFFF - @offset;
+                        return 0;
+                    end;
+                    if @output != 0;
+                        offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, @dimension - @previous);
+                        offset = @offset + TemporalTypedVectorWideWrite(@output, @offset, @low, @high);
+                    else;
+                        offset = @offset + @needed;
+                    end;
+                end;
+                previous = @dimension;
+                ++changes;
+            end;
+        end;
+        if @selector == 0;
+            return @changes + 1;
+        end;
+        return @offset;
+    }
+
+    // UVD0/UVS0 shared delta body: count, ordered dimension gaps, values.
+    // Full identity and digest framing is deliberately outside this body.
+    func TemporalTypedVectorDeltaBodySize(t_uint64 basis,t_uint64 basisExtent,t_uint64 basisCount,t_uint64 target,t_uint64 targetExtent,t_uint64 targetCount,t_uint64 mode) -> t_uint64
+    {
+        if @mode > 1 || !TemporalTypedVectorValidate(@basis, @basisExtent, @basisCount) || !TemporalTypedVectorValidate(@target, @targetExtent, @targetCount);
+            return 0;
+        end;
+        t_uint64 changes = TemporalTypedVectorDeltaWalk(@basis, @basisCount, @target, @targetCount, @mode, 0, 0, 0);
+        if @changes == 0;
+            return 0;
+        end;
+        return TemporalTypedVectorDeltaWalk(@basis, @basisCount, @target, @targetCount, @mode, 0, TemporalTypedVectorVarSize(@changes - 1), 1);
+    }
+
+    func TemporalTypedVectorDeltaBodyEncode(t_uint64 basis,t_uint64 basisExtent,t_uint64 basisCount,t_uint64 target,t_uint64 targetExtent,t_uint64 targetCount,t_uint64 mode,t_uint64 output,t_uint64 capacity) -> t_uint64
+    {
+        t_uint64 size = TemporalTypedVectorDeltaBodySize(@basis, @basisExtent, @basisCount, @target, @targetExtent, @targetCount, @mode);
+        if @size == 0 || @size > @capacity || !TemporalTypedVectorByteDisjoint(@output, @capacity, @basis, @basisExtent * 8) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @target, @targetExtent * 8);
+            return 0;
+        end;
+        t_uint64 changes = TemporalTypedVectorDeltaWalk(@basis, @basisCount, @target, @targetCount, @mode, 0, 0, 0);
+        t_uint64 offset = TemporalTypedVectorVarWrite(@output, 0, @changes - 1);
+        return TemporalTypedVectorDeltaWalk(@basis, @basisCount, @target, @targetCount, @mode, @output, @offset, 1);
+    }
+
+    // First pass validates every change and counts resulting lanes.
+    // Second pass writes only into a fully checked disjoint destination.
+    func TemporalTypedVectorDeltaReadCore(t_uint64 bytes,t_uint64 length,t_uint64 basis,t_uint64 basisCount,t_uint64 mode,t_uint64 output) -> t_uint64
+    {
+        local
+        {
+            t_uint64 offset 0 t_uint64 size 0 t_uint64 changes 0 t_uint64 i 0
+            t_uint64 cursor 0 t_uint64 count 0 t_uint64 previous 0 t_uint64 gap 0
+            t_uint64 dimension 0 t_uint64 prior 0 t_uint64 nextValue 0
+            t_uint64 low 0 t_uint64 high 0 t_uint64 magnitude 0 t_uint64 negative 0
+        }
+        size = TemporalTypedVectorVarReadSize(@bytes, @length, 0);
+        if @size == 0;
+            return 0;
+        end;
+        changes = TemporalTypedVectorVarValue(@bytes, 0, @size);
+        offset = @size;
+        if @changes > (@length - @offset) / 2;
+            return 0;
+        end;
+        while @i < @changes;
+            size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset);
+            if @size == 0;
+                return 0;
+            end;
+            gap = TemporalTypedVectorVarValue(@bytes, @offset, @size);
+            offset = @offset + @size;
+            if (@i != 0 && @gap == 0) || @gap > 0xFFFF_FFFF_FFFF_FFFF - @previous;
+                return 0;
+            end;
+            dimension = @previous + @gap;
+            previous = @dimension;
+            size = TemporalTypedVectorWideReadSize(@bytes, @length, @offset, @mode);
+            if @size == 0;
+                return 0;
+            end;
+            low = TemporalTypedVectorWideLow(@bytes, @offset, @size);
+            high = TemporalTypedVectorWideHigh(@bytes, @offset, @size);
+            offset = @offset + @size;
+            if (@low == 0 && @high == 0) || (@high != 0 && @low == 0xFFFF_FFFF_FFFF_FFFF);
+                return 0;
+            end;
+            magnitude = @low;
+            negative = 0;
+            if @mode == 1;
+                negative = @low & 1;
+                magnitude = @low / 2 + (@high << 63) + @negative;
+            end;
+            while @cursor < @basisCount && TemporalCellGet(@basis, @cursor * 2) < @dimension;
+                if @output != 0;
+                    call TemporalCellSet(@output, @count * 2, TemporalCellGet(@basis, @cursor * 2));
+                    call TemporalCellSet(@output, @count * 2 + 1, TemporalCellGet(@basis, @cursor * 2 + 1));
+                end;
+                ++count;
+                ++cursor;
+            end;
+            prior = 0;
+            if @cursor < @basisCount && TemporalCellGet(@basis, @cursor * 2) == @dimension;
+                prior = TemporalCellGet(@basis, @cursor * 2 + 1);
+                ++cursor;
+            end;
+            if @negative != 0;
+                if @magnitude > @prior;
+                    return 0;
+                end;
+                nextValue = @prior - @magnitude;
+            else;
+                if @magnitude > 0xFFFF_FFFF_FFFF_FFFF - @prior;
+                    return 0;
+                end;
+                nextValue = @prior + @magnitude;
+            end;
+            if @nextValue != 0;
+                if @output != 0;
+                    call TemporalCellSet(@output, @count * 2, @dimension);
+                    call TemporalCellSet(@output, @count * 2 + 1, @nextValue);
+                end;
+                ++count;
+            end;
+            ++i;
+        end;
+        if @offset != @length;
+            return 0;
+        end;
+        while @cursor < @basisCount;
+            if @output != 0;
+                call TemporalCellSet(@output, @count * 2, TemporalCellGet(@basis, @cursor * 2));
+                call TemporalCellSet(@output, @count * 2 + 1, TemporalCellGet(@basis, @cursor * 2 + 1));
+            end;
+            ++count;
+            ++cursor;
+        end;
+        return @count + 1;
+    }
+
+    func TemporalTypedVectorDeltaBodyReadSize(t_uint64 bytes,t_uint64 length,t_uint64 basis,t_uint64 basisExtent,t_uint64 basisCount,t_uint64 mode) -> t_uint64
+    {
+        if @mode > 1 || !TemporalTypedVectorByteExtent(@bytes, @length) || !TemporalTypedVectorValidate(@basis, @basisExtent, @basisCount);
+            return 0;
+        end;
+        if @length / 2 > 0x7FFF_FFFF_FFFF_FFFE - @basisCount;
+            return 0;
+        end;
+        return TemporalTypedVectorDeltaReadCore(@bytes, @length, @basis, @basisCount, @mode, 0);
+    }
+
+    func TemporalTypedVectorDeltaBodyDecode(t_uint64 bytes,t_uint64 length,t_uint64 basis,t_uint64 basisExtent,t_uint64 basisCount,t_uint64 mode,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        t_uint64 required = TemporalTypedVectorDeltaBodyReadSize(@bytes, @length, @basis, @basisExtent, @basisCount, @mode);
+        if @required == 0 || !TemporalTypedVectorExtent(@output, @extent) || @required - 1 > @extent / 2 || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @bytes, @length) || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @basis, @basisExtent * 8);
+            return 0;
+        end;
+        return TemporalTypedVectorDeltaReadCore(@bytes, @length, @basis, @basisCount, @mode, @output);
+    }
+}

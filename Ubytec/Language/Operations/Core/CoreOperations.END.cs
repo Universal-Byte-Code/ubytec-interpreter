@@ -8,11 +8,15 @@ namespace Ubytec.Language.Operations
 {
     public static partial class CoreOperations
     {
+        /// <summary>Close the current structured scope and apply its control-flow terminator.</summary>
         public readonly record struct END : IOpCode, IOpCodeFactory, IEquatable<END>
         {
+            /// <summary>Assigned core opcode byte.</summary>
             public const byte OP = 0x06;
+            /// <summary>Core opcode byte of this instruction.</summary>
             public readonly byte OpCode => OP;
 
+            /// <summary>Construct the instruction from source operands, rejecting unsupported forms.</summary>
             public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
             {
                 if (operands.Length > 0)
@@ -21,6 +25,7 @@ namespace Ubytec.Language.Operations
                 return new END();
             }
 
+            /// <summary>Emit this instruction through the native compilation path.</summary>
             public string Compile(CompilationScopes scopes) =>
                 ((IOpCode)this).Compile(scopes);
 

@@ -32,4 +32,27 @@ public class UbcFormatterTests
 
         Assert.Equal(expected, UbcFormatter.Format(source));
     }
+
+    [Fact]
+    public void IndentsMultilineCallsWithoutChangingControlDepth()
+    {
+        const string source = """
+module (name:"format",version:"0.1",author:"Ubytec")
+{
+    func Main() -> t_uint64
+    {
+        if Equal(
+            1,
+            1)
+            return Add(
+                20,
+                22)
+        end
+        return 0
+    }
+}
+""";
+        Assert.Equal(source + "\n", UbcFormatter.Format(source));
+        Assert.Equal(source + "\n", UbcFormatter.Format(UbcFormatter.Format(source)));
+    }
 }

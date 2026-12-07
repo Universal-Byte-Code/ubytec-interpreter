@@ -18,21 +18,21 @@ public class FrameRegisterTests
         module (name:"read_alias",version:"0.1",author:"Ubytec") {
         func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
         local { t_uint64 i 0 t_uint64 total 0 }
-        while @i < 3
-        load @value
-        inc
-        store @value
-        load @total
-        load @pointer
-        load t_uint64
-        add
-        store @total
-        load @i
-        inc
-        store @i
-        end
-        load @total
-        return
+        while @i < 3;
+        load value;
+        inc;
+        store value;
+        load total;
+        load pointer;
+        load t_uint64;
+        add;
+        store total;
+        load i;
+        inc;
+        store i;
+        end;
+        load total;
+        return;
         }
         }
         """;
@@ -51,23 +51,23 @@ public class FrameRegisterTests
         module (name:"register_flow",version:"0.1",author:"Ubytec") {
         func Main() -> t_uint64 {
         local { t_uint64 i 0 t_uint64 sum 18446744073709551615 }
-        loop
-        load @i
-        inc
-        store @i
-        if @i == 2
-        continue
-        end
-        if @i == 5
-        break
-        end
-        load @sum
-        load @i
-        add
-        store @sum
-        end
-        load @sum
-        return
+        loop;
+        load i;
+        inc;
+        store i;
+        if @i == 2;
+        continue;
+        end;
+        if @i == 5;
+        break;
+        end;
+        load sum;
+        load i;
+        add;
+        store sum;
+        end;
+        load sum;
+        return;
         }
         }
         """;
@@ -81,20 +81,20 @@ public class FrameRegisterTests
     [InlineData("tworot", false, 6)]
     public void ExtendedStackScratchRegistersAreReserved(string instruction, bool eligible, int count)
     {
-        string pushes = string.Join('\n', Enumerable.Range(1, count).Select(i => $"push {i}"));
-        string pops = string.Join('\n', Enumerable.Range(1, count).Select(_ => "pop"));
+        string pushes = string.Join('\n', Enumerable.Range(1, count).Select(i => $"push {i};"));
+        string pops = string.Join('\n', Enumerable.Repeat("pop;", count));
         string source = """
         module (name:"register_scratch",version:"0.1",author:"Ubytec") {
         func Main() -> t_uint64 {
         local { t_uint64 i 0 }
-        while @i < 3
-        """ + "\n" + pushes + "\n" + instruction + "\n" + pops + "\n" + """
-        load @i
-        inc
-        store @i
-        end
-        load @i
-        return
+        while @i < 3;
+        """ + "\n" + pushes + "\n" + instruction + ";\n" + pops + "\n" + """
+        load i;
+        inc;
+        store i;
+        end;
+        load i;
+        return;
         }
         }
         """;
@@ -112,21 +112,21 @@ public class FrameRegisterTests
         module (name:"register_stack_bytes",version:"0.1",author:"Ubytec") {
         func Main() -> t_uint64 {
         local { t_uint64 i 0 t_uint64 sum 0 }
-        while @i < 3
-        push 1234605616436508552
-        push 12302652060662169617
-        push16 7
-        load @sum
-        add
-        store @sum
-        pop
-        pop
-        load @i
-        inc
-        store @i
-        end
-        load @sum
-        return
+        while @i < 3;
+        push 1234605616436508552;
+        push 12302652060662169617;
+        push16 7;
+        load sum;
+        add;
+        store sum;
+        pop;
+        pop;
+        load i;
+        inc;
+        store i;
+        end;
+        load sum;
+        return;
         }
         }
         """;
@@ -142,17 +142,17 @@ public class FrameRegisterTests
         module (name:"register_narrow",version:"0.1",author:"Ubytec") {
         func Main() -> t_int64 {
         local { t_uint64 i 0 t_sbyte value 255 }
-        while @i < 2
-        load @value
-        push 1
-        add
-        store @value
-        load @i
-        inc
-        store @i
-        end
-        load @value
-        return
+        while @i < 2;
+        load value;
+        push 1;
+        add;
+        store value;
+        load i;
+        inc;
+        store i;
+        end;
+        load value;
+        return;
         }
         }
         """;
@@ -171,18 +171,18 @@ public class FrameRegisterTests
         module (name:"register_inline",version:"0.1",author:"Ubytec") {
         func Main() -> t_uint64 {
         local { t_uint64 i 0 t_uint64 sum 0 }
-        while @i < 3
-        t_uint64 temporary 7
-        load @sum
-        load @temporary
-        add
-        store @sum
-        load @i
-        inc
-        store @i
-        end
-        load @sum
-        return
+        while @i < 3;
+        t_uint64 temporary 7;
+        load sum;
+        load temporary;
+        add;
+        store sum;
+        load i;
+        inc;
+        store i;
+        end;
+        load sum;
+        return;
         }
         }
         """;

@@ -7,23 +7,39 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.HighLevel
 {
+    /// <summary>High-level class declaration with members and nested type declarations.</summary>
     public readonly struct Class : IUbytecContextEntity
     {
+        /// <summary>Name of the declaration.</summary>
         public string Name { get; }
+        /// <summary>Identifier of the declaration or declaration context; not a dynamic runtime identity.</summary>
         public Guid ID { get; }
+        /// <summary>Declared modifiers, subject to declaration validation.</summary>
         public TypeModifiers Modifiers { get; }
+        /// <summary>Declared fields.</summary>
         public Field[] Fields { get; }
+        /// <summary>Declared properties.</summary>
         public Property[] Properties { get; }
+        /// <summary>Declared functions.</summary>
         public Func[] Functions { get; }
+        /// <summary>Declared actions.</summary>
         public Action[] Actions { get; }
+        /// <summary>Nested interface declarations.</summary>
         public Interface[] Interfaces { get; }
+        /// <summary>Nested class declarations.</summary>
         public Class[] Classes { get; }
+        /// <summary>Nested structure declarations.</summary>
         public Struct[] Structs { get; }
+        /// <summary>Nested record declarations.</summary>
         public Record[] Records { get; }
+        /// <summary>Nested enumeration declarations.</summary>
         public Enum[] Enums { get; }
+        /// <summary>Optional local declaration context.</summary>
         public LocalContext? Locals { get; }
+        /// <summary>Optional global declaration context.</summary>
         public GlobalContext? Globals { get; }
 
+        /// <summary>Construct and validate the class declaration.</summary>
         public Class(string name, Field[] fields, Property[] properties, Func[] funcs, Action[] actions, Interface[] interfaces, Class[] classes, Struct[] structs, Record[] records, Enum[] enums, Guid id, LocalContext? locals = null, GlobalContext? globals = null, TypeModifiers modifiers = TypeModifiers.None)
         {
             Name= name;
@@ -43,6 +59,7 @@ namespace Ubytec.Language.HighLevel
             Validate();
         }
 
+        /// <summary>Validate class and member modifiers, duplicate names and nested declarations.</summary>
         public void Validate()
         {
             var memberNames = new HashSet<string>();
@@ -57,37 +74,17 @@ namespace Ubytec.Language.HighLevel
             if (Modifiers.HasFlag(TypeModifiers.ReadOnly))
                 throw new Exception($"Class '{Name}' cannot be readonly.");
 
-            if ((Modifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected | TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
-                throw new Exception($"Class '{Name}' cannot have more than one access modifier.");
+            DeclarationModifiers.ValidateExclusive(Modifiers, $"Class '{Name}'");
 
-            if ((Modifiers & (TypeModifiers.Local | TypeModifiers.Global)).CountSetBits() > 1)
-                throw new Exception($"Class '{Name}' cannot be both local and global.");
-
-            foreach (var member in Fields.Cast<object>()
-                .Concat(Properties.Cast<object>())
-                .Concat(Functions.Cast<object>())
-                .Concat(Actions.Cast<object>()))
+            foreach (var member in Fields.Cast<IUbytecContextEntity>()
+                .Concat(Properties.Cast<IUbytecContextEntity>())
+                .Concat(Functions.Cast<IUbytecContextEntity>())
+                .Concat(Actions.Cast<IUbytecContextEntity>()))
             {
-                var memberModifiers = member switch
-                {
-                    Field f => f.Modifiers,
-                    Property p => p.Modifiers,
-                    Func f => f.Modifiers,
-                    Action a => a.Modifiers,
-                    _ => TypeModifiers.None
-                };
+                var memberModifiers = member.Modifiers;
+                var name = member.Name;
 
-                var name = member switch
-                {
-                    Field f => f.Name,
-                    Property p => p.Name,
-                    Func f => f.Name,
-                    Action a => a.Name,
-                    _ => "<unknown>"
-                };
-
-                if ((memberModifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected | TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
-                    throw new Exception($"Member '{Name}' cannot have more than one access modifier.");
+                DeclarationModifiers.ValidateExclusive(memberModifiers, $"Member '{name}'");
 
                 if (!memberNames.Add(name))
                     throw new Exception($"Duplicate member name '{name}' in class '{Name}'.");
@@ -108,11 +105,7 @@ namespace Ubytec.Language.HighLevel
                     throw new Exception($"Member '{name}' cannot be override in an abstract class '{Name}' unless it is also virtual.");
                 }
 
-                if (memberModifiers.HasFlag(TypeModifiers.Const) && memberModifiers.HasFlag(TypeModifiers.ReadOnly))
-                    throw new Exception($"Member '{name}' cannot be both const and readonly.");
-
-                if (memberModifiers.HasFlag(TypeModifiers.Global) && memberModifiers.HasFlag(TypeModifiers.Local))
-                    throw new Exception($"Member '{name}' cannot be both global and local.");
+                DeclarationModifiers.ValidateMutability(memberModifiers, $"Member '{name}'");
 
                 if (Modifiers.HasFlag(TypeModifiers.Abstract) &&
                     !memberModifiers.HasFlag(TypeModifiers.Abstract) &&
@@ -146,6 +139,7 @@ namespace Ubytec.Language.HighLevel
             Globals?.Validate();
         }
 
+        /// <summary>Emit the declaration through the legacy NASM compilation path using the supplied scopes.</summary>
         public string Compile(CompilationScopes scopes)
         {
             scopes.Push(new ScopeContext { StartLabel = $"class_{Name}_{ID}_start", EndLabel = $"class_{Name}_{ID}_end", DeclaredByKeyword = "class" });

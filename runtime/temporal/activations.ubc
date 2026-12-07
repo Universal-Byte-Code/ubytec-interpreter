@@ -1,0 +1,272 @@
+module (name:"temporal_activations",version:"0.1",author:"Ubytec")
+{
+    // Arena header: active frame cell offset (0 = none), next ordinal,
+    // event activation ordinal, event function index. Each live frame:
+    // parent cell offset, identity ordinal, function index, saved PC,
+    // saved depth, then the function's evaluation and binding cells.
+    // Frames are LIFO and variable-sized; offsets are never guest values.
+    func TemporalActivationPush(t_uint64 arena,t_uint64 capacity,t_uint64 bundle,t_uint64 target,t_uint64 parentOffset,t_uint64 bank,t_uint64 edges,t_uint64 edgeCount,t_uint64 context,t_uint64 site) -> t_uint64
+    {
+        local
+        {
+            t_uint64 offset 4 t_uint64 frameAddr 0 t_uint64 ordinal 0 t_uint64 parentAddr 0
+            t_uint64 dataCapacity 0 t_uint64 reserveCells 0 t_uint64 plan 0
+            t_uint64 caller 0 t_uint64 callerFn 4294967295
+        }
+        if @parentOffset != 0;
+            call TemporalCellAddress(@arena, @parentOffset);
+            store parentAddr;
+            caller = TemporalCellGet(@parentAddr, 1);
+            callerFn = TemporalCellGet(@parentAddr, 2);
+            load bundle;
+            call TemporalCellGet(@parentAddr, 2);
+            call TemporalFunctionFrameCells;
+            load parentOffset;
+            add;
+            push 5;
+            add;
+            store offset;
+        end;
+        call TemporalFunctionFrameCells(@bundle, @target);
+        store dataCapacity;
+        push @offset + 5;
+        load dataCapacity;
+        add;
+        load capacity;
+        ugt;
+        if;
+            push 0;
+            return;
+        end;
+        call TemporalCellAddress(@arena, @offset);
+        store frameAddr;
+        ordinal = TemporalCellGet(@arena, 1);
+        if @ordinal == 0xFFFFFFFFFFFFFFFF;
+            return 0;
+        end;
+        ++ordinal;
+        if @bank != 0;
+            if !TemporalAuthorityBindActivation(@bank, @edges, @edgeCount, @context, @ordinal, @caller, @callerFn, @site, @target);
+                return 0;
+            end;
+        end;
+        call TemporalCellSet(@arena, 1, @ordinal);
+        call TemporalCellSet(@frameAddr, 0, @parentOffset);
+        call TemporalCellSet(@frameAddr, 1, @ordinal);
+        call TemporalCellSet(@frameAddr, 2, @target);
+        call TemporalCellSet(@frameAddr, 3, 0);
+        call TemporalCellSet(@frameAddr, 4, 0);
+        call TemporalFunctionPlan(@bundle, @target);
+        store plan;
+        call TemporalPlanReservedCells(@plan);
+        store reserveCells;
+        load frameAddr;
+        push 5;
+        load dataCapacity;
+        add;
+        load reserveCells;
+        sub;
+        call TemporalCellAddress;
+        load reserveCells;
+        call TemporalResetBindings;
+        call TemporalCellSet(@arena, 0, @offset);
+        load frameAddr;
+        return;
+    }
+
+    func TemporalActivationEventOrdinal(t_uint64 arena) -> t_uint64 => TemporalCellGet(@arena, 2);
+
+    func TemporalActivationEventFunction(t_uint64 arena) -> t_uint64 => TemporalCellGet(@arena, 3);
+
+    // Context fuel, clock and event sequence remain context-wide. Only
+    // the top activation executes; the caller's PC, depth and cells persist.
+    func TemporalActivationTurn(t_uint64 state,t_uint64 arena,t_uint64 capacity,t_uint64 quantum,t_uint64 bundle,t_uint64 bank,t_uint64 edges,t_uint64 edgeCount,t_uint64 context) -> t_uint64
+    {
+        local
+        {
+            t_uint64 frameAddr 0 t_uint64 frameOffset 0 t_uint64 parentOffset 0 t_uint64 parentAddr 0
+            t_uint64 fnIndex 0 t_uint64 plan 0 t_uint64 dataCapacity 0 t_uint64 cells 0
+            t_uint64 kind 0 t_uint64 target 0 t_uint64 args 0 t_uint64 depth 0 t_uint64 childAddr 0
+            t_uint64 childPlan 0 t_uint64 childBindings 0 t_uint64 i 0 t_uint64 result 0
+        }
+        call TemporalStatePhase(@state);
+        if;
+        else;
+            call TemporalCellSet(@arena, 0, 0);
+            call TemporalCellSet(@arena, 1, 0);
+            call TemporalActivationPush(@arena, @capacity, @bundle, 0, 0, @bank, @edges, @edgeCount, @context, 4294967295);
+            if;
+            else;
+                push 6;
+                return;
+            end;
+            call TemporalStateSetPhase(@state, 8);
+        end;
+        call TemporalCellGet(@arena, 0);
+        store frameOffset;
+        if @frameOffset == 0;
+            call TemporalCellSet(@arena, 2, 0);
+            call TemporalCellSet(@arena, 3, 4294967295);
+            load state;
+            push 5;
+            push 5;
+            call TemporalSetPhase;
+            return;
+        end;
+        call TemporalCellAddress(@arena, @frameOffset);
+        store frameAddr;
+        call TemporalCellGet(@frameAddr, 0);
+        store parentOffset;
+        call TemporalCellGet(@frameAddr, 2);
+        store fnIndex;
+        load arena;
+        push 2;
+        call TemporalCellGet(@frameAddr, 1);
+        call TemporalCellSet;
+        call TemporalCellSet(@arena, 3, @fnIndex);
+        call TemporalCellSet(@state, 8, TemporalActivationEventOrdinal(@arena));
+        call TemporalFunctionPlan(@bundle, @fnIndex);
+        store plan;
+        call TemporalFunctionFrameCells(@bundle, @fnIndex);
+        store dataCapacity;
+        call TemporalCellAddress(@frameAddr, 5);
+        store cells;
+        call TemporalPlanCount(@plan);
+        load state;
+        load cells;
+        load dataCapacity;
+        load quantum;
+        load plan;
+        call TemporalTurn;
+        store kind;
+        if @kind == 8;
+            // CALL leaves its arguments in the caller until the bounded
+            // child frame has been allocated successfully.
+            call TemporalStateResult(@state);
+            store target;
+            call TemporalFunctionRow(@bundle, @target);
+            push 10;
+            add;
+            load t_uint16;
+            store args;
+            call TemporalStateDepth(@state);
+            load args;
+            sub;
+            store depth;
+            call TemporalActivationPush(@arena, @capacity, @bundle, @target, @frameOffset, @bank, @edges, @edgeCount, @context, TemporalStateSite(@state));
+            store childAddr;
+            if @childAddr == 0;
+                push 6;
+                return;
+            end;
+            load frameAddr;
+            push 3;
+            call TemporalStatePc(@state);
+            call TemporalCellSet;
+            call TemporalCellSet(@frameAddr, 4, @depth);
+            call TemporalFunctionPlan(@bundle, @target);
+            store childPlan;
+            load childAddr;
+            push 5;
+            call TemporalFunctionFrameCells(@bundle, @target);
+            add;
+            call TemporalPlanBindingCount(@childPlan);
+            push 2;
+            mul;
+            sub;
+            call TemporalCellAddress;
+            store childBindings;
+            while @i < @args;
+                load childBindings;
+                load i;
+                load cells;
+                load depth;
+                load i;
+                add;
+                call TemporalCellGet;
+                call TemporalBindingSet;
+                load i;
+                inc;
+                store i;
+            end;
+            call TemporalStateSetPc(@state, 0);
+            call TemporalStateSetDepth(@state, 0);
+            call TemporalStateSetPhase(@state, 8);
+            push 8;
+            return;
+        end;
+        if @kind == 2 || @kind == 12;
+            call TemporalStateResult(@state);
+            call TemporalFunctionRow(@bundle, @fnIndex);
+            push 12;
+            add;
+            load t_uint16;
+            call TemporalCanonicalCell;
+            store result;
+            call TemporalStateSetResult(@state, @result);
+        end;
+        load kind;
+        push 2;
+        eq;
+        load kind;
+        push 4;
+        eq;
+        or;
+        if;
+            if @bank != 0;
+                call TemporalAuthorityClose(@bank, @context, TemporalCellGet(@frameAddr, 1));
+                drop 0;
+            end;
+            call TemporalCellSet(@arena, 0, @parentOffset);
+            if @parentOffset != 0;
+                call TemporalCellAddress(@arena, @parentOffset);
+                store parentAddr;
+                load state;
+                call TemporalCellGet(@parentAddr, 3);
+                call TemporalStateSetPc;
+                call TemporalCellGet(@parentAddr, 4);
+                store depth;
+                if @kind == 2;
+                    // The continuation's admitted depth includes the result.
+                    call TemporalCellAddress(@parentAddr, 5);
+                    load depth;
+                    load result;
+                    call TemporalCellSet;
+                    load state;
+                    load depth;
+                    inc;
+                    call TemporalStateSetDepth;
+                    call TemporalStateSetPhase(@state, 1);
+                else;
+                    call TemporalStateSetDepth(@state, @depth);
+                    call TemporalStateSetPhase(@state, 3);
+                end;
+            end;
+        end;
+        load kind;
+        return;
+    }
+
+    // Single-plan projections have an implicit activation; bundle projections
+    // append activation ordinal and function index.
+    func TemporalProjectionRow(t_uint64 ledger,t_uint64 ordinal,t_uint64 bundleMode) -> t_uint64
+    {
+        if @bundleMode != 0;
+            load ledger;
+            load ordinal;
+            push 88;
+            mul;
+            add;
+            return;
+        end;
+        call TemporalLedgerRow(@ledger, @ordinal);
+        return;
+    }
+
+    func TemporalWriteActivationProjection(t_uint64 rowAddr,t_uint64 ordinal,t_uint64 fnIndex) -> t_void
+    {
+        call TemporalCellSet(@rowAddr, 9, @ordinal);
+        call TemporalCellSet(@rowAddr, 10, @fnIndex);
+        return;
+    }
+}

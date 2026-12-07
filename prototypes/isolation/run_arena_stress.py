@@ -20,7 +20,7 @@ def main():
             if a.assembly_directory:shutil.copyfile(a.assembly_directory/(name+'.nasm'),asm)
             else:
                 source=ROOT/('ubytec/arena/'+('stress-source' if name=='stress-caller' else name)+'.ubc')
-                command(['dotnet',REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',source,*(['--arena-imports','--generated-source',out/'stress-generated.ubc'] if name=='stress-caller' else ['--library']),'-o',asm])
+                command(['dotnet',REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',source,*(['--arena-imports','--generated-source',out/'stress-generated.ubc'] if name=='stress-caller' else ['--library']),'-o',asm])
             report['assembly_sha256'][name]=digest(asm);command(['nasm','-f','elf64',asm,'-o',out/(name+'.o')])
         if a.assembly_directory:shutil.copyfile(a.assembly_directory/'stress-generated.ubc',out/'stress-generated.ubc')
         if (out/'stress-generated.ubc').read_text()!=generate((ROOT/'ubytec/arena/stress-source.ubc').read_text(),(REPO/'corpus/libft/arena.ubc').read_text()):raise RuntimeError('Generated source disagrees with current canonical arena/reference generator')
@@ -29,7 +29,7 @@ def main():
             provenance=json.loads((a.assembly_directory/'stress-provenance.json').read_text(encoding='utf-8-sig'))
             if provenance['assembly_sha256']!=report['assembly_sha256'] or provenance['generated_source_sha256']!=report['generated_source_sha256'] or provenance['canonical_sha256']!=digest(REPO/'corpus/libft/arena.ubc') or provenance['template_sha256']!=digest(ROOT/'ubytec/arena/stress-source.ubc'):raise RuntimeError('Staged compiler provenance mismatch')
             shutil.copyfile(a.assembly_directory/'stress-provenance.json',out/'stress-provenance.json');report['compiler_sha256']=provenance['compiler_sha256']
-        else:report['compiler_sha256']=digest(REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll')
+        else:report['compiler_sha256']=digest(REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll')
         command(['gcc','-O2','-ffreestanding','-fno-builtin','-fno-stack-protector','-fno-pic','-mcmodel=large','-mno-red-zone','-c',ROOT/'linux/bridge-runtime.c','-o',out/'runtime.o'])
         for name,entry in (('stress-caller','StressMain'),('pair-receiver','Copy')):command(['ld','-T',ROOT/'linux/module.ld','-e','ubytec_host_contract_'+entry,'-z','noexecstack',out/(name+'.o'),*([out/'runtime.o'] if name=='stress-caller' else []),'-o',out/(name+'.elf')])
         report['environment']={cc:command([cc,'--version']).splitlines()[0] for cc in ('gcc','clang')};report['environment']['nasm']=command(['nasm','-v']).strip()

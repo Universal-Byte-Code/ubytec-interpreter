@@ -1,0 +1,140 @@
+module (name:"temporal_typed_causal_frontier",version:"0.1",author:"Ubytec")
+{
+    // One session-owned contiguous dimension directory. Header: lane
+    // capacity (including coordinator lane zero), committed count, maxima
+    // count. Each lane stores its exact admitted sequence and a 0/1 maximal
+    // bit. No payload, classified authority, or per-event vector is stored.
+    // The owner supplies authenticated identities, complete explicit edges,
+    // a disjoint immutable edge buffer, and exclusive mutation rights.
+    // Only the topologically admitted occurrence regime is supported.
+    func TemporalTypedCausalFrontierInit(t_uint64 frontier,t_uint64 extent,t_uint64 lanes) -> t_uint64
+    {
+        if !TemporalTypedVectorExtent(@frontier, @extent) || @extent < 3 || @lanes == 0 || @lanes > (@extent - 3) / 2 || @lanes > 1000001;
+            return 0;
+        end;
+        t_uint64 i = 0;
+        while @i < @lanes * 2 + 3;
+            call TemporalCellSet(@frontier, @i, 0);
+            ++i;
+        end;
+        call TemporalCellSet(@frontier, 0, @lanes);
+        return 1;
+    }
+
+    // Structural header check on trusted initialized state, not an
+    // authentication or arbitrary-memory recovery routine.
+    func TemporalTypedCausalFrontierLanes(t_uint64 frontier,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedVectorExtent(@frontier, @extent) || @extent < 3;
+            return 0;
+        end;
+        t_uint64 lanes = TemporalCellGet(@frontier, 0);
+        if @lanes == 0 || @lanes > 1000001 || @lanes > (@extent - 3) / 2 || TemporalCellGet(@frontier, 2) > @lanes || TemporalCellGet(@frontier, 2) > TemporalCellGet(@frontier, 1);
+            return 0;
+        end;
+        return @lanes;
+    }
+
+    func TemporalTypedCausalFrontierHead(t_uint64 frontier,t_uint64 dimension) -> t_uint64 => TemporalCellGet(@frontier, 3 + @dimension * 2);
+
+    // Exact identity membership in the admitted contiguous occurrence
+    // directory, not probabilistic Bloom membership or reachability.
+    func TemporalTypedCausalFrontierContains(t_uint64 frontier,t_uint64 extent,t_uint64 dimension,t_uint64 sequence) -> t_uint64
+    {
+        t_uint64 lanes = TemporalTypedCausalFrontierLanes(@frontier, @extent);
+        if @dimension >= @lanes || @sequence == 0;
+            return 0;
+        end;
+        return @sequence == TemporalTypedCausalFrontierHead(@frontier, @dimension) && TemporalCellGet(@frontier, 4 + @dimension * 2) == 1;
+    }
+
+    // Private removal of an exact old maximum, idempotent on duplicate or
+    // historical edges. The local head can already be nonmaximal.
+    func TemporalTypedCausalFrontierRemove(t_uint64 frontier,t_uint64 dimension,t_uint64 sequence) -> t_void
+    {
+        if @sequence != 0 && @sequence == TemporalTypedCausalFrontierHead(@frontier, @dimension) && TemporalCellGet(@frontier, 4 + @dimension * 2) == 1;
+            call TemporalCellSet(@frontier, 4 + @dimension * 2, 0);
+            call TemporalCellSet(@frontier, 2, TemporalCellGet(@frontier, 2) - 1);
+        end;
+    }
+
+    func TemporalTypedCausalFrontierFinish(t_uint64 frontier,t_uint64 dimension,t_uint64 sequence,t_uint64 commit) -> t_void
+    {
+        call TemporalCellSet(@frontier, 3 + @dimension * 2, @sequence);
+        call TemporalCellSet(@frontier, 4 + @dimension * 2, 1);
+        call TemporalCellSet(@frontier, 2, TemporalCellGet(@frontier, 2) + 1);
+        call TemporalCellSet(@frontier, 1, @commit);
+    }
+
+    // All incoming explicit edges are checked before any mutation.
+    // The local predecessor is implicit, and must be the exact head.
+    // No scan of unrelated maxima; O(number of direct incoming edges).
+    func TemporalTypedCausalFrontierAdvance(t_uint64 frontier,t_uint64 extent,t_uint64 dimension,t_uint64 sequence,t_uint64 commit,t_uint64 edges,t_uint64 edgeExtent,t_uint64 edgeCount) -> t_uint64
+    {
+        t_uint64 lanes = TemporalTypedCausalFrontierLanes(@frontier, @extent);
+        if @dimension >= @lanes || @sequence == 0 || @commit == 0 || @commit - 1 != TemporalCellGet(@frontier, 1) || @sequence - 1 != TemporalTypedCausalFrontierHead(@frontier, @dimension);
+            return 0;
+        end;
+        if @edgeCount != 0;
+            if !TemporalTypedVectorExtent(@edges, @edgeExtent) || @edgeCount > @edgeExtent / 2 || !TemporalTypedJournalDisjoint(@frontier, @extent, @edges, @edgeExtent);
+                return 0;
+            end;
+        end;
+        t_uint64 i = 0;
+        while @i < @edgeCount;
+            t_uint64 parent = TemporalCellGet(@edges, @i * 2);
+            t_uint64 counter = TemporalCellGet(@edges, @i * 2 + 1);
+            if @parent >= @lanes || @counter == 0 || @counter > TemporalTypedCausalFrontierHead(@frontier, @parent);
+                return 0;
+            end;
+            ++i;
+        end;
+        call TemporalTypedCausalFrontierRemove(@frontier, @dimension, @sequence - 1);
+        i = 0;
+        while @i < @edgeCount;
+            call TemporalTypedCausalFrontierRemove(@frontier, TemporalCellGet(@edges, @i * 2), TemporalCellGet(@edges, @i * 2 + 1));
+            ++i;
+        end;
+        call TemporalTypedCausalFrontierFinish(@frontier, @dimension, @sequence, @commit);
+        return 1;
+    }
+
+    // Owner-certified fresh contiguous local chain, no external edges,
+    // no observation boundary crossed. Only the last event can be maximal.
+    // All sequence/commit checks precede mutation. O(1), independent of count.
+    func TemporalTypedCausalFrontierAdvanceLocalInterval(t_uint64 frontier,t_uint64 extent,t_uint64 dimension,t_uint64 first,t_uint64 firstCommit,t_uint64 count) -> t_uint64
+    {
+        t_uint64 lanes = TemporalTypedCausalFrontierLanes(@frontier, @extent);
+        if @dimension >= @lanes || @first <= 1 || @firstCommit == 0 || @count == 0 || @first - 1 != TemporalTypedCausalFrontierHead(@frontier, @dimension) || @firstCommit - 1 != TemporalCellGet(@frontier, 1);
+            return 0;
+        end;
+        if @count - 1 > 0xFFFF_FFFF_FFFF_FFFF - @first || @count - 1 > 0xFFFF_FFFF_FFFF_FFFF - @firstCommit;
+            return 0;
+        end;
+        call TemporalTypedCausalFrontierRemove(@frontier, @dimension, @first - 1);
+        call TemporalTypedCausalFrontierFinish(@frontier, @dimension, @first + (@count - 1), @firstCommit + (@count - 1));
+        return 1;
+    }
+
+    // Canonical sorted (dimension,sequence) pairs. Return count+1 on
+    // success, zero on failure. Scans lanes only at explicit observation.
+    // No write on a rejected destination.
+    func TemporalTypedCausalFrontierSnapshot(t_uint64 frontier,t_uint64 extent,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        t_uint64 lanes = TemporalTypedCausalFrontierLanes(@frontier, @extent);
+        if @lanes == 0 || !TemporalTypedVectorExtent(@output, @outputExtent) || TemporalCellGet(@frontier, 2) > @outputExtent / 2 || !TemporalTypedJournalDisjoint(@frontier, @extent, @output, @outputExtent);
+            return 0;
+        end;
+        t_uint64 i = 0;
+        t_uint64 dest = 0;
+        while @i < @lanes;
+            if TemporalCellGet(@frontier, 4 + @i * 2) == 1;
+                call TemporalCellSet(@output, @dest * 2, @i);
+                call TemporalCellSet(@output, @dest * 2 + 1, TemporalTypedCausalFrontierHead(@frontier, @i));
+                ++dest;
+            end;
+            ++i;
+        end;
+        return @dest + 1;
+    }
+}

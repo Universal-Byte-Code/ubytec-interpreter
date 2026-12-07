@@ -75,7 +75,7 @@ def main():
         else:
             command([args.dotnet, 'build', REPO / 'Ubytec/Ubytec.csproj', '-c', 'Release',
                      '-p:EnableDocFxOnBuild=false', '-p:GenerateDocumentationFile=false', '--nologo'])
-            dll = REPO / 'Ubytec/bin/Release/net9.0/Ubytec.dll'
+            dll = REPO / 'Ubytec/bin/Release/net10.0/Ubytec.dll'
             exports = []
             for name in EXPORTS:
                 exports += ['--host-export', name + '=ubytec_host_' + name]

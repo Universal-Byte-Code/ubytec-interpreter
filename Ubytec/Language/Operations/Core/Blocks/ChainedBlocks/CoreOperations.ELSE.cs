@@ -9,16 +9,23 @@ namespace Ubytec.Language.Operations
 {
     public static partial class CoreOperations
     {
+        /// <summary>Open the alternate arm of a preceding conditional block.</summary>
+        /// <param name="BlockType">Optional block type.</param>
+        /// <param name="Variables">Variables declared in the alternate arm.</param>
         public readonly record struct ELSE(UType? BlockType = null, SyntaxExpression? Variables = null) : IBlockOpCode, IOpVariableScope, IOpCodeFactory, IEquatable<ELSE>
         {
+            /// <summary>Assigned core opcode byte.</summary>
             public const byte OP = 0x05;
+            /// <summary>Core opcode byte of this instruction.</summary>
             public readonly byte OpCode => OP;
+            /// <summary>Construct the instruction from source operands, rejecting unsupported forms.</summary>
             public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
             {
                 if (operands.Length == 0) return new ELSE { BlockType = new(type: PrimitiveType.Default), Variables = new([.. variables]) };
                 if (operands.Length == 1 && operands[0] is PrimitiveType blockType) return new ELSE { BlockType = new(type: blockType), Variables = new([.. variables]) };
                 throw new SyntaxException(0x05BADBEEF, $"ELSE opcode received unexpected operands: {string.Join(", ", operands.Select(o => o?.ToString() ?? "null"))}");
             }
+            /// <summary>Emit this instruction through the native compilation path.</summary>
             public string Compile(CompilationScopes scopes) => ((IOpCode)this).Compile(scopes);
             string IUbytecEntity.Compile(CompilationScopes scopes)
             {

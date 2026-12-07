@@ -10,6 +10,7 @@ namespace Ubytec.Language.Portable;
 /// Fully decoded Portable Module Format image. Container-only sections are retained verbatim while
 /// the indexed executable profile, when present, is represented as typed binary data.
 /// </summary>
+[CLSCompliant(false)]
 public sealed record PortableBinaryModule(
     ushort MajorVersion,
     ushort MinorVersion,
@@ -17,6 +18,7 @@ public sealed record PortableBinaryModule(
     PortableExecutableModule? Executable);
 
 /// <summary>Typed architecture-neutral indexed executable module.</summary>
+[CLSCompliant(false)]
 public sealed record PortableExecutableModule(
     IReadOnlyList<string> Strings,
     IReadOnlyList<PortableExecutableType> Types,
@@ -25,9 +27,14 @@ public sealed record PortableExecutableModule(
     IReadOnlyList<PortableExecutableExport> Exports,
     IReadOnlyList<byte[]> Constants,
     PortableContextTable Contexts,
-    PortableCallableTable? CallableSlots = null);
+    PortableCallableTable? CallableSlots = null)
+{
+    /// <summary>Verified optional extension bindings for the fixed executable profile.</summary>
+    public bool HasExtensionBindings { get; init; }
+}
 
 /// <summary>One indexed type-table entry.</summary>
+[CLSCompliant(false)]
 public sealed record PortableExecutableType(
     PrimitiveType Primitive,
     TypeModifiers Modifiers,
@@ -35,6 +42,7 @@ public sealed record PortableExecutableType(
     uint? NameStringIndex);
 
 /// <summary>One indexed function and its decoded instruction stream.</summary>
+[CLSCompliant(false)]
 public sealed record PortableExecutableFunction(
     uint ReturnTypeIndex,
     IReadOnlyList<uint> ArgumentTypeIndices,
@@ -42,6 +50,7 @@ public sealed record PortableExecutableFunction(
     IReadOnlyList<PortableInstruction> Instructions);
 
 /// <summary>One portable import authority slot.</summary>
+[CLSCompliant(false)]
 public sealed record PortableExecutableImport(
     uint ModuleStringIndex,
     uint SymbolStringIndex,
@@ -49,6 +58,7 @@ public sealed record PortableExecutableImport(
     IReadOnlyList<PortableBoundaryDescriptor> Arguments);
 
 /// <summary>One portable export entry.</summary>
+[CLSCompliant(false)]
 public sealed record PortableExecutableExport(
     uint SymbolStringIndex,
     uint FunctionIndex,
@@ -56,6 +66,7 @@ public sealed record PortableExecutableExport(
     IReadOnlyList<PortableBoundaryDescriptor> Arguments);
 
 /// <summary>One portable module-boundary parameter descriptor.</summary>
+[CLSCompliant(false)]
 public sealed record PortableBoundaryDescriptor(
     PortablePassingMode PassingMode,
     uint TypeIndex);
@@ -63,15 +74,20 @@ public sealed record PortableBoundaryDescriptor(
 /// <summary>Portable CALL target classes.</summary>
 public enum PortableCallTargetKind : byte
 {
+    /// <summary>Target is a local function index.</summary>
     LocalFunction = 0,
+    /// <summary>Target is an import index.</summary>
     Import = 1
 }
 
 /// <summary>Portable raw/named memory addressing modes.</summary>
 public enum PortableMemoryAccessMode : byte
 {
+    /// <summary>Untyped address operand.</summary>
     Address = 0,
+    /// <summary>Explicitly typed raw memory access.</summary>
     RawTyped = 1,
+    /// <summary>Frame binding access.</summary>
     Binding = 2
 }
 
@@ -82,9 +98,11 @@ public abstract record PortableInstruction(byte OpCode);
 public sealed record PortableOperandFreeInstruction(byte Value) : PortableInstruction(Value);
 
 /// <summary>RETURN, optionally carrying an explicit TypeIndex.</summary>
+[CLSCompliant(false)]
 public sealed record PortableReturnInstruction(uint? TypeIndex) : PortableInstruction(RETURN.OP);
 
 /// <summary>Portable local initialization.</summary>
+[CLSCompliant(false)]
 public sealed record PortableVariableInstruction(uint BindingIndex, ulong InitialCell) : PortableInstruction(0x10);
 
 /// <summary>PUSH with its canonical one-to-eight-byte immediate.</summary>
@@ -94,10 +112,12 @@ public sealed record PortablePushInstruction(byte[] Immediate) : PortableInstruc
 public sealed record PortableStackIndexInstruction(byte StackOpCode, byte Index) : PortableInstruction(StackOpCode);
 
 /// <summary>Direct local or imported call.</summary>
+[CLSCompliant(false)]
 public sealed record PortableCallInstruction(PortableCallTargetKind TargetKind, uint TargetIndex)
     : PortableInstruction(FunctionOperations.CALL.OP);
 
 /// <summary>Local function-address materialization.</summary>
+[CLSCompliant(false)]
 public sealed record PortableFunctionAddressInstruction(uint FunctionIndex)
     : PortableInstruction(FunctionOperations.FNADDR.OP);
 
@@ -106,31 +126,39 @@ public sealed record PortableCallIndirectInstruction(byte ArgumentCount, Primiti
     : PortableInstruction(FunctionOperations.CALLI.OP);
 
 /// <summary>Depth-one group 0x13 callable operations; never scalar addresses.</summary>
+[CLSCompliant(false)]
 public sealed record PortableCallableInstruction(byte Operation, uint Slot, uint? Second = null)
     : PortableInstruction(0xFF);
 
 /// <summary>Depth-one extended stack instruction with a little-endian UInt16 operand.</summary>
+[CLSCompliant(false)]
 public sealed record PortableExtendedStackInstruction(byte Operation, ushort Index) : PortableInstruction(0xFF);
 
 /// <summary>Lexical BLOCK, optionally declaring a void or one-cell result.</summary>
+[CLSCompliant(false)]
 public sealed record PortableBlockInstruction(uint? ResultTypeIndex) : PortableInstruction(BLOCK.OP);
 
 /// <summary>Explicit scalar input/result contract, eligible for structured BREAK.</summary>
+[CLSCompliant(false)]
 public sealed record PortableContractBlockInstruction(
     IReadOnlyList<uint> InputTypeIndices, uint ResultTypeIndex, bool Checked)
     : PortableInstruction(BLOCK.OP)
 {
+    /// <summary>Maximum number of inputs in a scalar block contract.</summary>
     public const int MaxInputs = 1024;
 }
 
 /// <summary>BREAK/CONTINUE with an ordinal among eligible enclosing control scopes.</summary>
+[CLSCompliant(false)]
 public sealed record PortableControlTransferInstruction(byte Operation, uint TargetOrdinal)
     : PortableInstruction(Operation);
 
 /// <summary>Exact 64-bit case literal for structured BRANCH.</summary>
+[CLSCompliant(false)]
 public sealed record PortableBranchInstruction(ulong CaseCell) : PortableInstruction(BRANCH.OP);
 
 /// <summary>LOAD/STORE portable addressing operands.</summary>
+[CLSCompliant(false)]
 public sealed record PortableMemoryInstruction(
     byte MemoryOpCode,
     PortableMemoryAccessMode Mode,
@@ -142,6 +170,7 @@ public sealed record PortableMemoryInstruction(
 /// reconstructing source AST objects; Encode derives table framing and code offsets from that model.
 /// For canonical input, Encode(Decode(bytes)) is byte-for-byte identical.
 /// </summary>
+[CLSCompliant(false)]
 public static class PortableBinaryCodec
 {
     private static readonly byte[] Magic = "UBCM"u8.ToArray();
@@ -174,7 +203,10 @@ public static class PortableBinaryCodec
     }
 
     /// <summary>Encodes a typed PMF model and verifies the resulting canonical image.</summary>
-    public static byte[] Encode(PortableBinaryModule module)
+    public static byte[] Encode(PortableBinaryModule module) => Encode(module, null);
+
+    internal static byte[] Encode(PortableBinaryModule module,
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates)
     {
         ArgumentNullException.ThrowIfNull(module);
         ArgumentNullException.ThrowIfNull(module.ContainerSections);
@@ -219,8 +251,76 @@ public static class PortableBinaryCodec
             offset += section.Payload.Length;
         }
 
-        PortableModuleFormat.Verify(output);
+        _ = PortableModuleFormat.Decode(output, trustedAggregates);
         return output;
+    }
+
+    // Trusted internal adapter: input must already pass the independent verifier.
+    // Only borrow the requested function's exact instruction extent, never own
+    // a second serialized copy of the confidential code section.
+    internal static ReadOnlySpan<byte> BorrowVerifiedFunctionCode(ReadOnlySpan<byte> image, uint functionIndex,
+        Action<uint, uint[], uint[]>? readSignature = null)
+    {
+        if (image.Length < HeaderSize || !image[..4].SequenceEqual(Magic))
+            throw new InvalidDataException("Invalid verified image.");
+        uint sections = BinaryPrimitives.ReadUInt32LittleEndian(image[8..]);
+        int offset = HeaderSize;
+        ReadOnlySpan<byte> table = default, code = default;
+        for (uint i = 0; i < sections; i++)
+        {
+            if (image.Length - offset < SectionHeaderSize)
+                throw new InvalidDataException("Truncated verified section.");
+            ushort kind = BinaryPrimitives.ReadUInt16LittleEndian(image[offset..]);
+            ulong length = BinaryPrimitives.ReadUInt64LittleEndian(image[(offset + 4)..]);
+            offset += SectionHeaderSize;
+            if (length > (ulong)(image.Length - offset))
+                throw new InvalidDataException("Invalid verified section length.");
+            var payload = image.Slice(offset, (int)length);
+            if (kind == (ushort)PortableModuleSectionKind.IndexedFunctionTable) table = payload;
+            if (kind == (ushort)PortableModuleSectionKind.IndexedCode) code = payload;
+            offset += (int)length;
+        }
+        var reader = new Reader(table);
+        uint count = reader.ReadUInt32();
+        if (functionIndex >= count) throw new InvalidDataException("Unknown verified function.");
+        for (uint i = 0; i < count; i++)
+        {
+            uint resultType = reader.ReadUInt32();
+            uint args = reader.ReadUInt32(), locals = reader.ReadUInt32();
+            uint start = reader.ReadUInt32(), length = reader.ReadUInt32();
+            _ = reader.ReadUInt32();
+            if (i == functionIndex)
+            {
+                if ((ulong)start + length > (ulong)code.Length)
+                    throw new InvalidDataException("Invalid verified function extent.");
+                if (readSignature is not null)
+                {
+                    var arguments = new uint[checked((int)args)];
+                    var localTypes = new uint[checked((int)locals)];
+                    for (int a = 0; a < arguments.Length; a++) arguments[a] = reader.ReadUInt32();
+                    for (int l = 0; l < localTypes.Length; l++) localTypes[l] = reader.ReadUInt32();
+                    readSignature(resultType, arguments, localTypes);
+                }
+                return code.Slice((int)start, (int)length);
+            }
+            _ = reader.ReadBytes(checked((int)(((ulong)args + locals) * 4)));
+        }
+        throw new InvalidDataException("Unknown verified function.");
+    }
+
+    // Trusted partition splice changes only the selected function row/code.
+    // All other types and functions remain in the authenticated directory model.
+    internal static PortableExecutableFunction DecodeVerifiedResidentFunction(ReadOnlySpan<byte> image,
+        uint index, PortableExecutableFunction stub, bool redactLiterals)
+    {
+        uint[]? locals = null;
+        var code = BorrowVerifiedFunctionCode(image, index, (result, args, localTypes) =>
+        {
+            if (result != stub.ReturnTypeIndex || !args.SequenceEqual(stub.ArgumentTypeIndices))
+                throw new InvalidDataException("Resident function signature differs from directory.");
+            locals = localTypes;
+        });
+        return stub with { LocalTypeIndices = locals!, Instructions = DecodeInstructions(code, redactLiterals) };
     }
 
     private static PortableExecutableModule DecodeExecutable(PortableModuleImage image)
@@ -258,7 +358,10 @@ public static class PortableBinaryCodec
             callableSection is null ? ReadOnlyMemory<byte>.Empty : callableSection.Payload, functions.Count,
             (index, result) => index < (uint)types.Count && PortableCallableTable.IsScalarSignatureType(
                 types[(int)index].Primitive, (uint)types[(int)index].Modifiers, types[(int)index].FixedArraySize, result));
-        return new PortableExecutableModule(strings, types, functions, imports, exports, constants, contexts, slots);
+        return new PortableExecutableModule(strings, types, functions, imports, exports, constants, contexts, slots)
+        {
+            HasExtensionBindings = image.GetSection(PortableModuleSectionKind.IndexedExtensionBindings) is not null
+        };
     }
 
     private static IReadOnlyList<PortableModuleSection> EncodeExecutableSections(PortableExecutableModule executable)
@@ -295,6 +398,8 @@ public static class PortableBinaryCodec
         };
         if (executable.CallableSlots is not null)
             sections.Add(Critical(PortableModuleSectionKind.IndexedCallableSlots, executable.CallableSlots.Encode()));
+        if (executable.HasExtensionBindings)
+            sections.Add(Critical(PortableModuleSectionKind.IndexedExtensionBindings, PortableExtensionBindings.EncodeBuiltIn()));
         return sections;
     }
 
@@ -305,6 +410,7 @@ public static class PortableBinaryCodec
         image.GetRequiredSection(kind).Payload;
 
     private static bool IsIndexedExecutableKind(ushort kind) =>
+        kind == (ushort)PortableModuleSectionKind.IndexedExtensionBindings ||
         kind == (ushort)PortableModuleSectionKind.IndexedCallableSlots ||
         kind == (ushort)PortableModuleSectionKind.IndexedFunctionContexts ||
         kind is >= (ushort)PortableModuleSectionKind.IndexedStringTable
@@ -430,7 +536,7 @@ public static class PortableBinaryCodec
         return result;
     }
 
-    private static List<PortableInstruction> DecodeInstructions(ReadOnlySpan<byte> body)
+    internal static List<PortableInstruction> DecodeInstructions(ReadOnlySpan<byte> body, bool redactLiterals = false)
     {
         var reader = new Reader(body);
         var result = new List<PortableInstruction>();
@@ -487,7 +593,8 @@ public static class PortableBinaryCodec
                     break;
 
                 case BRANCH.OP:
-                    result.Add(new PortableBranchInstruction(reader.ReadUInt64()));
+                    ulong branchValue = reader.ReadUInt64();
+                    result.Add(new PortableBranchInstruction(redactLiterals ? 0UL : branchValue));
                     break;
 
                 case RETURN.OP:
@@ -498,13 +605,16 @@ public static class PortableBinaryCodec
                 }
 
                 case VariableOpcode:
-                    result.Add(new PortableVariableInstruction(reader.ReadUInt32(), reader.ReadUInt64()));
+                    uint bindingIndex = reader.ReadUInt32();
+                    ulong initialCell = reader.ReadUInt64();
+                    result.Add(new PortableVariableInstruction(bindingIndex, redactLiterals ? 0UL : initialCell));
                     break;
 
                 case StackOperations.PUSH.OP:
                 {
                     int length = reader.ReadByte();
-                    result.Add(new PortablePushInstruction(reader.ReadBytes(length).ToArray()));
+                    var immediate = reader.ReadBytes(length);
+                    result.Add(new PortablePushInstruction(redactLiterals ? Array.Empty<byte>() : immediate.ToArray()));
                     break;
                 }
 
@@ -656,7 +766,7 @@ public static class PortableBinaryCodec
         return stream.ToArray();
     }
 
-    private static byte[] EncodeInstructions(IReadOnlyList<PortableInstruction> instructions)
+    internal static byte[] EncodeInstructions(IReadOnlyList<PortableInstruction> instructions)
     {
         using var stream = new MemoryStream();
         foreach (PortableInstruction instruction in instructions)

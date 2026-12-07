@@ -1,0 +1,337 @@
+module (name:"temporal_typed_pipes",version:"0.1",author:"Ubytec")
+{
+    // Private scalar transport kernel. The immutable relation table is a
+    // trusted projection (source context, destination context, primitive).
+    // Context IDs are 1-based; zero is never a context. No designations,
+    // aggregates, secret values or dynamic endpoint creation are admitted.
+    // Header: initialized, contexts, capacity, pending count, last send commit.
+    // Message rows: pending, source, destination, primitive, bits, send clock,
+    // send commit. Pending rows are dense; physical positions are not identities.
+    // Receive selects the earliest commit and swaps the final live row into
+    // the vacancy. The last-send watermark never decreases, even when empty.
+    func TemporalTypedPipeCells(t_uint64 capacity) -> t_uint64
+    {
+        if @capacity == 0 || @capacity > 1_000_000;
+            return 0;
+        end;
+        return 5 + @capacity * 7;
+    }
+
+    func TemporalTypedPipeRelation(t_uint64 relations,t_uint64 index) -> t_uint64 => TemporalCellAddress(@relations, @index * 3);
+
+    func TemporalTypedPipeRow(t_uint64 queue,t_uint64 index) -> t_uint64 => TemporalCellAddress(@queue, 5 + @index * 7);
+
+    func TemporalTypedPipeInit(t_uint64 queue,t_uint64 extent,t_uint64 contexts,t_uint64 capacity,t_uint64 relations,t_uint64 count,t_uint64 relationExtent) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedPipeCells(@capacity);
+        t_uint64 i = 0;
+        t_uint64 j = 0;
+        t_uint64 row = 0;
+        t_uint64 other = 0;
+        t_uint64 source = 0;
+        t_uint64 destination = 0;
+        t_uint64 primitive = 0;
+        if @queue == 0 || (@count != 0 && @relations == 0) || @contexts == 0 || @contexts > 128 || @needed == 0 || @needed > @extent || @count > 1024 || @count > @relationExtent / 3;
+            return 0;
+        end;
+        // Validate the entire relation projection before changing the queue.
+        while @i < @count;
+            row = TemporalTypedPipeRelation(@relations, @i);
+            source = TemporalCellGet(@row, 0);
+            destination = TemporalCellGet(@row, 1);
+            primitive = TemporalCellGet(@row, 2);
+            if @source == 0 || @destination == 0 || @source > @contexts || @destination > @contexts || @source == @destination || @primitive == 0 || @primitive > 11;
+                return 0;
+            end;
+            j = 0;
+            while @j < @i;
+                other = TemporalTypedPipeRelation(@relations, @j);
+                if TemporalCellGet(@other, 0) == @source && TemporalCellGet(@other, 1) == @destination;
+                    return 0;
+                end;
+                ++j;
+            end;
+            ++i;
+        end;
+        i = 0;
+        while @i < @needed;
+            call TemporalCellSet(@queue, @i, 0);
+            ++i;
+        end;
+        call TemporalCellSet(@queue, 1, @contexts);
+        call TemporalCellSet(@queue, 2, @capacity);
+        call TemporalCellSet(@queue, 0, 1);
+        return 1;
+    }
+
+    // Only the same immutable validated relation table may be supplied by
+    // the trusted dispatcher. Resolution is not guest-granted authority.
+    func TemporalTypedPipeAllowed(t_uint64 queue,t_uint64 relations,t_uint64 count,t_uint64 source,t_uint64 destination,t_uint64 primitive) -> t_uint64
+    {
+        t_uint64 i = 0;
+        t_uint64 row = 0;
+        if @queue == 0 || @relations == 0 || TemporalCellGet(@queue, 0) != 1 || @count == 0 || @count > 1024 || @source == 0 || @destination == 0 || @source == @destination || @source > TemporalCellGet(@queue, 1) || @destination > TemporalCellGet(@queue, 1) || @primitive == 0 || @primitive > 11;
+            return 0;
+        end;
+        while @i < @count;
+            row = TemporalTypedPipeRelation(@relations, @i);
+            if TemporalCellGet(@row, 0) == @source && TemporalCellGet(@row, 1) == @destination && TemporalCellGet(@row, 2) == @primitive;
+                return 1;
+            end;
+            ++i;
+        end;
+        return 0;
+    }
+
+    // The clock and commit are the sender's committed event identity,
+    // derived by the scheduler, not supplied by an executing guest.
+    func TemporalTypedPipeSend(t_uint64 queue,t_uint64 relations,t_uint64 count,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 bits,t_uint64 clock,t_uint64 commit) -> t_uint64 => TemporalTypedPipeSendStatus(@queue, @relations, @count, @source, @destination, @primitive, @bits, @clock, @commit) == 1;
+
+    // 0 structural/payload/commit denial, 1 committed, 2 admitted quota exhausted.
+    func TemporalTypedPipeSendStatus(t_uint64 queue,t_uint64 relations,t_uint64 count,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 bits,t_uint64 clock,t_uint64 commit) -> t_uint64
+    {
+        return TemporalTypedPipeSendStatusBounded(@queue, @relations, @count, @source, @destination, @primitive, @bits, @clock, @commit, 1_000_000);
+    }
+
+    // maxPending is an independently admitted logical limit on this
+    // transport's occupied rows, possibly zero. Physical capacity is unchanged.
+    func TemporalTypedPipeSendStatusBounded(t_uint64 queue,t_uint64 relations,t_uint64 count,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 bits,t_uint64 clock,t_uint64 commit,t_uint64 maxPending) -> t_uint64
+    {
+        if !TemporalTypedPipeAllowed(@queue, @relations, @count, @source, @destination, @primitive) || @clock == 0 || @commit == 0 || @commit <= TemporalCellGet(@queue, 4);
+            return 0;
+        end;
+        t_uint64 index = TemporalCellGet(@queue, 3);
+        t_uint64 capacity = TemporalCellGet(@queue, 2);
+        if @capacity == 0 || @capacity > 1_000_000 || @index > @capacity;
+            return 0;
+        end;
+        if @index == @capacity || @index >= @maxPending;
+            return 2;
+        end;
+        t_uint64 row = TemporalTypedPipeRow(@queue, @index);
+        call TemporalCellSet(@row, 1, @source);
+        call TemporalCellSet(@row, 2, @destination);
+        call TemporalCellSet(@row, 3, @primitive);
+        call TemporalCellSet(@row, 4, TemporalTypedCanonical(@primitive, @bits));
+        call TemporalCellSet(@row, 5, @clock);
+        call TemporalCellSet(@row, 6, @commit);
+        call TemporalCellSet(@row, 0, 1);
+        call TemporalCellSet(@queue, 3, @index + 1);
+        call TemporalCellSet(@queue, 4, @commit);
+        return 1;
+    }
+
+    // Compact the private dense message prefix, erasing the old tail.
+    // All callers have already validated the live selected row. The
+    // globally monotonic send identity is deliberately not changed.
+    func TemporalTypedPipeRemove(t_uint64 queue,t_uint64 index) -> t_void
+    {
+        t_uint64 last = TemporalCellGet(@queue, 3) - 1;
+        t_uint64 tail = TemporalTypedPipeRow(@queue, @last);
+        if @index != @last;
+            call TemporalTypedFlowCopy(@tail, TemporalTypedPipeRow(@queue, @index), 7);
+        end;
+        t_uint64 i = 0;
+        while @i < 7;
+            call TemporalCellSet(@tail, @i, 0);
+            ++i;
+        end;
+        call TemporalCellSet(@queue, 3, @last);
+        return;
+    }
+
+    // Closing a destination releases only its inbound messages. Sends
+    // originating from the same context remain deliverable elsewhere.
+    // Revisit a swapped slot so no matching message is skipped.
+    func TemporalTypedPipeCloseDestination(t_uint64 queue,t_uint64 destination) -> t_uint64
+    {
+        if @queue == 0 || TemporalCellGet(@queue, 0) != 1 || @destination == 0 || @destination > TemporalCellGet(@queue, 1) || TemporalCellGet(@queue, 3) > TemporalCellGet(@queue, 2);
+            return 0;
+        end;
+        t_uint64 i = 0;
+        t_uint64 removed = 0;
+        while @i < TemporalCellGet(@queue, 3);
+            if TemporalCellGet(TemporalTypedPipeRow(@queue, @i), 2) == @destination;
+                call TemporalTypedPipeRemove(@queue, @i);
+                ++removed;
+            else;
+                ++i;
+            end;
+        end;
+        return @removed;
+    }
+
+    // 0 denied/overflow, 1 delivered, 2 empty. Empty does not mutate
+    // the queue or output: the scheduler decides wait vs try-receive.
+    // Output: canonical bits, merged receiver clock, causal send commit.
+    // All buffers are private, trusted and disjoint. No speculative send
+    // or receive may mutate this queue.
+    func TemporalTypedPipeReceive(t_uint64 queue,t_uint64 relations,t_uint64 count,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 clock,t_uint64 commit,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 selected 0 t_uint64 earliest 0
+            t_uint64 merged 0 t_uint64 pending 0 t_uint64 sent 0
+        }
+        merged = @clock;
+        if !TemporalTypedPipeAllowed(@queue, @relations, @count, @source, @destination, @primitive) || @output == 0 || @outputExtent < 3 || @commit == 0;
+            return 0;
+        end;
+        pending = TemporalCellGet(@queue, 3);
+        if @pending > TemporalCellGet(@queue, 2);
+            return 0;
+        end;
+        while @i < @pending;
+            row = TemporalTypedPipeRow(@queue, @i);
+            if TemporalCellGet(@row, 0) == 1 && TemporalCellGet(@row, 1) == @source && TemporalCellGet(@row, 2) == @destination;
+                sent = TemporalCellGet(@row, 6);
+                if @sent == 0 || TemporalCellGet(@row, 3) != @primitive;
+                    return 0;
+                end;
+                if @earliest == 0 || @sent < @earliest;
+                    earliest = @sent;
+                    selected = @i;
+                end;
+            end;
+            ++i;
+        end;
+        if @earliest == 0;
+            return 2;
+        end;
+        if @earliest >= @commit;
+            return 0;
+        end;
+        row = TemporalTypedPipeRow(@queue, @selected);
+        if TemporalCellGet(@row, 5) > @merged;
+            merged = TemporalCellGet(@row, 5);
+        end;
+        if @merged == 0xFFFF_FFFF_FFFF_FFFF;
+            return 0;
+        end;
+        call TemporalCellSet(@output, 0, TemporalCellGet(@row, 4));
+        call TemporalCellSet(@output, 1, @merged + 1);
+        call TemporalCellSet(@output, 2, @earliest);
+        call TemporalTypedPipeRemove(@queue, @selected);
+        return 1;
+    }
+
+    // Committed pipe instruction of a verified v20 batch. This is a
+    // private dispatcher boundary, not a standalone guest admission API.
+    // Read operation, peer and primitive from the actual current site.
+    // 0 invalidates the run, 1 committed, 2 blocking wait (no mutation),
+    // 4 admitted send quota exhausted (guest fault, no mutation).
+    // Result: kind (1 send,2 delivery,3 try-empty), peer context,
+    // primitive, payload, committed logical clock, causal send commit.
+    // For sends the causal field is zero; waits produce no result row.
+    // The scheduler supplies prior clock and next global commit ordinal.
+    func TemporalTypedDispatchPipe(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 topology,t_uint64 relations,t_uint64 queue,t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 operands,t_uint64 operandExtent,t_uint64 clock,t_uint64 commit,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 frame 0 t_uint64 depth 0 t_uint64 context 0 t_uint64 activation 0
+            t_uint64 fn 0 t_uint64 row 0 t_uint64 pc 0 t_uint64 offset 0 t_uint64 op 0
+            t_uint64 peer 0 t_uint64 primitive 0 t_uint64 count 0 t_uint64 height 0
+            t_uint64 keys 0 t_uint64 values 0 t_uint64 scope 0 t_uint64 floor 0
+            t_uint64 bits 0 t_uint64 status 0 t_uint64 kind 0 t_uint64 merged 0 t_uint64 causal 0
+        }
+        if @receipt == 0 || TemporalCellGet(@receipt, 0) != 2 || TemporalCellGet(@types, 0) != 20 || TemporalCellGet(@types, 1) != 4294967295 || @queue == 0 || @output == 0 || @outputExtent < 6 || @clock == 0xFFFF_FFFF_FFFF_FFFF || @commit == 0;
+            return 0;
+        end;
+        count = TemporalCellGet(@topology, 0);
+        if @count == 0 || @count > 128 || TemporalCellGet(@queue, 1) != @count;
+            return 0;
+        end;
+        frame = TemporalTypedActivationTop(@frames);
+        if @frame == 0 || TemporalTypedOperandCells(TemporalCellGet(@frames, 2)) == 0 || TemporalTypedOperandCells(TemporalCellGet(@frames, 2)) > @operandExtent;
+            return 0;
+        end;
+        context = TemporalCellGet(@frames, 1);
+        depth = TemporalCellGet(@frames, 3);
+        activation = TemporalCellGet(@frame, 0);
+        fn = TemporalCellGet(@frame, 1);
+        pc = TemporalCellGet(@frame, 2);
+        height = TemporalCellGet(@frame, 3);
+        if @context == 0 || @context > @count || @activation == 0 || @fn >= TemporalCellGet(@functions, 0) || @height > 64 || !TemporalTypedIndividualContext(@arena, @context) || !TemporalTypedLoanContext(@ledger, @context);
+            return 0;
+        end;
+        row = TemporalTypedFunctionRow(@functions, @fn);
+        if @pc >= TemporalCellGet(@row, 4) || @pc + 1 >= TemporalCellGet(@row, 4);
+            return 0;
+        end;
+        offset = TemporalTypedSite(@functions, @sites, @fn, @pc);
+        if @offset == 0 || @offset >= @length || @length - @offset < 8;
+            return 0;
+        end;
+        op = TemporalTypedIdentity(@bytes, @length, @offset, 20);
+        if @op < 512 || @op > 514;
+            return 0;
+        end;
+        peer = TemporalReadU32(@bytes, @offset + 3) + 1;
+        primitive = TemporalAuthorityReadByte(@bytes, @offset + 7);
+        count = TemporalCellGet(@topology, 1);
+        keys = TemporalTypedOperandKeys(@operands, @depth);
+        values = TemporalTypedOperandBits(@operands, @depth);
+        scope = TemporalTypedOperandScope(@operands, @depth);
+        if TemporalCellGet(@scope, 0) != @activation;
+            return 0;
+        end;
+        floor = TemporalTypedBlockFloor(@scope);
+        if @height < @floor || !TemporalTypedFlowPredicate(@primitive);
+            return 0;
+        end;
+        merged = @clock + 1;
+        if @op == 512;
+            if @height <= @floor || TemporalCellGet(@keys, @height) != @primitive;
+                return 0;
+            end;
+            bits = TemporalTypedCanonical(@primitive, TemporalCellGet(@values, @height));
+            status = TemporalTypedPipeSendStatus(@queue, @relations, @count, @context, @peer, @primitive, @bits, @merged, @commit);
+            if @status == 2;
+                return 4;
+            end;
+            if @status != 1;
+                return 0;
+            end;
+            --height;
+            kind = 1;
+        else;
+            if @height == 64 || (@op == 513 && @height == 63);
+                return 0;
+            end;
+            status = TemporalTypedPipeReceive(@queue, @relations, @count, @peer, @context, @primitive, @clock, @commit, TemporalCellAddress(@output, 3), 3);
+            if @status == 0;
+                return 0;
+            end;
+            if @status == 2 && @op == 514;
+                return 2;
+            end;
+            kind = 3;
+            if @status == 1;
+                kind = 2;
+                bits = TemporalCellGet(@output, 3);
+                merged = TemporalCellGet(@output, 4);
+                causal = TemporalCellGet(@output, 5);
+            end;
+            ++height;
+            call TemporalTypedOperandSet(@keys, @values, @height, @primitive, @bits);
+            if @op == 513;
+                ++height;
+                call TemporalTypedOperandSet(@keys, @values, @height, 1, @status == 1);
+            end;
+        end;
+        // A failed post-effect lexical transition invalidates the entire
+        // private run; no rollback or partially published journal is claimed.
+        if !TemporalTypedScopeTransition(@bytes, @row, @pc, @pc + 1, @scope, @arena, @context, @activation);
+            return 0;
+        end;
+        call TemporalCellSet(@frame, 2, @pc + 1);
+        call TemporalCellSet(@frame, 3, @height);
+        call TemporalCellSet(@output, 0, @kind);
+        call TemporalCellSet(@output, 1, @peer);
+        call TemporalCellSet(@output, 2, @primitive);
+        call TemporalCellSet(@output, 3, @bits);
+        call TemporalCellSet(@output, 4, @merged);
+        call TemporalCellSet(@output, 5, @causal);
+        return 1;
+    }
+}

@@ -6,8 +6,10 @@ using static Ubytec.Language.Tools.FormattingHelper;
 
 namespace Ubytec.Language.HighLevel.NASM
 {
+    /// <summary>Legacy NASM emission helper. Append compiled function and action declarations.</summary>
     public struct NASM_FunctionsAndActions<T> where T : IUbytecHighLevelEntity
     {
+        /// <summary>Append compiled function and action declarations.</summary>
         public NASM_FunctionsAndActions(CompilationScopes scopes, StringBuilder sb, T contextEntity, bool nullableFunctions = false, bool nullableActions = false)
         {
             if (!contextEntity.HasProperty(nameof(Module.Functions))) throw new NotImplementedException($"Property {nameof(Module.Functions)} does not exists in type {typeof(T).Name}.");

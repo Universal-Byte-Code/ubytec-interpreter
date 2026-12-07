@@ -1,0 +1,447 @@
+module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
+{
+    // Decoder identity: core 0..254; linked typed-designation group
+    // FF F0 xx maps to 256+xx. Unknown groups/depths fail closed.
+    // 65535 is invalid. The binding is verified independently at the tail.
+    func TemporalTypedIdentity(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 wireVersion) -> t_uint64
+    {
+        local
+        {
+            t_uint64 op 0 t_uint64 extensionCode 0
+        }
+        if @cursor >= @length;
+            return 65535;
+        end;
+        op = TemporalAuthorityReadByte(@bytes, @cursor);
+        if @op != 255;
+            if @op == 0 || @op == 1 || @op == 2 || @op == 9 || @op == 11 || @op == 17 || @op == 80 || @op == 81 || @op == 96;
+                return @op;
+            end;
+            if @op == 13 || (@op >= 18 && @op <= 30) || (@op >= 32 && @op <= 42) || (@op >= 48 && @op <= 54) || (@op >= 64 && @op <= 73);
+                return @op;
+            end;
+            return 65535;
+        end;
+        if @length - @cursor < 3;
+            return 65535;
+        end;
+        extensionCode = TemporalAuthorityReadByte(@bytes, @cursor + 2);
+        // v20 linked typed-temporal FF F1 00..0B. The restricted
+        // scalar admission separately rejects the medium operations.
+        if @wireVersion == 20 && TemporalAuthorityReadByte(@bytes, @cursor + 1) == 241 && @extensionCode <= 11;
+            return 512 + @extensionCode;
+        end;
+        if TemporalAuthorityReadByte(@bytes, @cursor + 1) != 240;
+            return 65535;
+        end;
+        if @extensionCode <= 7;
+            return 256 + @extensionCode;
+        end;
+        if @extensionCode == 13 && @wireVersion >= 22;
+            return 269;
+        end;
+        if @extensionCode == 14 && @wireVersion == 23;
+            return 270;
+        end;
+        return 65535;
+    }
+
+    // All indexes are unsigned nonnegative wire i32s with explicit bounds.
+    func TemporalTypedIndex(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 bound) -> t_uint64
+    {
+        if @cursor > @length || @length - @cursor < 4;
+            return 0;
+        end;
+        return TemporalReadU32(@bytes, @cursor) < @bound;
+    }
+
+    // Return the next cursor, or zero. The type prefix was independently
+    // parsed; no flow/stack/provenance semantics are implied by this scan.
+    func TemporalTypedInstructionEnd(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 directory,t_uint64 bindings,t_uint64 arguments,t_uint64 codeCount,t_uint64 pc) -> t_uint64
+    {
+        local
+        {
+            t_uint64 op 0 t_uint64 size 0 t_uint64 target 0 t_uint64 count 0
+            t_uint64 i 0 t_uint64 typeIndex 0 t_uint64 row 0 t_uint64 primitive 0
+        }
+        op = TemporalTypedIdentity(@bytes, @length, @cursor, TemporalCellGet(@directory, 0));
+        if @op == 65535;
+            return 0;
+        end;
+        ++cursor;
+        if @op >= 256;
+            cursor = @cursor + 2;
+        end;
+        if @op >= 512 && @op <= 514;
+            if @length - @cursor < 5 || !TemporalTypedIndex(@bytes, @length, @cursor, 128);
+                return 0;
+            end;
+            primitive = TemporalAuthorityReadByte(@bytes, @cursor + 4);
+            if @primitive == 0 || @primitive > 11;
+                return 0;
+            end;
+            return @cursor + 5;
+        end;
+        if @op >= 515 && @op <= 518;
+            if !TemporalTypedIndex(@bytes, @length, @cursor, 1024);
+                return 0;
+            end;
+            return @cursor + 4;
+        end;
+        if @op >= 519 && @op <= 523;
+            if @op <= 521;
+                size = 128;
+                if @op == 519;
+                    size = 1024;
+                end;
+                if !TemporalTypedIndex(@bytes, @length, @cursor, @size);
+                    return 0;
+                end;
+                cursor = @cursor + 4;
+            end;
+            if !TemporalTypedIndex(@bytes, @length, @cursor, TemporalCellGet(@directory, 3));
+                return 0;
+            end;
+            typeIndex = TemporalReadU32(@bytes, @cursor);
+            row = TemporalTypedTypeRow(@directory, @typeIndex);
+            // Executable scalar medium operations require exactly one
+            // common-domain layer, an ordinary nonvoid scalar and no flags.
+            if TemporalCellGet(@row, 3) != 1 || TemporalCellGet(@row, 1) != 23 || TemporalCellGet(@row, 2) == 0;
+                return 0;
+            end;
+            target = TemporalCellGet(@row, 0);
+            if TemporalAuthorityReadByte(@bytes, @target) != 2 || TemporalReadU32(@bytes, @target + 19) != 0;
+                return 0;
+            end;
+            return @cursor + 4;
+        end;
+        if @op == 17;
+            if @length - @cursor < 12 || !TemporalTypedIndex(@bytes, @length, @cursor, TemporalCellGet(@directory, 3));
+                return 0;
+            end;
+            typeIndex = TemporalReadU32(@bytes, @cursor);
+            row = TemporalTypedTypeRow(@directory, @typeIndex);
+            if TemporalCellGet(@row, 2) == 0 || TemporalCellGet(@row, 3) != 0;
+                return 0;
+            end;
+            return @cursor + 12;
+        end;
+        if @op == 256 || @op == 258;
+            if !TemporalTypedIndex(@bytes, @length, @cursor, @bindings);
+                return 0;
+            end;
+            if @op == 258 && TemporalReadU32(@bytes, @cursor) < @arguments;
+                return 0;
+            end;
+            return @cursor + 4;
+        end;
+        if @op == 96;
+            if !TemporalTypedIndex(@bytes, @length, @cursor, TemporalCellGet(@directory, 2));
+                return 0;
+            end;
+            return @cursor + 4;
+        end;
+        if @op == 269 || @op == 270 || @op == 24 || @op == 29 || @op == 30;
+            if !TemporalTypedIndex(@bytes, @length, @cursor, 2147483648);
+                return 0;
+            end;
+            return @cursor + 4;
+        end;
+        if @op == 261 || @op == 262;
+            if !TemporalTypedIndex(@bytes, @length, @cursor, @codeCount);
+                return 0;
+            end;
+            cursor = @cursor + 4;
+            if @op == 262;
+                if @length - @cursor < 4;
+                    return 0;
+                end;
+                target = TemporalReadU32(@bytes, @cursor);
+                if @target != 4294967295 && @target >= @pc;
+                    return 0;
+                end;
+                cursor = @cursor + 4;
+            end;
+            return @cursor;
+        end;
+        if @op == 11;
+            if @length - @cursor < 8 || !TemporalTypedIndex(@bytes, @length, @cursor, @codeCount);
+                return 0;
+            end;
+            count = TemporalReadU32(@bytes, @cursor + 4);
+            cursor = @cursor + 8;
+            if @count > 4096 || @count * 12 > @length - @cursor;
+                return 0;
+            end;
+            while @i < @count;
+                if !TemporalTypedIndex(@bytes, @length, @cursor + 8, @codeCount);
+                    return 0;
+                end;
+                cursor = @cursor + 12;
+                ++i;
+            end;
+            return @cursor;
+        end;
+        if @op == 2;
+            if @length - @cursor < 4;
+                return 0;
+            end;
+            count = TemporalReadU32(@bytes, @cursor);
+            cursor = @cursor + 4;
+            if @count == 4294967295;
+                count = 0;
+            end;
+            if @count > 4096 || @count + 2 > @length - @cursor;
+                return 0;
+            end;
+            while @i < @count;
+                primitive = TemporalAuthorityReadByte(@bytes, @cursor + @i);
+                if @primitive == 0 || @primitive > 11;
+                    return 0;
+                end;
+                ++i;
+            end;
+            cursor = @cursor + @count;
+            if TemporalAuthorityReadByte(@bytes, @cursor) > 11 || TemporalAuthorityReadByte(@bytes, @cursor + 1) > 1;
+                return 0;
+            end;
+            return @cursor + 2;
+        end;
+        return @cursor;
+    }
+
+    // Each function row: arguments, binding count, result type, first
+    // binding offset, instruction count, first instruction offset,
+    // lexical owner table offset, next function offset.
+    func TemporalTypedFunctionRow(t_uint64 functions,t_uint64 index) -> t_uint64 => TemporalCellAddress(@functions, 3 + @index * 8);
+
+    func TemporalTypedReadFunction(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 directory,t_uint64 fn,t_uint64 row,t_uint64 budget) -> t_uint64
+    {
+        return TemporalTypedReadFunctionCore(@bytes, @length, @cursor, @directory, @fn, @row, @budget, 0);
+    }
+
+    // This execution profile's invocation ABI admits ordinary scalars
+    // and a single contextual layer over a scalar. Recursive types are
+    // still valid local storage types, not general callable signatures.
+    // The row is from a validated exact domain type directory.
+    func TemporalTypedMediumInvocationType(t_uint64 row,t_uint64 allowVoid) -> t_uint64
+    {
+        t_uint64 depth = TemporalCellGet(@row, 3);
+        if @depth == 1 && TemporalCellGet(@row, 1) == 23;
+            return TemporalCellGet(@row, 2) != 0 && TemporalCellGet(@row, 2) <= 11;
+        end;
+        if @depth > 1 || TemporalCellGet(@row, 1) != @depth + 6;
+            return 0;
+        end;
+        return TemporalCellGet(@row, 2) != 0 || (@allowVoid != 0 && @depth == 0);
+    }
+
+    func TemporalTypedReadFunctionCore(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 directory,t_uint64 fn,t_uint64 row,t_uint64 budget,t_uint64 profile) -> t_uint64
+    {
+        local
+        {
+            t_uint64 arguments 0 t_uint64 bindings 0 t_uint64 resultIndex 0 t_uint64 i 0
+            t_uint64 typeIndex 0 t_uint64 typeRow 0 t_uint64 codeCount 0 t_uint64 owner 0
+            t_uint64 count 0 t_uint64 prior 0 t_uint64 depth 0 t_uint64 j 0
+            t_uint64 bindingOffset 0 t_uint64 codeOffset 0 t_uint64 lexicalOffset 0
+            t_uint64 previousPath 0 t_uint64 previousDepth 0 t_uint64 pathStart 0
+        }
+        if @cursor > @length || @length - @cursor < 12 || @profile > 3;
+            return 0;
+        end;
+        arguments = TemporalReadU32(@bytes, @cursor);
+        bindings = TemporalReadU32(@bytes, @cursor + 4);
+        resultIndex = TemporalReadU32(@bytes, @cursor + 8);
+        cursor = @cursor + 12;
+        if @bindings > 4096 || @arguments > @bindings || @resultIndex >= TemporalCellGet(@directory, 3);
+            return 0;
+        end;
+        // Profile 2 matches the current native dispatcher; profile 3 is
+        // conventional module structural projection, not invocation admission.
+        typeRow = TemporalTypedTypeRow(@directory, @resultIndex);
+        if @profile == 2 && !TemporalTypedMediumInvocationType(@typeRow, 1);
+            return 0;
+        end;
+        if @fn == TemporalCellGet(@directory, 1);
+            if @arguments != 0 || TemporalCellGet(TemporalTypedTypeRow(@directory, @resultIndex), 3) != 0 || TemporalCellGet(@typeRow, 2) == 256;
+                return 0;
+            end;
+        end;
+        if @bindings * 4 + 4 > @length - @cursor;
+            return 0;
+        end;
+        bindingOffset = @cursor;
+        while @i < @bindings;
+            typeIndex = TemporalReadU32(@bytes, @cursor);
+            if @typeIndex >= TemporalCellGet(@directory, 3);
+                return 0;
+            end;
+            typeRow = TemporalTypedTypeRow(@directory, @typeIndex);
+            if TemporalCellGet(@typeRow, 2) == 0;
+                return 0;
+            end;
+            if @profile == 2;
+                if @i < @arguments;
+                    if !TemporalTypedMediumInvocationType(@typeRow, 0);
+                        return 0;
+                    end;
+                else;
+                    if TemporalCellGet(@typeRow, 1) != TemporalCellGet(@typeRow, 3) + 6;
+                        if TemporalCellGet(@typeRow, 1) != TemporalCellGet(@typeRow, 3) + 22 || TemporalAuthorityReadByte(@bytes, TemporalCellGet(@typeRow, 0) + TemporalCellGet(@typeRow, 3) - 1) != 2;
+                            return 0;
+                        end;
+                    end;
+                end;
+            end;
+            cursor = @cursor + 4;
+            ++i;
+        end;
+        codeCount = TemporalReadU32(@bytes, @cursor);
+        cursor = @cursor + 4;
+        if @codeCount == 0 || @codeCount > @budget || @codeCount > @length - @cursor;
+            return 0;
+        end;
+        codeOffset = @cursor;
+        i = 0;
+        while @i < @codeCount;
+            if @profile < 2;
+                typeIndex = TemporalTypedIdentity(@bytes, @length, @cursor, TemporalCellGet(@directory, 0));
+                if @typeIndex >= 515 && @typeIndex <= 523;
+                    return 0;
+                end;
+            end;
+            if @profile == 3;
+                cursor = TemporalTypedModuleInstructionEnd(@bytes, @length, @cursor, @directory, @bindings, @arguments, @codeCount, @i);
+            else;
+                cursor = TemporalTypedInstructionEnd(@bytes, @length, @cursor, @directory, @bindings, @arguments, @codeCount, @i);
+            end;
+            if @cursor == 0;
+                return 0;
+            end;
+            ++i;
+        end;
+        lexicalOffset = @cursor;
+        if @bindings * 4 + 4 > @length - @cursor;
+            return 0;
+        end;
+        i = 0;
+        while @i < @bindings;
+            owner = TemporalReadU32(@bytes, @cursor);
+            if @owner != 4294967295;
+                if @owner == 0 || @owner >= @codeCount || @i < @arguments;
+                    return 0;
+                end;
+            end;
+            cursor = @cursor + 4;
+            ++i;
+        end;
+        count = TemporalReadU32(@bytes, @cursor);
+        cursor = @cursor + 4;
+        if @count > @codeCount || @count * 4 > @length - @cursor;
+            return 0;
+        end;
+        i = 0;
+        while @i < @count;
+            owner = TemporalReadU32(@bytes, @cursor);
+            if @owner <= @prior || @owner >= @codeCount;
+                return 0;
+            end;
+            prior = @owner;
+            cursor = @cursor + 4;
+            ++i;
+        end;
+        i = 0;
+        while @i < @codeCount;
+            if @cursor >= @length;
+                return 0;
+            end;
+            depth = TemporalAuthorityReadByte(@bytes, @cursor);
+            ++cursor;
+            pathStart = @cursor;
+            if @depth >= 128 || (@i == 0 && @depth != 0) || @depth * 4 > @length - @cursor;
+                return 0;
+            end;
+            prior = 0;
+            j = 0;
+            while @j < @depth;
+                owner = TemporalReadU32(@bytes, @cursor);
+                if @owner <= @prior || @owner > @i || (@owner == @i && @j + 1 != @depth);
+                    return 0;
+                end;
+                if @profile == 3 && @owner != @i;
+                    if @j >= @previousDepth || TemporalReadU32(@bytes, @previousPath + @j * 4) != @owner;
+                        return 0;
+                    end;
+                end;
+                prior = @owner;
+                cursor = @cursor + 4;
+                ++j;
+            end;
+            previousPath = @pathStart;
+            previousDepth = @depth;
+            ++i;
+        end;
+        call TemporalCellSet(@row, 0, @arguments);
+        call TemporalCellSet(@row, 1, @bindings);
+        call TemporalCellSet(@row, 2, @resultIndex);
+        call TemporalCellSet(@row, 3, @bindingOffset);
+        call TemporalCellSet(@row, 4, @codeCount);
+        call TemporalCellSet(@row, 5, @codeOffset);
+        call TemporalCellSet(@row, 6, @lexicalOffset);
+        call TemporalCellSet(@row, 7, @cursor);
+        return @cursor;
+    }
+
+    // Closed scalar/contextual bootstrap: no imports, exports or topology.
+    // The independently selected registry binding is a trusted immutable
+    // buffer; the artifact cannot choose its own link interpretation.
+    // Output header: function count, total instruction count, binding offset.
+    func TemporalTypedReadFunctions(t_uint64 bytes,t_uint64 length,t_uint64 directory,t_uint64 directoryExtent,t_uint64 functions,t_uint64 extent,t_uint64 trustedBinding,t_uint64 bindingSize) -> t_uint64
+    {
+        local
+        {
+            t_uint64 count 0 t_uint64 cursor 0 t_uint64 i 0 t_uint64 row 0
+            t_uint64 budget 100000 t_uint64 size 0
+        }
+        if !TemporalTypedReadPrefix(@bytes, @length, @directory, @directoryExtent);
+            return 0;
+        end;
+        count = TemporalCellGet(@directory, 2);
+        if @extent < 3 + @count * 8 || @bindingSize == 0 || @bindingSize > 16777216;
+            return 0;
+        end;
+        call TemporalCellSet(@functions, 0, 0);
+        cursor = TemporalCellGet(@directory, 4);
+        while @i < @count;
+            row = TemporalTypedFunctionRow(@functions, @i);
+            cursor = TemporalTypedReadFunction(@bytes, @length, @cursor, @directory, @i, @row, @budget);
+            if @cursor == 0;
+                return 0;
+            end;
+            budget = @budget - TemporalCellGet(@row, 4);
+            ++i;
+        end;
+        if @length - @cursor < 16;
+            return 0;
+        end;
+        if TemporalReadU32(@bytes, @cursor) != 0 || TemporalReadU32(@bytes, @cursor + 4) != 0 || TemporalReadU32(@bytes, @cursor + 8) != 0;
+            return 0;
+        end;
+        size = TemporalReadU32(@bytes, @cursor + 12);
+        cursor = @cursor + 16;
+        if @size != @bindingSize || @size != @length - @cursor;
+            return 0;
+        end;
+        i = 0;
+        while @i < @size;
+            if TemporalAuthorityReadByte(@bytes, @cursor + @i) != TemporalAuthorityReadByte(@trustedBinding, @i);
+                return 0;
+            end;
+            ++i;
+        end;
+        call TemporalCellSet(@functions, 1, 100000 - @budget);
+        call TemporalCellSet(@functions, 2, @cursor);
+        call TemporalCellSet(@functions, 0, @count);
+        return 1;
+    }
+}

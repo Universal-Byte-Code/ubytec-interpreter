@@ -46,47 +46,47 @@ public class EffectRegisterTests
     public void IndirectCallsMutateCallerAndClobberVolatileCopies(int profile) => Calls(profile,true);
     private static void Calls(int profile,bool indirect)
     {
-        string call=indirect?"fnaddr Touch\ncalli 2 t_uint64":"call Touch";
+        string call=indirect?"fnaddr Touch;\ncalli 2 t_uint64;":"call Touch;";
         string source="""
             module (name:"effect_calls",version:"0.1",author:"Ubytec") {
             func Touch(t_uint64 pointer,t_uint64 next) -> t_uint64 {
-            load @pointer
-            load @next
-            store t_uint64
-            push 1
-            push 2
-            push 3
-            push 4
-            push 5
-            push 6
-            tworot
-            pop
-            pop
-            pop
-            pop
-            pop
-            pop
-            push 123
-            return
+            load pointer;
+            load next;
+            store t_uint64;
+            push 1;
+            push 2;
+            push 3;
+            push 4;
+            push 5;
+            push 6;
+            tworot;
+            pop;
+            pop;
+            pop;
+            pop;
+            pop;
+            pop;
+            push 123;
+            return;
             }
             func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
             local { t_uint64 i 0 t_uint64 sum 0 t_uint64 a 7 t_uint64 b 9 }
-            while @i < 3
-            load @pointer
-            load @value
-            inc
+            while @i < 3;
+            load pointer;
+            load value;
+            inc;
             """+"\n"+call+"\n"+"""
-            load @sum
-            add
-            store @sum
-            load @i
-            inc
-            store @i
-            end
-            load @value
-            load @sum
-            add
-            return
+            load sum;
+            add;
+            store sum;
+            load i;
+            inc;
+            store i;
+            end;
+            load value;
+            load sum;
+            add;
+            return;
             }
             }
             """;
@@ -105,18 +105,18 @@ public class EffectRegisterTests
             module (name:"effect_partial",version:"0.1",author:"Ubytec") {
             func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
             local { t_uint64 i 0 t_uint64 sum 0 t_uint64 a 7 t_uint64 b 9 }
-            while @i < 3
-            load @value
-            pop
-            load @pointer
-            push {{inserted}}
-            store {{type}}
-            load @i
-            inc
-            store @i
-            end
-            load @value
-            return
+            while @i < 3;
+            load value;
+            pop;
+            load pointer;
+            push {{inserted}};
+            store {{type}};
+            load i;
+            inc;
+            store i;
+            end;
+            load value;
+            return;
             }
             }
             """;
@@ -132,34 +132,34 @@ public class EffectRegisterTests
             module (name:"effect_flow",version:"0.1",author:"Ubytec") {
             func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
             local { t_uint64 i 0 t_uint64 sum 0 t_uint64 a 7 t_uint64 b 9 }
-            loop
-            load @pointer
-            load @value
-            inc
-            store t_uint64
-            load @i
-            inc
-            store @i
-            if @i == 2
-            continue
-            end
-            if @value == 45
-            break
-            end
-            if @value == 43
-            load @sum
-            load @value
-            add
-            store @sum
-            else
-            push 99
-            store @sum
-            end
-            end
-            load @value
-            load @sum
-            add
-            return
+            loop;
+            load pointer;
+            load value;
+            inc;
+            store t_uint64;
+            load i;
+            inc;
+            store i;
+            if @i == 2;
+            continue;
+            end;
+            if @value == 45;
+            break;
+            end;
+            if @value == 43;
+            load sum;
+            load value;
+            add;
+            store sum;
+            else;
+            push 99;
+            store sum;
+            end;
+            end;
+            load value;
+            load sum;
+            add;
+            return;
             }
             }
             """;
@@ -173,16 +173,16 @@ public class EffectRegisterTests
             module (name:"effect_default",version:"0.1",author:"Ubytec") {
             func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
             local { t_uint64 i 0 }
-            while @i < 1
-            load @pointer
-            load @value
-            store t_uint64
-            load @i
-            inc
-            store @i
-            end
-            load @value
-            return
+            while @i < 1;
+            load pointer;
+            load value;
+            store t_uint64;
+            load i;
+            inc;
+            store i;
+            end;
+            load value;
+            return;
             }
             }
             """;

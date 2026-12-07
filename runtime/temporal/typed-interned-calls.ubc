@@ -1,0 +1,550 @@
+module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
+{
+    // Closed temporal ABI: ordinary scalar, one contextual scalar loan,
+    // or a direct common scalar identity with no contextual loan row.
+    func TemporalTypedInternedCallType(t_uint64 pool,t_uint64 key,t_uint64 allowVoid) -> t_uint64
+    {
+        if !TemporalTypedInternValid(@pool, @key);
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedInternRow(@pool, @key);
+        if TemporalCellGet(@row, 0) == 0;
+            return @allowVoid != 0 || TemporalCellGet(@row, 5) != 0;
+        end;
+        if TemporalCellGet(@row, 0) == 2;
+            return TemporalCellGet(@row, 4) == 1 && TemporalCellGet(@row, 5) != 0 && TemporalCellGet(@row, 6) == 0;
+        end;
+        return TemporalCellGet(@row, 0) == 1 && TemporalCellGet(@row, 4) == 1 && TemporalCellGet(@row, 5) != 0;
+    }
+
+    // Only the conventional resident path admits recursive contextual
+    // signatures. Walk the entire chain so no common-domain suffix is
+    // accidentally accepted as a contextual loan.
+    func TemporalTypedResidentCallType(t_uint64 run,t_uint64 pool,t_uint64 key,t_uint64 allowVoid) -> t_uint64
+    {
+        if TemporalCellGet(@run, 0) != 2;
+            return TemporalTypedInternedCallType(@pool, @key, @allowVoid);
+        end;
+        if !TemporalTypedInternValid(@pool, @key);
+            return 0;
+        end;
+        while @key != 0;
+            t_uint64 row = TemporalTypedInternRow(@pool, @key);
+            t_uint64 tag = TemporalCellGet(@row, 0);
+            if @tag == 0;
+                return TemporalCellGet(@row, 5) != 0 || @allowVoid != 0;
+            end;
+            if @tag == 3;
+                return TemporalTypedInternArrayShape(@pool, @key) != 0;
+            end;
+            if @tag != 1 || TemporalCellGet(@row, 5) == 0;
+                return 0;
+            end;
+            key = TemporalCellGet(@row, 3);
+            allowVoid = 0;
+        end;
+        return 0;
+    }
+
+    // Consume arguments from the admitted CALL site and actual parent
+    // stack. No caller-supplied target, type IDs or authority masks.
+    // Preflight all operands and capacities before allocating a child.
+    // Unexpected provisional failure retires child storage/loans but
+    // never rewinds identity counters or changes the parent PC/height.
+    func TemporalTypedInternedDispatchCall(t_uint64 run,t_uint64 context) -> t_uint64
+    {
+        if TemporalTypedInternedDispatchCallStatus(@run, @context) != 1;
+            return 0;
+        end;
+        return TemporalCellGet(TemporalTypedActivationTop(TemporalTypedMediumContextStorage(@run, @context, 0)), 0);
+    }
+
+    // 0 structural failure, 1 committed, 2 admitted resource limit,
+    // 6 explicitly denied capability. Identity is read only on success.
+    func TemporalTypedInternedDispatchCallStatus(t_uint64 run,t_uint64 context) -> t_uint64
+    {
+        return TemporalTypedInternedDispatchCallLayout(@run, @context, 0, 0, 0);
+    }
+
+    // Only the experimental medium path may use these entry points.
+    // Arena and geometry are disjoint trusted host regions, tied to the
+    // prepared context for its entire lifetime. No guest chooses bounds.
+    func TemporalTypedInternedCompactBound(t_uint64 run,t_uint64 compact,t_uint64 compactExtent,t_uint64 geometry,t_uint64 geometryExtent) -> t_uint64
+    {
+        return @run != 0 && TemporalCellGet(@run, 0) == 1 && @compact != 0 && TemporalTypedMediumGeometryBound(TemporalCellGet(@run, 1), 18, @geometry, @geometryExtent) && TemporalTypedFrameArenaValid(@compact, @compactExtent);
+    }
+
+    func TemporalTypedInternedCompactKeys(t_uint64 frames,t_uint64 level,t_uint64 compact,t_uint64 compactExtent,t_uint64 geometry) -> t_uint64
+    {
+        if @level == 0 || @level > TemporalCellGet(@frames, 3) || TemporalCellGet(@compact, 2) != TemporalCellGet(@frames, 3) || TemporalCellGet(@compact, 1) != TemporalCellGet(@frames, 2) || TemporalCellGet(@compact, 5) > TemporalCellGet(@frames, 4);
+            return 0;
+        end;
+        t_uint64 frame = TemporalTypedActivationRow(@frames, @level - 1);
+        t_uint64 fn = TemporalCellGet(@frame, 1);
+        if @fn >= TemporalCellGet(@geometry, 8);
+            return 0;
+        end;
+        t_uint64 proofRow = TemporalTypedMediumGeometryRow(@geometry, @fn);
+        t_uint64 h = TemporalCellGet(@proofRow, 0);
+        t_uint64 d = TemporalCellGet(@proofRow, 2);
+        t_uint64 physicalRow = TemporalTypedFrameArenaRow(@compact, @level - 1);
+        if @h != TemporalCellGet(@physicalRow, 3) || @d != TemporalCellGet(@physicalRow, 4) || TemporalCellGet(@frame, 3) > @h || TemporalTypedFrameCellsSized(@h, @d) != TemporalCellGet(@proofRow, 5);
+            return 0;
+        end;
+        return TemporalTypedFrameArenaResolve(@compact, @compactExtent, @level, TemporalCellGet(@frame, 0), @fn);
+    }
+
+    func TemporalTypedInternedDispatchCallCompact(t_uint64 run,t_uint64 context,t_uint64 compact,t_uint64 compactExtent,t_uint64 geometry,t_uint64 geometryExtent) -> t_uint64
+    {
+        if !TemporalTypedInternedCompactBound(@run, @compact, @compactExtent, @geometry, @geometryExtent);
+            return 0;
+        end;
+        return TemporalTypedInternedDispatchCallLayout(@run, @context, @compact, @compactExtent, @geometry);
+    }
+
+    func TemporalTypedInternedDispatchCallLayout(t_uint64 run,t_uint64 context,t_uint64 compact,t_uint64 compactExtent,t_uint64 geometry) -> t_uint64
+    {
+        local
+        {
+            t_uint64 pool 0 t_uint64 receipt 0 t_uint64 bytes 0 t_uint64 length 0
+            t_uint64 functions 0 t_uint64 sites 0 t_uint64 effects 0
+            t_uint64 frames 0 t_uint64 arena 0 t_uint64 ledger 0 t_uint64 operands 0
+            t_uint64 parent 0 t_uint64 depth 0 t_uint64 caller 0 t_uint64 child 0
+            t_uint64 fn 0 t_uint64 pc 0 t_uint64 offset 0 t_uint64 target 0 t_uint64 callee 0
+            t_uint64 scope 0 t_uint64 height 0 t_uint64 floor 0 t_uint64 first 0
+            t_uint64 arity 0 t_uint64 keys 0 t_uint64 values 0 t_uint64 i 0
+            t_uint64 key 0 t_uint64 bits 0 t_uint64 content 0 t_uint64 mask 0
+            t_uint64 loanCount 0 t_uint64 frame 0 t_uint64 status 0
+            t_uint64 ordinal 0 t_uint64 targetOrdinal 0 t_uint64 moduleRow 0 t_uint64 callKey 0 t_uint64 side 0
+        }
+        pool = TemporalTypedInternedPool(@run);
+        if @pool == 0;
+            return 0;
+        end;
+        receipt = TemporalCellGet(@run, 1);
+        if TemporalCellGet(@run, 0) == 1;
+            bytes = TemporalCellGet(@receipt, 1);
+            length = TemporalCellGet(@receipt, 2);
+            functions = TemporalCellGet(@receipt, 8);
+            sites = TemporalCellGet(@receipt, 9);
+            effects = TemporalCellGet(@receipt, 16);
+        end;
+        frames = TemporalTypedMediumContextStorage(@run, @context, 0);
+        arena = TemporalTypedMediumContextStorage(@run, @context, 1);
+        ledger = TemporalTypedMediumContextStorage(@run, @context, 2);
+        operands = TemporalTypedMediumContextStorage(@run, @context, 3);
+        if @frames == 0 || @arena == 0 || @ledger == 0 || @operands == 0;
+            return 0;
+        end;
+        parent = TemporalTypedActivationTop(@frames);
+        depth = TemporalCellGet(@frames, 3);
+        t_uint64 capacity = TemporalCellGet(@frames, 2);
+        if @parent == 0 || TemporalTypedActivationCells(@capacity) == 0 || @depth > @capacity || TemporalCellGet(@frames, 4) == 0xFFFF_FFFF_FFFF_FFFF;
+            return 0;
+        end;
+        if TemporalCellGet(@run, 0) == 2;
+            ordinal = TemporalTypedResidentFrameModule(@run, @context, @frames, @depth);
+            if @ordinal == 0;
+                return 0;
+            end;
+            moduleRow = TemporalTypedModuleLinkRow(TemporalCellGet(@run, 11), @ordinal - 1);
+            bytes = TemporalCellGet(@moduleRow, 2);
+            length = TemporalCellGet(@moduleRow, 3);
+            functions = TemporalCellGet(@moduleRow, 6);
+            sites = TemporalCellGet(TemporalTypedModuleProofRow(TemporalCellGet(@run, 12), @ordinal - 1), 0);
+        end;
+        caller = TemporalCellGet(@parent, 0);
+        fn = TemporalCellGet(@parent, 1);
+        pc = TemporalCellGet(@parent, 2);
+        if @fn >= TemporalCellGet(@functions, 0) || @pc + 1 >= TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 4);
+            return 0;
+        end;
+        offset = TemporalTypedSite(@functions, @sites, @fn, @pc);
+        if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != 96;
+            return 0;
+        end;
+        target = TemporalReadU32(@bytes, @offset + 1);
+        if @ordinal != 0;
+            callKey = TemporalTypedResidentCallKey(TemporalCellGet(@run, 11), TemporalCellGet(TemporalCellGet(@run, 13), 1), TemporalCellGet(@run, 1), TemporalCellGet(@run, 12), @ordinal - 1, @fn, @pc);
+            if @callKey == 0;
+                return 0;
+            end;
+            --callKey;
+            targetOrdinal = @callKey / 100000 + 1;
+            target = @callKey % 100000;
+            moduleRow = TemporalTypedModuleLinkRow(TemporalCellGet(@run, 11), @targetOrdinal - 1);
+            bytes = TemporalCellGet(@moduleRow, 2);
+            functions = TemporalCellGet(@moduleRow, 6);
+            effects = TemporalCellGet(TemporalTypedModuleProofRow(TemporalCellGet(@run, 12), @targetOrdinal - 1), 2);
+        end;
+        if @target >= TemporalCellGet(@functions, 0) || TemporalCellGet(@effects, 0) != TemporalCellGet(@functions, 0) || TemporalCellGet(@effects, 1) != 0;
+            return 0;
+        end;
+        callee = TemporalTypedFunctionRow(@functions, @target);
+        t_uint64 operandCapacity = 64;
+        t_uint64 scopeCapacity = 127;
+        t_uint64 childHeight = 0;
+        t_uint64 childDepth = 0;
+        if @compact == 0;
+            keys = TemporalTypedOperandKeys(@operands, @depth);
+            values = TemporalTypedOperandBits(@operands, @depth);
+            scope = TemporalTypedOperandScope(@operands, @depth);
+        else;
+            keys = TemporalTypedInternedCompactKeys(@frames, @depth, @compact, @compactExtent, @geometry);
+            if @keys == 0 || @target >= TemporalCellGet(@geometry, 8);
+                return 0;
+            end;
+            t_uint64 parentProof = TemporalTypedMediumGeometryRow(@geometry, @fn);
+            operandCapacity = TemporalCellGet(@parentProof, 0);
+            scopeCapacity = TemporalCellGet(@parentProof, 2);
+            values = TemporalCellAddress(@keys, @operandCapacity + 1);
+            scope = TemporalCellAddress(@values, @operandCapacity + 1);
+            t_uint64 childProof = TemporalTypedMediumGeometryRow(@geometry, @target);
+            childHeight = TemporalCellGet(@childProof, 0);
+            childDepth = TemporalCellGet(@childProof, 2);
+            if TemporalTypedFrameCellsSized(@childHeight, @childDepth) == 0 || TemporalTypedFrameCellsSized(@childHeight, @childDepth) != TemporalCellGet(@childProof, 5);
+                return 0;
+            end;
+        end;
+        if TemporalCellGet(@scope, 0) != @caller;
+            return 0;
+        end;
+        height = TemporalCellGet(@parent, 3);
+        floor = TemporalTypedBlockFloorSized(@scope, @scopeCapacity);
+        arity = TemporalCellGet(@callee, 0);
+        if @height > @operandCapacity || @height < @floor || @arity > @height - @floor;
+            return 0;
+        end;
+        first = @height - @arity;
+        key = TemporalTypedResidentFrameWire(@run, @pool, @targetOrdinal, TemporalCellGet(@callee, 2));
+        if !TemporalTypedResidentCallType(@run, @pool, @key, 1) || (!TemporalTypedFlowVoid(@pool, @key) && @first == @operandCapacity);
+            return 0;
+        end;
+        while @i < @arity;
+            key = TemporalTypedResidentFrameWire(@run, @pool, @targetOrdinal, TemporalReadU32(@bytes, TemporalCellGet(@callee, 3) + @i * 4));
+            if !TemporalTypedResidentCallType(@run, @pool, @key, 0) || TemporalCellGet(@keys, @first + @i + 1) != @key;
+                return 0;
+            end;
+            bits = TemporalCellGet(@values, @first + @i + 1);
+            mask = TemporalTypedEffectGet(@effects, @target, @i) & 3;
+            content = TemporalTypedInternEvaluate(@pool, @key);
+            if TemporalTypedOriginCommonType(@pool, @key);
+                if @mask != 0 || !TemporalTypedInternedCommonResolved(@run, @context, @key, @bits, 0);
+                    return 0;
+                end;
+                ++i;
+                continue;
+            end;
+            if @content != 0;
+                if TemporalCellGet(@run, 0) == 2 && TemporalTypedComponentTagged(@bits);
+                    status = TemporalTypedResidentComponentHandleStatus(@run, @context, @caller, @bits, @content, @mask);
+                else;
+                    status = TemporalTypedAccessAuthorityStatus(@arena, @ledger, @context, @caller, @bits, @content, @mask, @pool);
+                end;
+                if @status != 1;
+                    return @status;
+                end;
+                ++loanCount;
+            else;
+                if @mask != 0;
+                    return 0;
+                end;
+            end;
+            ++i;
+        end;
+        status = TemporalTypedActivationCapacityStatus(@frames, @arena, @ledger, @context, @arity, @loanCount);
+        if @status != 1;
+            return @status;
+        end;
+        child = TemporalCellGet(@frames, 4) + 1;
+        if @compact != 0 && TemporalTypedFrameArenaPreflight(@compact, @compactExtent, @child, @childHeight, @childDepth) != 1;
+            // Host shortage is structural here, never a new guest quota.
+            return 0;
+        end;
+        call TemporalCellSet(@frames, 4, @child);
+        i = 0;
+        while @i < @arity;
+            key = TemporalCellGet(@keys, @first + @i + 1);
+            bits = TemporalCellGet(@values, @first + @i + 1);
+            content = TemporalTypedInternEvaluate(@pool, @key);
+            if @content != 0 && !TemporalTypedOriginCommonType(@pool, @key);
+                mask = TemporalTypedEffectGet(@effects, @target, @i) & 3;
+                if !TemporalTypedInternedLoanEnter(@run, @context, @caller, @child, @bits, @content, @mask);
+                    call TemporalTypedActivationCleanup(@arena, @ledger, 0, @context, @child);
+                    return 0;
+                end;
+            end;
+            if !TemporalTypedInternedAccessCreate(@run, @context, @child, 0, @i, @key, @bits);
+                call TemporalTypedActivationCleanup(@arena, @ledger, 0, @context, @child);
+                return 0;
+            end;
+            ++i;
+        end;
+        if @compact != 0 && TemporalTypedFrameArenaPush(@compact, @compactExtent, @child, @target, @childHeight, @childDepth) != 1;
+            call TemporalTypedActivationCleanup(@arena, @ledger, 0, @context, @child);
+            return 0;
+        end;
+        frame = TemporalTypedActivationRow(@frames, @depth);
+        call TemporalCellSet(@frame, 0, @child);
+        call TemporalCellSet(@frame, 1, @target);
+        call TemporalCellSet(@frame, 2, 0);
+        call TemporalCellSet(@frame, 3, 0);
+        if @compact == 0;
+            call TemporalTypedScopeInit(TemporalTypedOperandScope(@operands, @depth + 1), @child);
+        end;
+        call TemporalCellSet(@parent, 2, @pc + 1);
+        call TemporalCellSet(@parent, 3, @first);
+        if @ordinal != 0;
+            side = TemporalTypedResidentFrameRow(@run, @context, @depth + 1);
+            call TemporalCellSet(@side, 0, @child);
+            call TemporalCellSet(@side, 1, @targetOrdinal);
+        end;
+        call TemporalCellSet(@frames, 3, @depth + 1);
+        return 1;
+    }
+
+    // Exact RETURN. Status 1 resumes a parent, 2 finishes the root,
+    // 0 denies. Return row (exact interned key, bits), including a
+    // real interned void ID, is written only on successful completion.
+    // A resumed lexical transition failure invalidates the run.
+    func TemporalTypedInternedDispatchReturn(t_uint64 run,t_uint64 context,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        return TemporalTypedInternedDispatchReturnLayout(@run, @context, @output, @extent, 0, 0, 0);
+    }
+
+    func TemporalTypedInternedDispatchReturnCompact(t_uint64 run,t_uint64 context,t_uint64 output,t_uint64 extent,t_uint64 compact,t_uint64 compactExtent,t_uint64 geometry,t_uint64 geometryExtent) -> t_uint64
+    {
+        if !TemporalTypedInternedCompactBound(@run, @compact, @compactExtent, @geometry, @geometryExtent);
+            return 0;
+        end;
+        return TemporalTypedInternedDispatchReturnLayout(@run, @context, @output, @extent, @compact, @compactExtent, @geometry);
+    }
+
+    func TemporalTypedInternedDispatchReturnLayout(t_uint64 run,t_uint64 context,t_uint64 output,t_uint64 extent,t_uint64 compact,t_uint64 compactExtent,t_uint64 geometry) -> t_uint64
+    {
+        local
+        {
+            t_uint64 pool 0 t_uint64 receipt 0 t_uint64 bytes 0 t_uint64 functions 0 t_uint64 sites 0
+            t_uint64 frames 0 t_uint64 arena 0 t_uint64 ledger 0 t_uint64 operands 0
+            t_uint64 frame 0 t_uint64 depth 0 t_uint64 child 0 t_uint64 fn 0 t_uint64 pc 0
+            t_uint64 offset 0 t_uint64 key 0 t_uint64 bits 0 t_uint64 height 0
+            t_uint64 content 0 t_uint64 parent 0 t_uint64 caller 0 t_uint64 parentFn 0
+            t_uint64 parentPc 0 t_uint64 parentHeight 0 t_uint64 primitive 0 t_uint64 i 0
+            t_uint64 ordinal 0 t_uint64 parentOrdinal 0 t_uint64 moduleRow 0
+            t_uint64 length 0 t_uint64 callKey 0 t_uint64 side 0
+        }
+        pool = TemporalTypedInternedPool(@run);
+        if @pool == 0 || @output == 0 || @extent < 2;
+            return 0;
+        end;
+        receipt = TemporalCellGet(@run, 1);
+        if TemporalCellGet(@run, 0) == 1;
+            bytes = TemporalCellGet(@receipt, 1);
+            length = TemporalCellGet(@receipt, 2);
+            functions = TemporalCellGet(@receipt, 8);
+            sites = TemporalCellGet(@receipt, 9);
+        end;
+        frames = TemporalTypedMediumContextStorage(@run, @context, 0);
+        arena = TemporalTypedMediumContextStorage(@run, @context, 1);
+        ledger = TemporalTypedMediumContextStorage(@run, @context, 2);
+        operands = TemporalTypedMediumContextStorage(@run, @context, 3);
+        if @frames == 0 || @arena == 0 || @ledger == 0 || @operands == 0;
+            return 0;
+        end;
+        frame = TemporalTypedActivationTop(@frames);
+        if @frame == 0;
+            return 0;
+        end;
+        depth = TemporalCellGet(@frames, 3);
+        if TemporalCellGet(@run, 0) == 2;
+            ordinal = TemporalTypedResidentFrameModule(@run, @context, @frames, @depth);
+            if @ordinal == 0;
+                return 0;
+            end;
+            moduleRow = TemporalTypedModuleLinkRow(TemporalCellGet(@run, 11), @ordinal - 1);
+            bytes = TemporalCellGet(@moduleRow, 2);
+            length = TemporalCellGet(@moduleRow, 3);
+            functions = TemporalCellGet(@moduleRow, 6);
+            sites = TemporalCellGet(TemporalTypedModuleProofRow(TemporalCellGet(@run, 12), @ordinal - 1), 0);
+        end;
+        child = TemporalCellGet(@frame, 0);
+        fn = TemporalCellGet(@frame, 1);
+        pc = TemporalCellGet(@frame, 2);
+        if @fn >= TemporalCellGet(@functions, 0);
+            return 0;
+        end;
+        t_uint64 childKeys = 0;
+        t_uint64 childValues = 0;
+        t_uint64 childScope = 0;
+        t_uint64 parentKeys = 0;
+        t_uint64 parentValues = 0;
+        t_uint64 parentScope = 0;
+        t_uint64 parentCapacity = 64;
+        t_uint64 parentScopeCapacity = 127;
+        if @compact == 0;
+            childKeys = TemporalTypedOperandKeys(@operands, @depth);
+            childValues = TemporalTypedOperandBits(@operands, @depth);
+            childScope = TemporalTypedOperandScope(@operands, @depth);
+        else;
+            childKeys = TemporalTypedInternedCompactKeys(@frames, @depth, @compact, @compactExtent, @geometry);
+            if @childKeys == 0;
+                return 0;
+            end;
+            t_uint64 childProof = TemporalTypedMediumGeometryRow(@geometry, @fn);
+            t_uint64 h = TemporalCellGet(@childProof, 0);
+            childValues = TemporalCellAddress(@childKeys, @h + 1);
+            childScope = TemporalCellAddress(@childValues, @h + 1);
+            t_uint64 physicalRow = TemporalTypedFrameArenaRow(@compact, @depth - 1);
+            if TemporalCellGet(@physicalRow, 2) + TemporalCellGet(@childProof, 5) != TemporalCellGet(@compact, 3);
+                return 0;
+            end;
+        end;
+        if TemporalCellGet(@childScope, 0) != @child;
+            return 0;
+        end;
+        offset = TemporalTypedSite(@functions, @sites, @fn, @pc);
+        if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != 9;
+            return 0;
+        end;
+        key = TemporalTypedResidentFrameWire(@run, @pool, @ordinal, TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 2));
+        if !TemporalTypedResidentCallType(@run, @pool, @key, 1);
+            return 0;
+        end;
+        height = TemporalCellGet(@frame, 3);
+        if TemporalTypedFlowVoid(@pool, @key);
+            if @height != 0;
+                return 0;
+            end;
+        else;
+            if @height != 1 || TemporalCellGet(@childKeys, 1) != @key;
+                return 0;
+            end;
+            bits = TemporalCellGet(@childValues, 1);
+        end;
+        if @depth > 1;
+            parent = TemporalTypedActivationRow(@frames, @depth - 2);
+            caller = TemporalCellGet(@parent, 0);
+            parentFn = TemporalCellGet(@parent, 1);
+            parentPc = TemporalCellGet(@parent, 2);
+            parentHeight = TemporalCellGet(@parent, 3);
+            if @ordinal != 0;
+                parentOrdinal = TemporalTypedResidentFrameModule(@run, @context, @frames, @depth - 1);
+                if @parentOrdinal == 0;
+                    return 0;
+                end;
+                moduleRow = TemporalTypedModuleLinkRow(TemporalCellGet(@run, 11), @parentOrdinal - 1);
+                bytes = TemporalCellGet(@moduleRow, 2);
+                length = TemporalCellGet(@moduleRow, 3);
+                functions = TemporalCellGet(@moduleRow, 6);
+                sites = TemporalCellGet(TemporalTypedModuleProofRow(TemporalCellGet(@run, 12), @parentOrdinal - 1), 0);
+            end;
+            if @compact == 0;
+                parentKeys = TemporalTypedOperandKeys(@operands, @depth - 1);
+                parentValues = TemporalTypedOperandBits(@operands, @depth - 1);
+                parentScope = TemporalTypedOperandScope(@operands, @depth - 1);
+            else;
+                parentKeys = TemporalTypedInternedCompactKeys(@frames, @depth - 1, @compact, @compactExtent, @geometry);
+                if @parentKeys == 0;
+                    return 0;
+                end;
+                t_uint64 parentProof = TemporalTypedMediumGeometryRow(@geometry, @parentFn);
+                parentCapacity = TemporalCellGet(@parentProof, 0);
+                parentScopeCapacity = TemporalCellGet(@parentProof, 2);
+                parentValues = TemporalCellAddress(@parentKeys, @parentCapacity + 1);
+                parentScope = TemporalCellAddress(@parentValues, @parentCapacity + 1);
+            end;
+            if @parentPc == 0 || @parentFn >= TemporalCellGet(@functions, 0) || @parentPc >= TemporalCellGet(TemporalTypedFunctionRow(@functions, @parentFn), 4) || @parentHeight > @parentCapacity || (!TemporalTypedFlowVoid(@pool, @key) && @parentHeight == @parentCapacity);
+                return 0;
+            end;
+            offset = TemporalTypedSite(@functions, @sites, @parentFn, @parentPc - 1);
+            if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != 96 || TemporalCellGet(@parentScope, 0) != @caller;
+                return 0;
+            end;
+            if @ordinal == 0;
+                if TemporalReadU32(@bytes, @offset + 1) != @fn;
+                    return 0;
+                end;
+            else;
+                callKey = TemporalTypedResidentCallKey(TemporalCellGet(@run, 11), TemporalCellGet(TemporalCellGet(@run, 13), 1), TemporalCellGet(@run, 1), TemporalCellGet(@run, 12), @parentOrdinal - 1, @parentFn, @parentPc - 1);
+                if @callKey != 1 + (@ordinal - 1) * 100000 + @fn;
+                    return 0;
+                end;
+            end;
+        end;
+        content = TemporalTypedInternEvaluate(@pool, @key);
+        if TemporalTypedOriginCommonType(@pool, @key);
+            if @parent == 0 || !TemporalTypedInternedCommonResolved(@run, @context, @key, @bits, 0);
+                return 0;
+            end;
+            content = 0;
+        end;
+        if @content != 0;
+            if TemporalCellGet(@run, 0) == 2 && TemporalTypedComponentTagged(@bits);
+                if @parent == 0 || TemporalTypedResidentComponentHandleStatus(@run, @context, @caller, @bits, @content, 0) != 1;
+                    return 0;
+                end;
+                // A returned path must descend from an incoming loan,
+                // never an individual owned by the returning activation.
+                t_uint64 returnedComponent = TemporalTypedComponentRow(TemporalTypedResidentComponentTable(@run, @context), @bits);
+                if @returnedComponent == 0;
+                    return 0;
+                end;
+                if TemporalTypedResidentComponentLoanSelect(@run, @context, @child, @bits, @content, 0) == 0 && TemporalTypedLoanSelectCore(@arena, @ledger, @context, @child, TemporalCellGet(@returnedComponent, 0), TemporalCellGet(@returnedComponent, 1), 0, @pool) == 0;
+                    return 0;
+                end;
+            else;
+                if @parent == 0 || TemporalTypedLoanSelectCore(@arena, @ledger, @context, @child, @bits, @content, 0, @pool) == 0 || TemporalTypedInternedAccessRow(@run, @context, @caller, @bits, @content, 0) == 0;
+                    return 0;
+                end;
+            end;
+        else;
+            if TemporalTypedInternArrayShape(@pool, @key) != 0 && !TemporalTypedInternedContentValid(@run, @context, @child, @key, @bits);
+                return 0;
+            end;
+            primitive = TemporalTypedInternedStoragePrimitive(@pool, @key);
+            if @primitive != 0;
+                bits = TemporalTypedCanonical(@primitive, @bits);
+            end;
+        end;
+        call TemporalTypedActivationCleanup(@arena, @ledger, 0, @context, @child);
+        if @compact == 0;
+            call TemporalTypedScopeInit(@childScope, 0);
+        else;
+            if !TemporalTypedFrameArenaPop(@compact, @compactExtent, @child, @fn);
+                call TemporalCellSet(@run, 0, 0);
+                call TemporalCellSet(@receipt, 0, 0);
+                return 0;
+            end;
+        end;
+        while @i < 4;
+            call TemporalCellSet(@frame, @i, 0);
+            ++i;
+        end;
+        if @ordinal != 0;
+            side = TemporalTypedResidentFrameRow(@run, @context, @depth);
+            call TemporalCellSet(@side, 0, 0);
+            call TemporalCellSet(@side, 1, 0);
+        end;
+        call TemporalCellSet(@frames, 3, @depth - 1);
+        if @parent != 0;
+            if !TemporalTypedFlowVoid(@pool, @key);
+                ++parentHeight;
+                call TemporalTypedOperandSet(@parentKeys, @parentValues, @parentHeight, @key, @bits);
+                call TemporalCellSet(@parent, 3, @parentHeight);
+            end;
+            if !TemporalTypedScopeTransitionSized(@bytes, TemporalTypedFunctionRow(@functions, @parentFn), @parentPc - 1, @parentPc, @parentScope, @arena, @context, @caller, @parentScopeCapacity);
+                call TemporalCellSet(@run, 0, 0);
+                if @ordinal == 0;
+                    call TemporalCellSet(@receipt, 0, 0);
+                end;
+                return 0;
+            end;
+        end;
+        call TemporalCellSet(@output, 0, @key);
+        call TemporalCellSet(@output, 1, @bits);
+        if @parent == 0;
+            return 2;
+        end;
+        return 1;
+    }
+}

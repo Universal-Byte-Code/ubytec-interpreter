@@ -5,14 +5,21 @@ using Ubytec.Language.Syntax.Scopes.Contexts;
 
 namespace Ubytec.Language.HighLevel
 {
+    /// <summary>Declaration group for global fields, properties and callables.</summary>
     public readonly struct GlobalContext : IUbytecHighLevelEntity
     {
+        /// <summary>Declared fields.</summary>
         public Field[] Fields { get; }
+        /// <summary>Declared properties.</summary>
         public Property[] Properties { get; }
+        /// <summary>Declared functions.</summary>
         public Func[] Functions { get; }
+        /// <summary>Declared actions.</summary>
         public Action[] Actions { get; }
+        /// <summary>Identifier of the declaration or declaration context; not a dynamic runtime identity.</summary>
         public Guid ID { get; }
 
+        /// <summary>Construct and validate the global context declaration.</summary>
         public GlobalContext(Field[] fields, Property[] properties, Func[] funcs, Action[] actions, Guid id)
         {
             Fields= fields;
@@ -23,6 +30,7 @@ namespace Ubytec.Language.HighLevel
             Validate();
         }
 
+        /// <summary>Validate uniqueness and validity of declared global members.</summary>
         public void Validate()
         {
             var memberNames = new HashSet<string>();
@@ -58,6 +66,7 @@ namespace Ubytec.Language.HighLevel
             }
         }
 
+        /// <summary>Emit the declaration through the legacy NASM compilation path using the supplied scopes.</summary>
         public string Compile(CompilationScopes scopes)
         {
             // Push global scope

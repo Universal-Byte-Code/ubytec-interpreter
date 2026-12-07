@@ -21,6 +21,7 @@ public static class PortableSourceX64Pipeline
     /// verifier boundary. Tail-call lowering, runtime bindings and native ABI projections run only afterward
     /// and are driven by the verified UBCM representation rather than source or AST identity.
     /// </summary>
+    [CLSCompliant(false)]
     public static PortableSourceX64Result Compile(
         string source,
         string? grammarJson = null,
@@ -29,7 +30,14 @@ public static class PortableSourceX64Pipeline
         bool enableHostIO = false,
         bool optimizeTailCalls = false,
         IReadOnlyList<PortableRequestedExport>? requestedExports = null,
-        PortableExecutionProfile executionProfile = PortableExecutionProfile.UnsafeCells)
+        PortableExecutionProfile executionProfile = PortableExecutionProfile.UnsafeCells,
+        bool optimizeScalarRegions = false,
+        bool optimizeScalarFrameRegisters = false,
+        bool optimizeScalarImmediates = false,
+        bool optimizeScalarBranches = false,
+        bool optimizeScalarCoalescing = false,
+        bool optimizeByteReductions = false,
+        bool optimizeAdaptiveByteReductions = false)
     {
         SourceSemanticCompilation frontend = SourceCompiler.CompileSemantic(
             source,
@@ -76,7 +84,7 @@ public static class PortableSourceX64Pipeline
         }
 
         PortableProcessEntrypoint.Verify(moduleBytes);
-        PortableX64Compilation native = PortableProcessX64Backend.Compile(moduleBytes, optimizeTailCalls);
+        PortableX64Compilation native = PortableProcessX64Backend.Compile(moduleBytes, optimizeTailCalls, optimizeScalarRegions, optimizeScalarFrameRegisters, optimizeScalarImmediates, optimizeScalarBranches, optimizeScalarCoalescing, optimizeByteReductions, optimizeAdaptiveByteReductions);
         native = PortableX64RuntimeImports.Attach(moduleBytes, native);
         if (!processImage)
         {

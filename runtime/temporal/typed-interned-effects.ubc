@@ -1,0 +1,406 @@
+module (name:"temporal_typed_interned_effects",version:"0.1",author:"Ubytec")
+{
+    // Private result: opcode, kind, peer, primitive, payload/identity,
+    // minimum clock, dependency 1, dependency 2, commit, exact type ID,
+    // detail count, then 13 detail cells (kernel-specific evidence).
+    // Scheduler must merge dependency clocks and attach any wait event.
+    // 0 structural/unclassified failure, 1 committed, 2 blocking wait (unchanged), 3 invalidated
+    // receive (FIFO consumed, PC unchanged, scheduler must fault).
+    // 4 semantic denial (no effect or PC mutation, scheduler faults only
+    // this context). Infrastructure/structural failures remain status 0.
+    func TemporalTypedInternedEffectCells() -> t_uint64 => 24;
+
+    func TemporalTypedInternedCommitEffect(t_uint64 run,t_uint64 context,t_uint64 scalarQueue,t_uint64 clock,t_uint64 commit,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        return TemporalTypedInternedCommitEffectBudget(@run, @context, @scalarQueue, @clock, @commit, @output, @extent, 0);
+    }
+
+    // A positive messageBudget is shared by the two transports. Zero
+    // preserves the original independent physical-capacity contract.
+    func TemporalTypedInternedCommitEffectBudget(t_uint64 run,t_uint64 context,t_uint64 scalarQueue,t_uint64 clock,t_uint64 commit,t_uint64 output,t_uint64 extent,t_uint64 messageBudget) -> t_uint64
+    {
+        local
+        {
+            t_uint64 pool 0 t_uint64 receipt 0 t_uint64 bytes 0 t_uint64 length 0
+            t_uint64 types 0 t_uint64 functions 0 t_uint64 sites 0 t_uint64 table 0
+            t_uint64 dynamic 0 t_uint64 pipes 0 t_uint64 relations 0 t_uint64 relationCount 0
+            t_uint64 frames 0 t_uint64 arena 0 t_uint64 operands 0 t_uint64 frame 0
+            t_uint64 depth 0 t_uint64 activation 0 t_uint64 fn 0 t_uint64 row 0 t_uint64 pc 0
+            t_uint64 offset 0 t_uint64 op 0 t_uint64 height 0 t_uint64 scope 0 t_uint64 floor 0
+            t_uint64 keys 0 t_uint64 values 0 t_uint64 key 0 t_uint64 content 0
+            t_uint64 typeRow 0 t_uint64 primitive 0 t_uint64 lo 0 t_uint64 hi 0
+            t_uint64 slot 0 t_uint64 peer 0 t_uint64 identity 0 t_uint64 operand 0 t_uint64 expected 0
+            t_uint64 operation 0 t_uint64 arity 0 t_uint64 i 0 t_uint64 status 1 t_uint64 kind 0
+            t_uint64 bits 0 t_uint64 merged 0 t_uint64 dependency 0 t_uint64 retirement 0
+            t_uint64 detail 0 t_uint64 detailCount 0 t_uint64 boolKey 0 t_uint64 position 0
+        }
+        pool = TemporalTypedInternedPool(@run);
+        if @pool == 0 || @output == 0 || @extent < TemporalTypedInternedEffectCells() || @clock == 0xFFFF_FFFF_FFFF_FFFF || @commit == 0;
+            return 0;
+        end;
+        receipt = TemporalCellGet(@run, 1);
+        bytes = TemporalCellGet(@receipt, 1);
+        length = TemporalCellGet(@receipt, 2);
+        types = TemporalCellGet(@receipt, 7);
+        functions = TemporalCellGet(@receipt, 8);
+        sites = TemporalCellGet(@receipt, 9);
+        relations = TemporalCellGet(@receipt, 11);
+        table = TemporalCellGet(@receipt, 12);
+        dynamic = TemporalCellGet(@receipt, 13);
+        pipes = TemporalCellGet(@receipt, 14);
+        relationCount = TemporalCellGet(@receipt, 17);
+        frames = TemporalTypedMediumContextStorage(@run, @context, 0);
+        arena = TemporalTypedMediumContextStorage(@run, @context, 1);
+        operands = TemporalTypedMediumContextStorage(@run, @context, 3);
+        if @frames == 0 || @arena == 0 || @operands == 0;
+            return 0;
+        end;
+        frame = TemporalTypedActivationTop(@frames);
+        if @frame == 0;
+            return 0;
+        end;
+        depth = TemporalCellGet(@frames, 3);
+        activation = TemporalCellGet(@frame, 0);
+        fn = TemporalCellGet(@frame, 1);
+        if @fn >= TemporalCellGet(@functions, 0);
+            return 0;
+        end;
+        row = TemporalTypedFunctionRow(@functions, @fn);
+        pc = TemporalCellGet(@frame, 2);
+        height = TemporalCellGet(@frame, 3);
+        if @height > 64 || @pc >= TemporalCellGet(@row, 4) || @pc + 1 >= TemporalCellGet(@row, 4);
+            return 0;
+        end;
+        scope = TemporalTypedOperandScope(@operands, @depth);
+        keys = TemporalTypedOperandKeys(@operands, @depth);
+        values = TemporalTypedOperandBits(@operands, @depth);
+        if TemporalCellGet(@scope, 0) != @activation;
+            return 0;
+        end;
+        floor = TemporalTypedBlockFloor(@scope);
+        if @height < @floor;
+            return 0;
+        end;
+        offset = TemporalTypedSite(@functions, @sites, @fn, @pc);
+        if @offset == 0 || @offset >= @length;
+            return 0;
+        end;
+        op = TemporalTypedIdentity(@bytes, @length, @offset, 20);
+        detail = TemporalCellAddress(@output, 11);
+        merged = @clock + 1;
+        t_uint64 scalarLimit = 1_000_000;
+        t_uint64 designationLimit = 1_000_000;
+        if @messageBudget != 0 && (@op == 512 || @op == 520);
+            if @messageBudget > 1_000_000 || @scalarQueue == 0 || TemporalCellGet(@scalarQueue, 0) != 1;
+                return 0;
+            end;
+            t_uint64 scalarCount = TemporalCellGet(@scalarQueue, 3);
+            t_uint64 scalarCapacity = TemporalCellGet(@scalarQueue, 2);
+            if TemporalTypedPipeCells(@scalarCapacity) == 0 || @scalarCount > @scalarCapacity || @scalarCount > @messageBudget;
+                return 0;
+            end;
+            t_uint64 designationCount 0;
+            if @pipes != 0;
+                designationCount = TemporalCellGet(@pipes, 5);
+                t_uint64 designationCapacity = TemporalCellGet(@pipes, 4);
+                if TemporalCellGet(@pipes, 0) != 1 || TemporalTypedDesignationPipeCells(TemporalCellGet(@pipes, 3), @designationCapacity) == 0 || @designationCount > @designationCapacity || @designationCount > @messageBudget - @scalarCount;
+                    return 0;
+                end;
+            end;
+            scalarLimit = @messageBudget - @designationCount;
+            designationLimit = @messageBudget - @scalarCount;
+        end;
+
+        if @op >= 512 && @op <= 514;
+            if @scalarQueue == 0 || TemporalCellGet(@scalarQueue, 1) != TemporalCellGet(@run, 2) || @length - @offset < 8;
+                return 0;
+            end;
+            peer = TemporalReadU32(@bytes, @offset + 3) + 1;
+            primitive = TemporalAuthorityReadByte(@bytes, @offset + 7);
+            key = TemporalTypedInternScalar(@pool, @primitive, 0);
+            if @key == 0 || @primitive == 0;
+                return 0;
+            end;
+            if @op == 512;
+                if @height <= @floor || TemporalCellGet(@keys, @height) != @key;
+                    return 0;
+                end;
+                bits = TemporalTypedCanonical(@primitive, TemporalCellGet(@values, @height));
+                status = TemporalTypedPipeSendStatusBounded(@scalarQueue, @relations, @relationCount, @context, @peer, @primitive, @bits, @merged, @commit, @scalarLimit);
+                if @status == 2;
+                    return 4;
+                end;
+                if @status != 1;
+                    return 0;
+                end;
+                --height;
+                kind = 1;
+            else;
+                if @height == 64 || (@op == 513 && @height == 63);
+                    return 0;
+                end;
+                if @op == 513;
+                    boolKey = TemporalTypedInternScalar(@pool, 1, 0);
+                    if @boolKey == 0;
+                        return 0;
+                    end;
+                end;
+                status = TemporalTypedPipeReceive(@scalarQueue, @relations, @relationCount, @peer, @context, @primitive, @clock, @commit, @detail, 13);
+                if @status == 0 || (@status == 2 && @op == 514);
+                    return @status;
+                end;
+                kind = 3;
+                if @status == 1;
+                    kind = 2;
+                    bits = TemporalCellGet(@detail, 0);
+                    merged = TemporalCellGet(@detail, 1);
+                    dependency = TemporalCellGet(@detail, 2);
+                    detailCount = 3;
+                end;
+                ++height;
+                call TemporalTypedOperandSet(@keys, @values, @height, @key, @bits);
+                if @op == 513;
+                    ++height;
+                    call TemporalTypedOperandSet(@keys, @values, @height, @boolKey, @status == 1);
+                end;
+                status = 1;
+            end;
+        else;
+            if (@op >= 515 && @op <= 518) || @op == 80 || @op == 81 || @op == 257;
+                if @op >= 515 && @op <= 518;
+                    operation = @op - 514;
+                    slot = TemporalReadU32(@bytes, @offset + 3);
+                    primitive = 10;
+                    key = TemporalTypedInternScalar(@pool, 10, 0);
+                    if @key == 0;
+                        return 0;
+                    end;
+                    if @operation == 2 || @operation == 3;
+                        arity = 1;
+                    end;
+                    if @operation == 4;
+                        arity = 2;
+                        boolKey = TemporalTypedInternScalar(@pool, 1, 0);
+                        if @boolKey == 0;
+                            return 0;
+                        end;
+                    end;
+                    if @arity > @height - @floor || (@arity == 0 && @height == 64);
+                        return 0;
+                    end;
+                    while @i < @arity;
+                        if TemporalCellGet(@keys, @height - @i) != @key;
+                            return 0;
+                        end;
+                        ++i;
+                    end;
+                    if @arity != 0;
+                        operand = TemporalCellGet(@values, @height);
+                    end;
+                    if @arity == 2;
+                        expected = TemporalCellGet(@values, @height - 1);
+                    end;
+                    if TemporalTypedMediumResolve(@table, @context, @slot, @primitive, TemporalTypedMediumRequired(@operation)) == 0;
+                        return 4;
+                    end;
+                    if !TemporalTypedMediumCommit(@table, @context, @slot, @primitive, @operation, @operand, @expected, @commit, @detail, 13);
+                        return 0;
+                    end;
+                else;
+                    operation = 1;
+                    arity = 1;
+                    if @op != 80;
+                        operation = 2;
+                        arity = 2;
+                    end;
+                    if @arity > @height - @floor;
+                        return 0;
+                    end;
+                    position = @height - @arity + 1;
+                    key = TemporalCellGet(@keys, @position);
+                    if !TemporalTypedOriginCommonType(@pool, @key);
+                        return 0;
+                    end;
+                    content = TemporalTypedInternEvaluate(@pool, @key);
+                    identity = TemporalCellGet(@values, @position);
+                    if @operation == 2;
+                        if TemporalCellGet(@keys, @height) != @content;
+                            return 0;
+                        end;
+                        operand = TemporalCellGet(@values, @height);
+                    end;
+                    if !TemporalTypedInternedCommonResolved(@run, @context, @key, @identity, TemporalTypedMediumRequired(@operation));
+                        return 4;
+                    end;
+                    typeRow = TemporalTypedInternRow(@pool, @key);
+                    primitive = TemporalCellGet(@typeRow, 5);
+                    lo = TemporalCellGet(@typeRow, 1);
+                    hi = TemporalCellGet(@typeRow, 2);
+                    if @identity <= TemporalCellGet(@table, 3);
+                        slot = TemporalTypedInternedCommonSlot(@run, @context, @key, @identity, TemporalTypedMediumRequired(@operation));
+                        if @slot == 0 || !TemporalTypedMediumCommit(@table, @context, @slot - 1, @primitive, @operation, @operand, 0, @commit, @detail, 13);
+                            return 0;
+                        end;
+                    else;
+                        if !TemporalTypedDynamicCommit(@dynamic, @context, @lo, @hi, @identity, @primitive, @operation, @operand, 0, @commit, @detail, 13);
+                            return 0;
+                        end;
+                    end;
+                    key = @content;
+                end;
+                kind = 4;
+                detailCount = 13;
+                identity = TemporalCellGet(@detail, 0);
+                dependency = TemporalCellGet(@detail, 10);
+                bits = TemporalCellGet(@detail, 12);
+                height = @height - @arity;
+                if @operation == 4;
+                    key = @boolKey;
+                end;
+                if @operation != 2 || @op == 257;
+                    ++height;
+                    call TemporalTypedOperandSet(@keys, @values, @height, @key, @bits);
+                end;
+            else;
+                if @op < 519 || @op > 523;
+                    return 0;
+                end;
+                position = @offset + 3;
+                if @op <= 521;
+                    slot = TemporalReadU32(@bytes, @position);
+                    position = @position + 4;
+                end;
+                key = TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, @position));
+                if !TemporalTypedOriginCommonType(@pool, @key) || !TemporalTypedBatchMediumSite(@bytes, @length, @types, @offset, @op, @context, @table, @dynamic, @pipes);
+                    return 0;
+                end;
+                typeRow = TemporalTypedInternRow(@pool, @key);
+                primitive = TemporalCellGet(@typeRow, 5);
+                lo = TemporalCellGet(@typeRow, 1);
+                hi = TemporalCellGet(@typeRow, 2);
+                if @op == 519;
+                    if @height == 64;
+                        return 0;
+                    end;
+                    identity = TemporalTypedMediumResolve(@table, @context, @slot, @primitive, 0);
+                    if @identity == 0;
+                        return 0;
+                    end;
+                    ++height;
+                    call TemporalTypedOperandSet(@keys, @values, @height, @key, @identity);
+                    kind = 5;
+                else;
+                    if @op == 523;
+                        if @height <= @floor || TemporalCellGet(@keys, @height) != TemporalTypedInternEvaluate(@pool, @key);
+                            return 0;
+                        end;
+                        bits = TemporalCellGet(@values, @height);
+                        position = TemporalTypedDynamicFindAuthority(@dynamic, @context, @lo, @hi, @primitive, 1);
+                        if @position != 0 && TemporalCellGet(@position, 6) == 0;
+                            return 4;
+                        end;
+                        identity = TemporalTypedDynamicCreate(@dynamic, @context, @lo, @hi, @primitive, @bits, @commit, @detail, 13);
+                        if @identity == 0;
+                            return 0;
+                        end;
+                        call TemporalTypedOperandSet(@keys, @values, @height, @key, @identity);
+                        kind = 6;
+                        detailCount = 5;
+                    else;
+                        if @op == 521;
+                            if @height == 64;
+                                return 0;
+                            end;
+                            peer = @slot + 1;
+                            status = TemporalTypedDesignationPipeReceive(@pipes, @peer, @context, @primitive, @lo, @hi, @clock, @commit, @detail, 13);
+                            if @status == 0 || @status == 2;
+                                return @status;
+                            end;
+                            identity = TemporalCellGet(@detail, 0);
+                            merged = TemporalCellGet(@detail, 5);
+                            dependency = TemporalCellGet(@detail, 6);
+                            retirement = TemporalCellGet(@detail, 7);
+                            detailCount = 8;
+                            kind = 10;
+                            if @status == 1;
+                                kind = 9;
+                                ++height;
+                                call TemporalTypedOperandSet(@keys, @values, @height, @key, @identity);
+                            end;
+                        else;
+                            if @height <= @floor || TemporalCellGet(@keys, @height) != @key;
+                                return 0;
+                            end;
+                            identity = TemporalCellGet(@values, @height);
+                            if @op == 520;
+                                peer = @slot + 1;
+                                // The site/edge has already been checked.
+                                // Payload denial and an exhausted admitted
+                                // queue quota fault the guest. Structural
+                                // queue/clock failure invalidates the run.
+                                if !TemporalTypedDesignationPipePayload(@pipes, @context, @peer, @primitive, @lo, @hi, @identity);
+                                    return 4;
+                                end;
+                                status = TemporalTypedDesignationPipeSendStatusBounded(@pipes, @context, @peer, @primitive, @lo, @hi, @identity, @merged, @commit, @designationLimit);
+                                if @status == 2;
+                                    return 4;
+                                end;
+                                if @status != 1;
+                                    return 0;
+                                end;
+                                kind = 8;
+                            else;
+                                if !TemporalTypedInternedCommonResolved(@run, @context, @key, @identity, 8);
+                                    return 4;
+                                end;
+                                if @identity <= TemporalCellGet(@table, 3);
+                                    slot = TemporalTypedInternedCommonSlot(@run, @context, @key, @identity, 8);
+                                    if @slot == 0 || !TemporalTypedMediumRetire(@table, @context, @slot - 1, @primitive, @lo, @hi, @commit, @detail, 13);
+                                        return 0;
+                                    end;
+                                else;
+                                    if !TemporalTypedDynamicRetire(@dynamic, @context, @lo, @hi, @identity, @primitive, @commit, @detail, 13);
+                                        return 0;
+                                    end;
+                                end;
+                                kind = 7;
+                                detailCount = 6;
+                                dependency = TemporalCellGet(@detail, 4);
+                            end;
+                            --height;
+                        end;
+                    end;
+                end;
+                bits = @identity;
+            end;
+        end;
+        // Invalidated receive consumes exactly its queue head but not
+        // the instruction. A scheduler must terminate that context.
+        if @status != 3;
+            if !TemporalTypedScopeTransition(@bytes, @row, @pc, @pc + 1, @scope, @arena, @context, @activation);
+                call TemporalCellSet(@run, 0, 0);
+                call TemporalCellSet(@receipt, 0, 0);
+                return 0;
+            end;
+            call TemporalCellSet(@frame, 2, @pc + 1);
+            call TemporalCellSet(@frame, 3, @height);
+        end;
+        call TemporalCellSet(@output, 0, @op);
+        call TemporalCellSet(@output, 1, @kind);
+        call TemporalCellSet(@output, 2, @peer);
+        call TemporalCellSet(@output, 3, @primitive);
+        call TemporalCellSet(@output, 4, @bits);
+        call TemporalCellSet(@output, 5, @merged);
+        call TemporalCellSet(@output, 6, @dependency);
+        call TemporalCellSet(@output, 7, @retirement);
+        call TemporalCellSet(@output, 8, @commit);
+        call TemporalCellSet(@output, 9, @key);
+        call TemporalCellSet(@output, 10, @detailCount);
+        i = @detailCount;
+        while @i < 13;
+            call TemporalCellSet(@detail, @i, 0);
+            ++i;
+        end;
+        return @status;
+    }
+}

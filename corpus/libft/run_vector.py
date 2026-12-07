@@ -37,7 +37,7 @@ def main():
                 flags=['--arena-imports','--generated-source',out/'vector-loans-generated.ubc'] if n=='vector-loans' else ['--library']
                 if n=='vector-composed':
                     for export in EXPORTS:flags+=['--host-export',export+'=ubytec_host_contract_'+export]
-                command(['dotnet',REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',out/(n+'.ubc'),*flags,'-o',asm])
+                command(['dotnet',REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',out/(n+'.ubc'),*flags,'-o',asm])
             report['assembly_sha256'][n]=digest(asm);report['composed_source_sha256'][n]=digest(out/(n+'.ubc'));command(['nasm','-f','elf64',asm,'-o',out/(n+'.o')])
         if (out/'vector-loans-generated.ubc').read_text()!=generate((out/'vector-loans.ubc').read_text(),(ROOT/'arena.ubc').read_text()):raise RuntimeError('Generated loans disagree with reference/canonical arena')
         report['generated_source_sha256']=digest(out/'vector-loans-generated.ubc')
@@ -46,7 +46,7 @@ def main():
             for key in ('assembly_sha256','composed_source_sha256','generated_source_sha256'):
                 if provenance[key]!=report[key]:raise RuntimeError('Compiler provenance mismatch: '+key)
             report['compiler_sha256']=provenance['compiler_sha256'];shutil.copyfile(a.assembly_directory/'vector-provenance.json',out/'vector-provenance.json')
-        else:report['compiler_sha256']=digest(REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll')
+        else:report['compiler_sha256']=digest(REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll')
         report['environment']={cc:command([cc,'--version']).splitlines()[0] for cc in ('gcc','clang')};report['environment']['nasm']=command(['nasm','-v']).strip()
         for cc in ('gcc','clang','sanitized'):
             exe=out/('vector-'+cc);flags=['-O2'] if cc!='sanitized' else ['-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer']

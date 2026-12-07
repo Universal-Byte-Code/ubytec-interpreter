@@ -1,0 +1,284 @@
+module (name:"temporal_scheduler",version:"0.1",author:"Ubytec")
+{
+    // The scheduler only sees an immutable admitted plan, never guest Code.
+    func TemporalRunPrepared(t_uint64 states,t_uint64 stacks,t_uint64 contexts,t_uint64 capacity,t_uint64 quantum,t_uint64 ledger,t_uint64 limit,t_uint64 plan) -> t_uint64
+    {
+        return TemporalRunPreparedCore(@states, @stacks, @contexts, @capacity, @quantum, @ledger, @limit, @plan, 0, 0, 0);
+    }
+
+    // Trusted internal entry, not a UBCM admission path. The plan and edge
+    // projection have already been independently selected by the host.
+    func TemporalRunPreparedOwned(t_uint64 states,t_uint64 stacks,t_uint64 contexts,t_uint64 capacity,t_uint64 quantum,t_uint64 ledger,t_uint64 limit,t_uint64 plan,t_uint64 bank,t_uint64 edges,t_uint64 edgeCount,t_uint64 contracts,t_uint64 contractCount) -> t_uint64
+    {
+        local
+        {
+            t_uint64 result 0
+        }
+        if @bank == 0 || @edgeCount > 4096 || TemporalPlanCount(@plan) != 0;
+            return 0;
+        end;
+        if !TemporalAuthorityEmpty(@bank);
+            return 0;
+        end;
+        if !TemporalAuthorityVerifyProjection(@bank, @plan, @contracts, @contractCount, @edges, @edgeCount);
+            return 0;
+        end;
+        result = TemporalRunPreparedCore(@states, @stacks, @contexts, @capacity, @quantum, @ledger, @limit, @plan, @bank, @edges, @edgeCount);
+        if @result == 0 || !TemporalAuthorityEmpty(@bank);
+            call TemporalAuthorityDiscardRun(@bank);
+            return 0;
+        end;
+        return @result;
+    }
+
+    func TemporalRunPreparedCore(t_uint64 states,t_uint64 stacks,t_uint64 contexts,t_uint64 capacity,t_uint64 quantum,t_uint64 ledger,t_uint64 limit,t_uint64 plan,t_uint64 bank,t_uint64 edges,t_uint64 edgeCount) -> t_uint64
+    {
+        local
+        {
+            t_uint64 round 0 t_uint64 commit 0 t_uint64 i 0 t_uint64 live 0
+            t_uint64 state 0 t_uint64 cells 0 t_uint64 row 0 t_uint64 kind 0
+            t_uint64 seq 0 t_uint64 logical 0 t_uint64 site 0 t_uint64 result 0
+            t_uint64 fuel 0 t_uint64 j 0 t_uint64 instructionCount 0 t_uint64 bundleMode 0
+        }
+        if @contexts == 0;
+            push 0;
+            return;
+        end;
+        load contexts;
+        push 128;
+        ugt;
+        if;
+            push 0;
+            return;
+        end;
+        if @capacity == 0;
+            push 0;
+            return;
+        end;
+        load capacity;
+        push 4096;
+        ugt;
+        if;
+            push 0;
+            return;
+        end;
+        if @quantum == 0;
+            push 0;
+            return;
+        end;
+        load limit;
+        push 1000000;
+        ugt;
+        if;
+            push 0;
+            return;
+        end;
+        load contexts;
+        load limit;
+        ugt;
+        if;
+            push 0;
+            return;
+        end;
+        load plan;
+        call TemporalPlanCount;
+        store instructionCount;
+        if @instructionCount == 0;
+            push 1;
+            store bundleMode;
+        end;
+        // Initial admissions, round zero.
+        while @i < @contexts;
+            load states;
+            load i;
+            load capacity;
+            call TemporalContextRow;
+            store state;
+            push 0;
+            store j;
+            while @j < 14;
+                load state;
+                load j;
+                push 0;
+                call TemporalCellSet;
+                load j;
+                inc;
+                store j;
+            end;
+            call TemporalCellSet(@state, 8, 1);
+            call TemporalCellSet(@state, 13, @capacity);
+            load state;
+            load i;
+            inc;
+            call TemporalStateSetClock;
+            load ledger;
+            load commit;
+            load bundleMode;
+            call TemporalProjectionRow;
+            store row;
+            load row;
+            load round;
+            push 0;
+            load commit;
+            inc;
+            dup;
+            dup;
+            push 7;
+            push 0;
+            push 4294967295;
+            load i;
+            inc;
+            call TemporalLedgerWrite;
+            if @bundleMode != 0;
+                load row;
+                push 0;
+                push 4294967295;
+                call TemporalWriteActivationProjection;
+            end;
+            load commit;
+            inc;
+            store commit;
+            load i;
+            inc;
+            store i;
+        end;
+        load contexts;
+        store live;
+        loop;
+            if @live == 0;
+                load commit;
+                return;
+            end;
+            load round;
+            inc;
+            store round;
+            push 0;
+            store i;
+            while @i < @contexts;
+                load states;
+                load i;
+                load capacity;
+                call TemporalContextRow;
+                store state;
+                load state;
+                call TemporalStatePhase;
+                push 5;
+                neq;
+                if;
+                    if @commit == @limit;
+                        push 0;
+                        return;
+                    end;
+                    load stacks;
+                    load i;
+                    load capacity;
+                    mul;
+                    call TemporalCellAddress;
+                    store cells;
+                    if @bundleMode != 0;
+                        load state;
+                        load cells;
+                        load capacity;
+                        load quantum;
+                        load plan;
+                        load bank;
+                        load edges;
+                        load edgeCount;
+                        push @i + 1;
+                        call TemporalActivationTurn;
+                        store kind;
+                    else;
+                        load instructionCount;
+                        load state;
+                        load cells;
+                        load capacity;
+                        load quantum;
+                        load plan;
+                        call TemporalTurn;
+                        store kind;
+                    end;
+                    if @kind == 6;
+                        push 0;
+                        return;
+                    end;
+                    if @kind == 8;
+                        push 6;
+                        store kind;
+                    end;
+                    if @kind == 5;
+                        load live;
+                        dec;
+                        store live;
+                    end;
+                    load state;
+                    call TemporalStateSequence;
+                    inc;
+                    store seq;
+                    load state;
+                    call TemporalStateClock;
+                    inc;
+                    store logical;
+                    load state;
+                    load seq;
+                    call TemporalStateSetSequence;
+                    load state;
+                    load logical;
+                    call TemporalStateSetClock;
+                    load state;
+                    call TemporalStateFuel;
+                    store fuel;
+                    push 4294967295;
+                    store site;
+                    if @kind == 1 || @kind == 3 || @kind == 6 || @kind == 11 || @kind == 12;
+                        load state;
+                        call TemporalStateSite;
+                        store site;
+                    end;
+                    push 0;
+                    store result;
+                    if @kind == 2;
+                        load state;
+                        call TemporalStateResult;
+                        store result;
+                    end;
+                    if @kind == 9 || @kind == 10;
+                        call TemporalStateScopeEvent(@state);
+                        store result;
+                    end;
+                    load ledger;
+                    load commit;
+                    load bundleMode;
+                    call TemporalProjectionRow;
+                    store row;
+                    load row;
+                    load round;
+                    load i;
+                    inc;
+                    load seq;
+                    load logical;
+                    load commit;
+                    inc;
+                    load kind;
+                    load fuel;
+                    load site;
+                    load result;
+                    call TemporalLedgerWrite;
+                    if @bundleMode != 0;
+                        load row;
+                        load cells;
+                        call TemporalActivationEventOrdinal;
+                        load cells;
+                        call TemporalActivationEventFunction;
+                        call TemporalWriteActivationProjection;
+                    end;
+                    load commit;
+                    inc;
+                    store commit;
+                end;
+                load i;
+                inc;
+                store i;
+            end;
+        end;
+    }
+}

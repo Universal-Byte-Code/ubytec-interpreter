@@ -62,7 +62,7 @@ def measure_text(a,compiler,out,report):
 def main():
     p=argparse.ArgumentParser();p.add_argument('--dotnet',default='dotnet');p.add_argument('--compiler',type=Path);p.add_argument('--output',type=Path,default=ROOT/'build/frame-registers');a=p.parse_args()
     out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
-    compiler=a.compiler or REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll'
+    compiler=a.compiler or REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll'
     report={'accepted':False,'warmup':5,'samples':30,'order':'rotating interleaved in one process','environment':{'platform':platform.platform()},'compiler_sha256':sha(compiler),'source_sha256':diag.manifest(),'assembly_sha256':{},'analysis':{},'kernels':{}}
     for n in ('run_frame_registers.py','frame-register-client.c'):
         report['source_sha256']['corpus/libft/'+n]=sha(ROOT/n)

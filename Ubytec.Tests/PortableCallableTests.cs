@@ -12,18 +12,18 @@ public sealed class PortableCallableTests
         {
             func First() -> t_int64
             {
-                push 7
-                return
+                push 7;
+                return;
             }
             func Second() -> t_int64
             {
-                push 11
-                return
+                push 11;
+                return;
             }
             func Main() -> t_int64
             {
-                call First
-                return
+                call First;
+                return;
             }
         }
         """;
@@ -85,6 +85,50 @@ public sealed class PortableCallableTests
         PortableBinaryVerifier.Verify(bytes, PortableExecutionProfile.CallableLocal);
         Assert.Equal(bytes, PortableBinaryCodec.Encode(PortableBinaryCodec.Decode(bytes)));
         Assert.Throws<InvalidDataException>(() => PortableBinaryVerifier.Verify(bytes, PortableExecutionProfile.DirectOnly));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(20)]
+    public void TemporalCallableSlotsCommitAcrossTurnsAndContexts(int quantum)
+    {
+        byte[] bytes = Bytes();
+        var serial = PortableTemporalScalarReference.Run(bytes, [2, 2], quantum: quantum,
+            profile: PortableExecutionProfile.CallableLocal);
+        var parallel = PortableTemporalScalarReference.Run(bytes, [2, 2], quantum: quantum, parallel: true,
+            profile: PortableExecutionProfile.CallableLocal);
+        Assert.Equal(new ulong?[] { 18, 18 }, serial.Results);
+        Assert.Equal(serial.Results, parallel.Results);
+        Assert.Equal(serial.Trace.Select(e => (e.Round, e.Kind, e.Fuel, e.Result)),
+            parallel.Trace.Select(e => (e.Round, e.Kind, e.Fuel, e.Result)));
+        Assert.Equal(4, serial.Trace.Count(e => e.Kind == PortableScalarBoundaryKind.Call));
+        Assert.Throws<InvalidDataException>(() => PortableTemporalScalarReference.Run(bytes, [2]));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TemporalEmptySlotTrapsWithoutCalling(bool copyEmpty)
+    {
+        var module = Fixture();
+        var executable = module.Executable!;
+        var functions = executable.Functions.ToArray();
+        functions[2] = functions[2] with
+        {
+            Instructions = copyEmpty
+                ? [new PortableCallableInstruction(0, 0, 0), new PortableCallableInstruction(1, 0, 1),
+                    new PortableCallableInstruction(3, 0), new PortableReturnInstruction(null)]
+                : [new PortableCallableInstruction(0, 0, 0), new PortableCallableInstruction(2, 0),
+                    new PortableCallableInstruction(3, 0), new PortableReturnInstruction(null)]
+        };
+        byte[] bytes = PortableBinaryCodec.Encode(module with { Executable = executable with { Functions = functions } });
+        var result = PortableTemporalScalarReference.Run(bytes, [2], quantum: 1,
+            profile: PortableExecutionProfile.CallableLocal);
+        Assert.Null(Assert.Single(result.Results));
+        Assert.DoesNotContain(result.Trace, e => e.Kind == PortableScalarBoundaryKind.Call);
+        Assert.Single(result.Trace, e => e.Kind == PortableScalarBoundaryKind.Trap);
+        Assert.Single(result.Trace, e => e.Kind == PortableScalarBoundaryKind.Abort);
     }
 
     [Fact]

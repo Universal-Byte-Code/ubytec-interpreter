@@ -12,10 +12,10 @@ public class IndexedExecutableFormatTests
         {
             func Twice(t_int64 value) -> t_int64
             {
-                load @value
-                push 2
-                mul
-                return
+                load value;
+                push 2;
+                mul;
+                return;
             }
 
             func Main() -> t_int64
@@ -24,13 +24,13 @@ public class IndexedExecutableFormatTests
                 {
                     t_int64 counter 20
                 }
-                load @counter
-                push 1
-                add
-                store @counter
-                load @counter
-                call Twice
-                return
+                load counter;
+                push 1;
+                add;
+                store counter;
+                load counter;
+                call Twice;
+                return;
             }
         }
         """;

@@ -1,0 +1,727 @@
+module (name:"temporal_typed_causal_hierarchy",version:"0.1",author:"Ubytec")
+{
+    // SH-C2a: private append-only binomial forest, one arena per session.
+    // Header: extent, next free cell. Handles are cell offsets; zero is
+    // the empty forest. Immutable root lists and nodes survive later carries.
+    // Root: tag 3, tree, next. Node: tag, height, min, max, ceiling,
+    // hull modulus, left/count, right/stride, residue mask; leaves have inline quotient strips.
+    // Branch (tag 2) combines two equal-height trees. No address is retained.
+    // Only owner-issued handles in the same live arena are admitted.
+    // This is not an untrusted serialized graph validator or authority receipt.
+    func TemporalTypedCausalHierarchyInit(t_uint64 arena,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedVectorExtent(@arena, @extent) || @extent < 2;
+            return 0;
+        end;
+        call TemporalCellSet(@arena, 0, @extent);
+        call TemporalCellSet(@arena, 1, 2);
+        return 1;
+    }
+
+    func TemporalTypedCausalHierarchyUsed(t_uint64 arena,t_uint64 extent) -> t_uint64
+    {
+        t_uint64 used = 0;
+        if !TemporalTypedVectorExtent(@arena, @extent) || @extent < 2 || TemporalCellGet(@arena, 0) != @extent;
+            return 0;
+        end;
+        used = TemporalCellGet(@arena, 1);
+        if @used < 2 || @used > @extent;
+            return 0;
+        end;
+        return @used;
+    }
+
+    func TemporalTypedCausalHierarchyRootValid(t_uint64 arena,t_uint64 used,t_uint64 root) -> t_uint64
+    {
+        if @root == 0;
+            return 1;
+        end;
+        if @root < 2 || @root >= @used || @used - @root < 3;
+            return 0;
+        end;
+        return TemporalCellGet(@arena, @root) == 3;
+    }
+
+    func TemporalTypedCausalHierarchyGcd(t_uint64 a,t_uint64 b) -> t_uint64
+    {
+        while @b != 0;
+            t_uint64 rem = @a % @b;
+            a = @b;
+            b = @rem;
+        end;
+        return @a;
+    }
+
+    // Exact occupied residues modulo 64, at most one period.
+    // Difference is inclusive; avoids forming length 2^64.
+    func TemporalTypedCausalHierarchyRunMask(t_uint64 firstQ,t_uint64 lastQ,t_uint64 stride,t_uint64 residue) -> t_uint64
+    {
+        local
+        {
+            t_uint64 mask 0 t_uint64 step 0 t_uint64 bitIndex 0
+            t_uint64 initial 0 t_uint64 distance 0
+        }
+        step = @stride & 63;
+        bitIndex = ((@firstQ & 63) * @step + (@residue & 63)) & 63;
+        initial = @bitIndex;
+        distance = @lastQ - @firstQ;
+        while 1;
+            mask = @mask | (1UL << @bitIndex);
+            if @distance == 0;
+                break;
+            end;
+            --distance;
+            bitIndex = (@bitIndex + @step) & 63;
+            if @bitIndex == @initial;
+                break;
+            end;
+        end;
+        return @mask;
+    }
+
+    func TemporalTypedCausalHierarchyBranch(t_uint64 arena,t_uint64 dest,t_uint64 left,t_uint64 right,t_uint64 height) -> t_void
+    {
+        local
+        {
+            t_uint64 min 0 t_uint64 max 0 t_uint64 ceiling 0
+            t_uint64 delta 0 t_uint64 modulus 0 t_uint64 other 0
+        }
+        min = TemporalCellGet(@arena, @left + 2);
+        other = TemporalCellGet(@arena, @right + 2);
+        if @other < @min;
+            delta = @min - @other;
+            min = @other;
+        else;
+            delta = @other - @min;
+        end;
+        max = TemporalCellGet(@arena, @left + 3);
+        other = TemporalCellGet(@arena, @right + 3);
+        if @other > @max;
+            max = @other;
+        end;
+        ceiling = TemporalCellGet(@arena, @left + 4);
+        other = TemporalCellGet(@arena, @right + 4);
+        if @other > @ceiling;
+            ceiling = @other;
+        end;
+        modulus = TemporalTypedCausalHierarchyGcd(TemporalTypedCausalHierarchyGcd(TemporalCellGet(@arena, @left + 5), TemporalCellGet(@arena, @right + 5)), @delta);
+        call TemporalCellSet(@arena, @dest, 2);
+        call TemporalCellSet(@arena, @dest + 1, @height);
+        call TemporalCellSet(@arena, @dest + 2, @min);
+        call TemporalCellSet(@arena, @dest + 3, @max);
+        call TemporalCellSet(@arena, @dest + 4, @ceiling);
+        call TemporalCellSet(@arena, @dest + 5, @modulus);
+        call TemporalCellSet(@arena, @dest + 6, @left);
+        call TemporalCellSet(@arena, @dest + 7, @right);
+        call TemporalCellSet(@arena, @dest + 8, TemporalCellGet(@arena, @left + 8) | TemporalCellGet(@arena, @right + 8));
+    }
+
+    // Append a nonempty canonical lattice block. Coordinates in strips
+    // are inclusive quotient intervals; actual dimension = q*stride+residue.
+    // Copy the leaf into the arena and allocate only its carry path.
+    // All checks and capacity accounting precede writes. Zero on rejection.
+    func TemporalTypedCausalHierarchyAppend(t_uint64 arena,t_uint64 extent,t_uint64 root,t_uint64 strips,t_uint64 stripExtent,t_uint64 count,t_uint64 stride,t_uint64 residue) -> t_uint64
+    {
+        local
+        {
+            t_uint64 used 0 t_uint64 i 0 t_uint64 min 0 t_uint64 max 0
+            t_uint64 ceiling 0 t_uint64 value 0 t_uint64 rest 0
+            t_uint64 height 0 t_uint64 tree 0 t_uint64 dest 0 t_uint64 needed 0
+            t_uint64 mask 0 t_uint64 hull 0 t_uint64 firstQ 0 t_uint64 lastQ 0
+        }
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent);
+        if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @root) || @count == 0 || @stride == 0 || @residue >= @stride;
+            return 0;
+        end;
+        if !TemporalTypedCausalStripsValidate(@strips, @stripExtent, @count) || !TemporalTypedJournalDisjoint(@arena, @extent, @strips, @stripExtent);
+            return 0;
+        end;
+        max = TemporalCellGet(@strips, (@count - 1) * 3 + 1);
+        if @max > (0xFFFF_FFFF_FFFF_FFFF - @residue) / @stride;
+            return 0;
+        end;
+        min = TemporalCellGet(@strips, 0) * @stride + @residue;
+        max = @max * @stride + @residue;
+        while @i < @count;
+            firstQ = TemporalCellGet(@strips, @i * 3);
+            lastQ = TemporalCellGet(@strips, @i * 3 + 1);
+            hull = TemporalTypedCausalHierarchyGcd(@hull, @firstQ * @stride + @residue - @min);
+            if @lastQ > @firstQ;
+                hull = TemporalTypedCausalHierarchyGcd(@hull, @stride);
+            end;
+            if @mask != 0xFFFF_FFFF_FFFF_FFFF;
+                mask = @mask | TemporalTypedCausalHierarchyRunMask(@firstQ, @lastQ, @stride, @residue);
+            end;
+            value = TemporalCellGet(@strips, @i * 3 + 2);
+            if @value > @ceiling;
+                ceiling = @value;
+            end;
+            ++i;
+        end;
+        rest = @root;
+        while @rest != 0;
+            tree = TemporalCellGet(@arena, @rest + 1);
+            if TemporalCellGet(@arena, @tree + 1) != @height;
+                break;
+            end;
+            ++height;
+            rest = TemporalCellGet(@arena, @rest + 2);
+        end;
+        needed = 12 + @count * 3 + @height * 9;
+        if @needed > @extent - @used;
+            return 0;
+        end;
+        tree = @used;
+        call TemporalCellSet(@arena, @tree, 1);
+        call TemporalCellSet(@arena, @tree + 1, 0);
+        call TemporalCellSet(@arena, @tree + 2, @min);
+        call TemporalCellSet(@arena, @tree + 3, @max);
+        call TemporalCellSet(@arena, @tree + 4, @ceiling);
+        call TemporalCellSet(@arena, @tree + 5, @hull);
+        call TemporalCellSet(@arena, @tree + 6, @count);
+        call TemporalCellSet(@arena, @tree + 7, @stride);
+        call TemporalCellSet(@arena, @tree + 8, @mask);
+        i = 0;
+        while @i < @count * 3;
+            call TemporalCellSet(@arena, @tree + 9 + @i, TemporalCellGet(@strips, @i));
+            ++i;
+        end;
+        dest = @used + 9 + @count * 3;
+        rest = @root;
+        i = 0;
+        while @i < @height;
+            ++i;
+            call TemporalTypedCausalHierarchyBranch(@arena, @dest, TemporalCellGet(@arena, @rest + 1), @tree, @i);
+            tree = @dest;
+            dest = @dest + 9;
+            rest = TemporalCellGet(@arena, @rest + 2);
+        end;
+        call TemporalCellSet(@arena, @dest, 3);
+        call TemporalCellSet(@arena, @dest + 1, @tree);
+        call TemporalCellSet(@arena, @dest + 2, @rest);
+        call TemporalCellSet(@arena, 1, @dest + 3);
+        return @dest;
+    }
+
+    // Exact pointwise max. Caller supplies a disjoint 64-cell DFS stack.
+    // Height is bounded by the addressable arena, not the dimension count.
+    // Visit the stronger ceiling first; envelope, congruence and ceiling
+    // can reject entire subtrees, never an actual matching coordinate.
+    // Zero is also the counter of an absent coordinate; trusted handles only.
+    func TemporalTypedCausalHierarchyCounter(t_uint64 arena,t_uint64 extent,t_uint64 root,t_uint64 dimension,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        return TemporalTypedCausalHierarchyCounterLimit(@arena, @extent, @root, @dimension, @scratch, @scratchExtent, 0xFFFF_FFFF_FFFF_FFFF);
+    }
+
+    // Clipped exact maximum. Once a matching counter reaches the
+    // requested limit, further traversal cannot change the result.
+    func TemporalTypedCausalHierarchyCounterLimit(t_uint64 arena,t_uint64 extent,t_uint64 root,t_uint64 dimension,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 limit) -> t_uint64
+    {
+        local
+        {
+            t_uint64 used 0 t_uint64 known 0 t_uint64 top 0 t_uint64 tree 0
+            t_uint64 min 0 t_uint64 modulus 0 t_uint64 value 0
+            t_uint64 left 0 t_uint64 right 0 t_uint64 temporaryChild 0
+            t_uint64 residueBit 0 t_uint64 stride 0
+        }
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent);
+        if @limit == 0 || @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @root) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        residueBit = 1UL << (@dimension & 63);
+        while @root != 0;
+            call TemporalCellSet(@scratch, 0, TemporalCellGet(@arena, @root + 1));
+            top = 1;
+            while @top != 0;
+                --top;
+                tree = TemporalCellGet(@scratch, @top);
+                min = TemporalCellGet(@arena, @tree + 2);
+                if @dimension >= @min && @dimension <= TemporalCellGet(@arena, @tree + 3) && TemporalCellGet(@arena, @tree + 4) > @known && (TemporalCellGet(@arena, @tree + 8) & @residueBit) != 0;
+                    modulus = TemporalCellGet(@arena, @tree + 5);
+                    if (@modulus <= 1 || (@dimension - @min) % @modulus == 0) && (TemporalCellGet(@arena, @tree) != 6 || TemporalTypedCausalTopologyDagMayContain(@arena, @tree, @dimension));
+                        if TemporalCellGet(@arena, @tree) == 1;
+                            stride = TemporalCellGet(@arena, @tree + 7);
+                            value = TemporalTypedCausalStripsCounterCore(TemporalCellAddress(@arena, @tree + 9), TemporalCellGet(@arena, @tree + 6), @dimension / @stride);
+                            if @value > @known;
+                                known = @value;
+                            end;
+                        else;
+                            if TemporalCellGet(@arena, @tree) == 4;
+                                known = TemporalTypedCausalHierarchyPackedCounter(TemporalCellAddress(@arena, @tree + 9), TemporalCellGet(@arena, @tree + 6), @dimension, @known);
+                            else;
+                                if TemporalCellGet(@arena, @tree) == 5;
+                                    known = TemporalTypedCausalTopologyMemoCounter(@arena, @tree, @dimension, @known);
+                                else;
+                                    left = TemporalCellGet(@arena, @tree + 6);
+                                    right = TemporalCellGet(@arena, @tree + 7);
+                                    if TemporalCellGet(@arena, @left + 4) < TemporalCellGet(@arena, @right + 4);
+                                        temporaryChild = @left;
+                                        left = @right;
+                                        right = @temporaryChild;
+                                    end;
+                                    call TemporalCellSet(@scratch, @top, @right);
+                                    call TemporalCellSet(@scratch, @top + 1, @left);
+                                    top = @top + 2;
+                                end;
+                            end;
+                        end;
+                    end;
+                end;
+                if @known >= @limit;
+                    return @limit;
+                end;
+            end;
+            root = TemporalCellGet(@arena, @root + 2);
+        end;
+        return @known;
+    }
+
+    // Align immutable root lists by strictly increasing tree height.
+    // Identity of a list cell certifies its entire remaining suffix.
+    func TemporalTypedCausalHierarchySharedSuffix(t_uint64 arena,t_uint64 lhs,t_uint64 rhs) -> t_uint64
+    {
+        local
+        {
+            t_uint64 lh 0 t_uint64 rh 0
+        }
+        while @lhs != 0 && @rhs != 0;
+            if @lhs == @rhs;
+                return @lhs;
+            end;
+            lh = TemporalCellGet(@arena, TemporalCellGet(@arena, @lhs + 1) + 1);
+            rh = TemporalCellGet(@arena, TemporalCellGet(@arena, @rhs + 1) + 1);
+            if @lh <= @rh;
+                lhs = TemporalCellGet(@arena, @lhs + 2);
+            end;
+            if @rh <= @lh;
+                rhs = TemporalCellGet(@arena, @rhs + 2);
+            end;
+        end;
+        return 0;
+    }
+
+    // Exact identity table in caller-owned scratch. Zero is the empty
+    // slot (all leaf handles are nonzero). 1 present, 2 absent/inserted,
+    // 0 exhausted while inserting. Hash collisions never imply equality.
+    func TemporalTypedCausalHierarchyIdentity(t_uint64 table,t_uint64 slots,t_uint64 leaf,t_uint64 insert) -> t_uint64
+    {
+        local
+        {
+            t_uint64 bucket 0 t_uint64 probes 0 t_uint64 stored 0
+        }
+        bucket = @leaf % @slots;
+        while @probes < @slots;
+            stored = TemporalCellGet(@table, @bucket);
+            if @stored == @leaf;
+                return 1;
+            end;
+            if @stored == 0;
+                if @insert != 0;
+                    call TemporalCellSet(@table, @bucket, @leaf);
+                end;
+                return 2;
+            end;
+            ++bucket;
+            if @bucket == @slots;
+                bucket = 0;
+            end;
+            ++probes;
+        end;
+        if @insert != 0;
+            return 0;
+        end;
+        return 2;
+    }
+
+    // Append an existing immutable leaf, allocating only carry nodes
+    // and a root-list cell. Caller has preflighted the entire union.
+    func TemporalTypedCausalHierarchyCarryExisting(t_uint64 arena,t_uint64 root,t_uint64 leaf) -> t_uint64
+    {
+        local
+        {
+            t_uint64 dest 0 t_uint64 height 0 t_uint64 tree 0
+            t_uint64 oldTree 0
+        }
+        dest = TemporalCellGet(@arena, 1);
+        tree = @leaf;
+        while @root != 0;
+            oldTree = TemporalCellGet(@arena, @root + 1);
+            if TemporalCellGet(@arena, @oldTree + 1) != @height;
+                break;
+            end;
+            ++height;
+            call TemporalTypedCausalHierarchyBranch(@arena, @dest, @oldTree, @tree, @height);
+            tree = @dest;
+            dest = @dest + 9;
+            root = TemporalCellGet(@arena, @root + 2);
+        end;
+        call TemporalCellSet(@arena, @dest, 3);
+        call TemporalCellSet(@arena, @dest + 1, @tree);
+        call TemporalCellSet(@arena, @dest + 2, @root);
+        call TemporalCellSet(@arena, 1, @dest + 3);
+        return @dest;
+    }
+
+    // Traverse only the divergent prefix, never dimensions. Mode 0:
+    // remember leaf identities, mode 1: count missing leaves, mode 2:
+    // carry missing existing leaves. The right forest has unique leaves
+    // by construction, so lookup in the left table suffices in both passes.
+    // MaxUInt64 denotes scratch exhaustion, otherwise count or new root.
+    func TemporalTypedCausalHierarchyWalk(t_uint64 arena,t_uint64 prefix,t_uint64 stop,t_uint64 scratch,t_uint64 table,t_uint64 slots,t_uint64 mode,t_uint64 merged) -> t_uint64
+    {
+        local
+        {
+            t_uint64 top 0 t_uint64 tree 0 t_uint64 status 0 t_uint64 missing 0
+        }
+        while @prefix != @stop;
+            call TemporalCellSet(@scratch, 0, TemporalCellGet(@arena, @prefix + 1));
+            top = 1;
+            while @top != 0;
+                --top;
+                tree = TemporalCellGet(@scratch, @top);
+                if TemporalCellGet(@arena, @tree) != 2 && TemporalCellGet(@arena, @tree) != 6;
+                    if @mode == 0;
+                        if !TemporalTypedCausalHierarchyIdentity(@table, @slots, @tree, 1);
+                            return 0xFFFF_FFFF_FFFF_FFFF;
+                        end;
+                    else;
+                        status = TemporalTypedCausalHierarchyIdentity(@table, @slots, @tree, 0);
+                        if @status == 2;
+                            if @mode == 1;
+                                ++missing;
+                            else;
+                                merged = TemporalTypedCausalHierarchyCarryExisting(@arena, @merged, @tree);
+                            end;
+                        end;
+                    end;
+                else;
+                    call TemporalCellSet(@scratch, @top, TemporalCellGet(@arena, @tree + 7));
+                    call TemporalCellSet(@scratch, @top + 1, TemporalCellGet(@arena, @tree + 6));
+                    top = @top + 2;
+                end;
+            end;
+            prefix = TemporalCellGet(@arena, @prefix + 2);
+        end;
+        if @mode == 2;
+            return @merged;
+        end;
+        return @missing;
+    }
+
+    // Count sealed leaves from binary root heights, without walking trees.
+    func TemporalTypedCausalHierarchyBlocks(t_uint64 arena,t_uint64 root) -> t_uint64
+    {
+        local
+        {
+            t_uint64 blocks 0 t_uint64 height 0
+        }
+        while @root != 0;
+            height = TemporalCellGet(@arena, TemporalCellGet(@arena, @root + 1) + 1);
+            blocks = @blocks + (1UL << @height);
+            root = TemporalCellGet(@arena, @root + 2);
+        end;
+        return @blocks;
+    }
+
+    // Exact append budget for missing leaves. Simulate binary carries,
+    // not the actual history. Return one on success, without arena writes.
+    func TemporalTypedCausalHierarchyUnionFits(t_uint64 blocks,t_uint64 missing,t_uint64 available) -> t_uint64
+    {
+        local
+        {
+            t_uint64 bits 0
+        }
+        while @missing != 0;
+            if @available < 3;
+                return 0;
+            end;
+            available = @available - 3;
+            bits = @blocks;
+            while (@bits & 1) != 0;
+                if @available < 9;
+                    return 0;
+                end;
+                available = @available - 9;
+                bits = @bits / 2;
+            end;
+            ++blocks;
+            --missing;
+        end;
+        return 1;
+    }
+
+    // Exact persistent-prefix proof across binary carries. The forest
+    // lists newest blocks first; within a carry the older tree is left.
+    // Compare each prefix block with the aligned subtree of the longer
+    // forest. Only immutable node identity proves reuse, never a hash,
+    // a counter bound, or a guessed causal relation.
+    func TemporalTypedCausalHierarchyPrefix(t_uint64 arena,t_uint64 prefix,t_uint64 whole,t_uint64 prefixBlocks,t_uint64 wholeBlocks) -> t_uint64
+    {
+        local
+        {
+            t_uint64 target 0 t_uint64 tree 0 t_uint64 height 0
+            t_uint64 targetHeight 0 t_uint64 size 0 t_uint64 endBlock 0
+            t_uint64 middle 0 t_uint64 half 0 t_uint64 blockEnd 0
+        }
+        if @prefixBlocks > @wholeBlocks;
+            return 0;
+        end;
+        endBlock = @wholeBlocks;
+        while @prefix != 0;
+            target = TemporalCellGet(@arena, @prefix + 1);
+            targetHeight = TemporalCellGet(@arena, @target + 1);
+            while @whole != 0;
+                tree = TemporalCellGet(@arena, @whole + 1);
+                height = TemporalCellGet(@arena, @tree + 1);
+                size = 1UL << @height;
+                if @prefixBlocks > @endBlock - @size;
+                    break;
+                end;
+                endBlock = @endBlock - @size;
+                whole = TemporalCellGet(@arena, @whole + 2);
+            end;
+            if @whole == 0 || @height < @targetHeight;
+                return 0;
+            end;
+            blockEnd = @endBlock;
+            while @height > @targetHeight;
+                half = 1UL << (@height - 1);
+                middle = @blockEnd - @half;
+                if @prefixBlocks <= @middle;
+                    tree = TemporalCellGet(@arena, @tree + 6);
+                    blockEnd = @middle;
+                else;
+                    tree = TemporalCellGet(@arena, @tree + 7);
+                end;
+                --height;
+            end;
+            if @blockEnd != @prefixBlocks || @tree != @target;
+                return 0;
+            end;
+            prefixBlocks = @prefixBlocks - (1UL << @targetHeight);
+            prefix = TemporalCellGet(@arena, @prefix + 2);
+        end;
+        return @prefixBlocks == 0;
+    }
+
+    // Join same-arena histories. Returns root+1 (including empty), or
+    // zero on rejection. No arena mutation on capacity/scratch failure.
+    // Scratch contents are temporary even on failure. Shared suffixes
+    // require no leaf traversal; divergent prefixes use exact identities.
+    func TemporalTypedCausalHierarchyJoin(t_uint64 arena,t_uint64 extent,t_uint64 lhs,t_uint64 rhs,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 used 0 t_uint64 common 0 t_uint64 table 0 t_uint64 slots 0
+            t_uint64 i 0 t_uint64 missing 0 t_uint64 blocks 0 t_uint64 resultRoot 0
+        }
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent);
+        if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @lhs) || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @rhs);
+            return 0;
+        end;
+        common = TemporalTypedCausalHierarchySharedSuffix(@arena, @lhs, @rhs);
+        if @lhs == @common;
+            return @rhs + 1;
+        end;
+        if @rhs == @common;
+            return @lhs + 1;
+        end;
+        t_uint64 leftBlocks = TemporalTypedCausalHierarchyBlocks(@arena, @lhs);
+        t_uint64 rightBlocks = TemporalTypedCausalHierarchyBlocks(@arena, @rhs);
+        if @leftBlocks <= @rightBlocks;
+            if TemporalTypedCausalHierarchyPrefix(@arena, @lhs, @rhs, @leftBlocks, @rightBlocks);
+                return @rhs + 1;
+            end;
+        else;
+            if TemporalTypedCausalHierarchyPrefix(@arena, @rhs, @lhs, @rightBlocks, @leftBlocks);
+                return @lhs + 1;
+            end;
+        end;
+        if @scratchExtent <= 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        table = TemporalCellAddress(@scratch, 64);
+        slots = @scratchExtent - 64;
+        while @i < @slots;
+            call TemporalCellSet(@table, @i, 0);
+            ++i;
+        end;
+        if TemporalTypedCausalHierarchyWalk(@arena, @lhs, @common, @scratch, @table, @slots, 0, 0) != 0;
+            return 0;
+        end;
+        missing = TemporalTypedCausalHierarchyWalk(@arena, @rhs, @common, @scratch, @table, @slots, 1, 0);
+        if @missing == 0;
+            return @lhs + 1;
+        end;
+        blocks = TemporalTypedCausalHierarchyBlocks(@arena, @lhs);
+        if !TemporalTypedCausalHierarchyUnionFits(@blocks, @missing, @extent - @used);
+            return 0;
+        end;
+        resultRoot = TemporalTypedCausalHierarchyWalk(@arena, @rhs, @common, @scratch, @table, @slots, 2, @lhs);
+        return @resultRoot + 1;
+    }
+
+    // Composite leaves retain exact actual-coordinate progressions.
+    // Four cells per row: first, last, step, counter. No expansion.
+    func TemporalTypedCausalHierarchyPackedCounter(t_uint64 rows,t_uint64 count,t_uint64 dimension,t_uint64 known) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 first 0 t_uint64 value 0
+        }
+        while @i < @count;
+            value = TemporalCellGet(@rows, @i * 4 + 3);
+            first = TemporalCellGet(@rows, @i * 4);
+            if @value > @known && @dimension >= @first && @dimension <= TemporalCellGet(@rows, @i * 4 + 1);
+                if (@dimension - @first) % TemporalCellGet(@rows, @i * 4 + 2) == 0;
+                    known = @value;
+                end;
+            end;
+            ++i;
+        end;
+        return @known;
+    }
+
+    // Private packed input may contain overlapping progressions. A leaf
+    // represents their maximum. All coordinates and allocation preflight
+    // are checked before mutation. The single leaf identity participates
+    // in the same persistent union and carries as ordinary lattice leaves.
+    func TemporalTypedCausalHierarchyAppendPacked(t_uint64 arena,t_uint64 extent,t_uint64 root,t_uint64 rows,t_uint64 rowExtent,t_uint64 count) -> t_uint64
+    {
+        local
+        {
+            t_uint64 used 0 t_uint64 i 0 t_uint64 first 0 t_uint64 last 0
+            t_uint64 step 0 t_uint64 value 0 t_uint64 min 0 t_uint64 max 0
+            t_uint64 ceiling 0 t_uint64 anchor 0 t_uint64 hull 0 t_uint64 mask 0
+            t_uint64 delta 0 t_uint64 leafCells 0
+        }
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent);
+        if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @root) || @count == 0 || @count > 128 || !TemporalTypedVectorExtent(@rows, @rowExtent) || @count > @rowExtent / 4 || !TemporalTypedJournalDisjoint(@arena, @extent, @rows, @rowExtent);
+            return 0;
+        end;
+        min = 0xFFFF_FFFF_FFFF_FFFF;
+        anchor = TemporalCellGet(@rows, 0);
+        while @i < @count;
+            first = TemporalCellGet(@rows, @i * 4);
+            last = TemporalCellGet(@rows, @i * 4 + 1);
+            step = TemporalCellGet(@rows, @i * 4 + 2);
+            value = TemporalCellGet(@rows, @i * 4 + 3);
+            if @step == 0 || @first > @last || @value == 0 || (@last - @first) % @step != 0;
+                return 0;
+            end;
+            if @first < @min;
+                min = @first;
+            end;
+            if @last > @max;
+                max = @last;
+            end;
+            if @value > @ceiling;
+                ceiling = @value;
+            end;
+            if @first >= @anchor;
+                delta = @first - @anchor;
+            else;
+                delta = @anchor - @first;
+            end;
+            hull = TemporalTypedCausalHierarchyGcd(@hull, @delta);
+            if @first != @last;
+                hull = TemporalTypedCausalHierarchyGcd(@hull, @step);
+            end;
+            if @mask != 0xFFFF_FFFF_FFFF_FFFF;
+                mask = @mask | TemporalTypedCausalHierarchyRunMask(@first / @step, @last / @step, @step, @first % @step);
+            end;
+            ++i;
+        end;
+        leafCells = 9 + @count * 4;
+        if @leafCells > @extent - @used || !TemporalTypedCausalHierarchyUnionFits(TemporalTypedCausalHierarchyBlocks(@arena, @root), 1, @extent - @used - @leafCells);
+            return 0;
+        end;
+        call TemporalCellSet(@arena, @used, 4);
+        call TemporalCellSet(@arena, @used + 1, 0);
+        call TemporalCellSet(@arena, @used + 2, @min);
+        call TemporalCellSet(@arena, @used + 3, @max);
+        call TemporalCellSet(@arena, @used + 4, @ceiling);
+        call TemporalCellSet(@arena, @used + 5, @hull);
+        call TemporalCellSet(@arena, @used + 6, @count);
+        call TemporalCellSet(@arena, @used + 7, 0);
+        call TemporalCellSet(@arena, @used + 8, @mask);
+        i = 0;
+        while @i < @count * 4;
+            call TemporalCellSet(@arena, @used + 9 + @i, TemporalCellGet(@rows, @i));
+            ++i;
+        end;
+        call TemporalCellSet(@arena, 1, @used + @leafCells);
+        return TemporalTypedCausalHierarchyCarryExisting(@arena, @root, @used);
+    }
+
+    // A conservative pointwise upper bound without visiting leaves.
+    // Root envelopes, occupied residues and hull reject incompatible
+    // root trees. No value-dependent result is cached.
+    func TemporalTypedCausalHierarchyPointCeiling(t_uint64 arena,t_uint64 root,t_uint64 dimension) -> t_uint64
+    {
+        local
+        {
+            t_uint64 known 0 t_uint64 tree 0 t_uint64 first 0
+            t_uint64 modulus 0 t_uint64 residueBit 0 t_uint64 ceiling 0
+        }
+        residueBit = 1UL << (@dimension & 63);
+        while @root != 0;
+            tree = TemporalCellGet(@arena, @root + 1);
+            first = TemporalCellGet(@arena, @tree + 2);
+            ceiling = TemporalCellGet(@arena, @tree + 4);
+            if @ceiling > @known && @dimension >= @first && @dimension <= TemporalCellGet(@arena, @tree + 3) && (TemporalCellGet(@arena, @tree + 8) & @residueBit) != 0;
+                modulus = TemporalCellGet(@arena, @tree + 5);
+                if @modulus <= 1 || (@dimension - @first) % @modulus == 0;
+                    known = @ceiling;
+                end;
+            end;
+            root = TemporalCellGet(@arena, @root + 2);
+        end;
+        return @known;
+    }
+
+    // Exact pointwise meet: min(max(left), max(right)), not max of
+    // corresponding leaf minima. Aligned single-root DAGs share one
+    // geometry traversal. Every other case uses bounded exact maxima.
+    func TemporalTypedCausalHierarchyMeetCounter(t_uint64 arena,t_uint64 extent,t_uint64 lhs,t_uint64 rhs,t_uint64 dimension,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 used 0 t_uint64 leftCeiling 0 t_uint64 rightCeiling 0
+            t_uint64 leftTree 0 t_uint64 rightTree 0 t_uint64 limit 0
+            t_uint64 value 0
+        }
+        used = TemporalTypedCausalHierarchyUsed(@arena, @extent);
+        if @used == 0 || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @lhs) || !TemporalTypedCausalHierarchyRootValid(@arena, @used, @rhs) || @scratchExtent < 64 || !TemporalTypedVectorExtent(@scratch, @scratchExtent) || !TemporalTypedJournalDisjoint(@arena, @extent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        if @lhs == 0 || @rhs == 0;
+            return 0;
+        end;
+        if @lhs == @rhs;
+            return TemporalTypedCausalHierarchyCounter(@arena, @extent, @lhs, @dimension, @scratch, @scratchExtent);
+        end;
+        leftCeiling = TemporalTypedCausalHierarchyPointCeiling(@arena, @lhs, @dimension);
+        rightCeiling = TemporalTypedCausalHierarchyPointCeiling(@arena, @rhs, @dimension);
+        if @leftCeiling == 0 || @rightCeiling == 0;
+            return 0;
+        end;
+        limit = @leftCeiling;
+        if @rightCeiling < @limit;
+            limit = @rightCeiling;
+        end;
+        if @scratchExtent >= 128 && TemporalCellGet(@arena, @lhs + 2) == 0 && TemporalCellGet(@arena, @rhs + 2) == 0;
+            leftTree = TemporalCellGet(@arena, @lhs + 1);
+            rightTree = TemporalCellGet(@arena, @rhs + 1);
+            if TemporalTypedCausalTopologyDagAligned(@arena, @leftTree, @rightTree);
+                return TemporalTypedCausalTopologyDagMeetAligned(@arena, @leftTree, @rightTree, @dimension, @limit, @scratch);
+            end;
+        end;
+        if @leftCeiling <= @rightCeiling;
+            value = TemporalTypedCausalHierarchyCounterLimit(@arena, @extent, @lhs, @dimension, @scratch, @scratchExtent, @limit);
+            return TemporalTypedCausalHierarchyCounterLimit(@arena, @extent, @rhs, @dimension, @scratch, @scratchExtent, @value);
+        end;
+        value = TemporalTypedCausalHierarchyCounterLimit(@arena, @extent, @rhs, @dimension, @scratch, @scratchExtent, @limit);
+        return TemporalTypedCausalHierarchyCounterLimit(@arena, @extent, @lhs, @dimension, @scratch, @scratchExtent, @value);
+    }
+}

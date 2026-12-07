@@ -12,18 +12,18 @@ module (name:"repro", version:"1.2.3", author:"Ubytec")
 {
 func Main() -> t_int64
 {
-t_int64 n 0
-while @n < 2
-load @n
-inc
-store @n
-end
-if @n == 2
-push 42
-else
-push 0
-end
-return
+t_int64 n 0;
+while @n < 2;
+load n;
+inc;
+store n;
+end;
+if @n == 2;
+push 42;
+else;
+push 0;
+end;
+return;
 }
 }
 """;

@@ -64,7 +64,7 @@ def main():
                 project = ROOT.parent.parent/"Ubytec/Ubytec.csproj"
                 command(["dotnet", "build", project, "-c", "Release", "-p:EnableDocFxOnBuild=false",
                          "-p:GenerateDocumentationFile=false"], timeout=120)
-                dll = project.parent/"bin/Release/net9.0/Ubytec.dll"
+                dll = project.parent/"bin/Release/net10.0/Ubytec.dll"
             dll = dll.resolve()
             compiler_args = ["dotnet", dll, ROOT/"ubytec/attacks.ubc", "--library", "-o", assembly]
             for function, symbol in EXPORTS.items():

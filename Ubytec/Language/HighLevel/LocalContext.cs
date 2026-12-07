@@ -6,13 +6,19 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.HighLevel
 {
+    /// <summary>Lexical declaration group for variables and nested callables.</summary>
     public readonly struct LocalContext : IUbytecHighLevelEntity
     {
+        /// <summary>Local variable declarations.</summary>
         public Variable[] Variables { get; }
+        /// <summary>Declared functions.</summary>
         public Func[] Functions { get; }
+        /// <summary>Declared actions.</summary>
         public Action[] Actions { get; }
+        /// <summary>Identifier of the declaration or declaration context; not a dynamic runtime identity.</summary>
         public Guid ID { get; }
 
+        /// <summary>Construct and validate the local context declaration.</summary>
         public LocalContext(Variable[] variables, Func[] funcs, Action[] actions, Guid id)
         {
             Variables= variables;
@@ -22,6 +28,7 @@ namespace Ubytec.Language.HighLevel
             Validate();
         }
 
+        /// <summary>Validate uniqueness and validity of local declarations.</summary>
         public void Validate()
         {
             var memberNames = new HashSet<string>();
@@ -51,6 +58,7 @@ namespace Ubytec.Language.HighLevel
             }
         }
 
+        /// <summary>Emit the declaration through the legacy NASM compilation path using the supplied scopes.</summary>
         public string Compile(CompilationScopes scopes)
         {
             // Push local scope with unique labels

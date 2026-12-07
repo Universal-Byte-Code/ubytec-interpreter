@@ -6,14 +6,14 @@ public class ModuleCallTests
     private const string Source = """
         module (name:"calls", version:"0.1", author:"Ubytec") {
         func Main() -> t_int64 {
-        push 1
-        push 4096
-        push 16
-        push 1
-        push 0
-        push 8192
-        call ModuleInvoke
-        return
+        push 1;
+        push 4096;
+        push 16;
+        push 1;
+        push 0;
+        push 8192;
+        call ModuleInvoke;
+        return;
         }
         }
         """;
@@ -29,7 +29,7 @@ public class ModuleCallTests
     }
     [Fact]
     public void BridgeValidatesArgumentDepth() =>
-        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source.Replace("push 8192",""),
+        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source.Replace("push 8192;",""),
             emitProcessEntryPoint:false, enableModuleCalls:true));
     [Fact]
     public void BridgeRequiresLibraryCompilation() =>

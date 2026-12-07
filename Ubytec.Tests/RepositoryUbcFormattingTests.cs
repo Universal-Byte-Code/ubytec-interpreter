@@ -1,3 +1,4 @@
+using Ubytec.Language.AST;
 using Ubytec.Language.Tools;
 using Xunit;
 
@@ -20,6 +21,34 @@ public class RepositoryUbcFormattingTests
         Assert.True(
             offenders.Length == 0,
             "UBC source must use canonical four-space structural indentation:\n" + string.Join('\n', offenders));
+    }
+
+    [Fact]
+    public void RepositorySourcesUseStrictStatementSyntax()
+    {
+        string root = FindRepositoryRoot();
+        string[] paths = new[] { "runtime", "examples", "corpus", "prototypes" }
+            .SelectMany(directory => Directory.EnumerateFiles(Path.Combine(root, directory),
+                "*.ubc", SearchOption.AllDirectories))
+            .OrderBy(path => path, StringComparer.Ordinal).ToArray();
+        Assert.NotEmpty(paths);
+        var failures = new List<string>();
+        foreach (string path in paths)
+        {
+            string relativePath = Path.GetRelativePath(root, path);
+            try
+            {
+                string source = File.ReadAllText(path).ReplaceLineEndings("\n");
+                if (relativePath == Path.Combine("corpus", "libft", "text-benchmark.ubc"))
+                    source = "module (name:\"text_benchmark\",version:\"0.1\",author:\"Ubytec\")\n{\n" + source + "\n}";
+                SourceCompiler.ParseReferenceDeclarations(new ModuleContracts().Read(source));
+            }
+            catch (Exception error)
+            {
+                failures.Add(relativePath + ": " + error.Message);
+            }
+        }
+        Assert.True(failures.Count == 0, "Strict statement syntax failures:\n" + string.Join('\n', failures));
     }
 
     private static bool IsCanonicallyFormatted(string path)

@@ -37,7 +37,7 @@ def main():
             report["compilation"]={"mode":"precompiled-assembly-handoff","assembly_sha256":digest(asm)}
         else:
             repo=ROOT.parents[1]
-            dll=repo/"Ubytec/bin/Release/net9.0/Ubytec.dll"
+            dll=repo/"Ubytec/bin/Release/net10.0/Ubytec.dll"
             command(["dotnet","build",repo/"Ubytec/Ubytec.csproj","-c","Release",
                      "-p:EnableDocFxOnBuild=false","-p:GenerateDocumentationFile=false","--nologo"])
             compiler=["dotnet",dll,ROOT/"ubytec/modules/caller.ubc","--library","--module-calls","-o",asm]

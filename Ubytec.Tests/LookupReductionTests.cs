@@ -10,54 +10,54 @@ public class LookupReductionTests
         module (name:"lookup_contract",version:"0.1",author:"Ubytec") {
         func Find(t_uint64 records,t_uint64 count,t_uint64 key,t_uint64 length) -> t_uint64 {
         local { t_uint64 i {{start}} t_uint64 j 7 t_uint64 entryptr 11 t_uint64 name 13 }
-        while @i < @count
-        load @records
-        load @i
-        push {{stride}}
-        mul
-        add
-        store @entryptr
-        load @entryptr
-        push {{lengthOffset}}
-        add
-        load t_uint64
-        load @length
-        eq
-        if
-        load @entryptr
-        load t_uint64
-        store @name
-        push 0
-        store @j
-        while @j < @length
-        load @name
-        load @j
-        add
-        load t_byte
-        load @key
-        load @j
-        add
-        load t_byte
-        neq
-        if
-        break
-        end
-        load @j
-        inc
-        store @j
-        end
-        if @j == @length
-        load @i
-        inc
-        return
-        end
-        end
-        load @i
-        inc
-        store @i
-        end
-        push 0
-        return
+        while @i < @count;
+        load records;
+        load i;
+        push {{stride}};
+        mul;
+        add;
+        store entryptr;
+        load entryptr;
+        push {{lengthOffset}};
+        add;
+        load t_uint64;
+        load length;
+        eq;
+        if;
+        load entryptr;
+        load t_uint64;
+        store name;
+        push 0;
+        store j;
+        while @j < @length;
+        load name;
+        load j;
+        add;
+        load t_byte;
+        load key;
+        load j;
+        add;
+        load t_byte;
+        neq;
+        if;
+        break;
+        end;
+        load j;
+        inc;
+        store j;
+        end;
+        if @j == @length;
+        load i;
+        inc;
+        return;
+        end;
+        end;
+        load i;
+        inc;
+        store i;
+        end;
+        push 0;
+        return;
         }
         }
         """;
@@ -126,9 +126,9 @@ public class LookupReductionTests
     [Theory]
     [InlineData("load t_byte","load t_sbyte")]
     [InlineData("while @i < @count","while @i <= @count")]
-    [InlineData("push 24\nmul","push 0\nmul")]
-    [InlineData("push 0\nstore @j","push 1\nstore @j")]
-    [InlineData("load @i\ninc\nreturn","load @i\nreturn")]
+    [InlineData("push 24;\nmul;","push 0;\nmul;")]
+    [InlineData("push 0;\nstore j;","push 1;\nstore j;")]
+    [InlineData("load i;\ninc;\nreturn;","load i;\nreturn;")]
     [InlineData("if @j == @length","if @j != @length")]
     public void DifferentConditionsWidthsAndEffectsRemainOnReference(string before,string after)
     {

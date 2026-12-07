@@ -8,16 +8,24 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.HighLevel
 {
+    /// <summary>High-level enumeration declaration with integral member values and optional bitfield semantics.</summary>
     public readonly struct Enum : IUbytecContextEntity
     {
+        /// <summary>Name of the declaration.</summary>
         public string Name { get; }
+        /// <summary>Identifier of the declaration or declaration context; not a dynamic runtime identity.</summary>
         public Guid ID { get; }
+        /// <summary>Declared underlying primitive representation.</summary>
         public PrimitiveType TypeSize { get; }
+        /// <summary>Declared modifiers, subject to declaration validation.</summary>
         public TypeModifiers Modifiers { get; }
+        /// <summary>Whether the enumeration is declared as a bitfield.</summary>
         public bool IsBitfield { get; }
 
+        /// <summary>Declared member names and integral values.</summary>
         public (string Name, long Value)[] Members { get; }
 
+        /// <summary>Construct and validate the enumeration declaration.</summary>
         public Enum(string name, (string Name, long Value)[] members, Guid id, PrimitiveType typeSize = PrimitiveType.Byte, bool isBitField = false, TypeModifiers modifiers = TypeModifiers.None)
         {
             Name= name;
@@ -29,6 +37,7 @@ namespace Ubytec.Language.HighLevel
             Validate();
         }
 
+        /// <summary>Validate the enumeration declaration and its member values.</summary>
         public void Validate()
         {
             if (string.IsNullOrWhiteSpace(Name))
@@ -39,7 +48,7 @@ namespace Ubytec.Language.HighLevel
                 throw new Exception($"Enum '{Name}' cannot have modifiers: {Modifiers}.");
 
             if ((Modifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected |
-                              TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
+                              TypeModifiers.Internal)).CountSetBits() > 1)
                 throw new Exception($"Enum '{Name}' cannot have more than one access modifier.");
 
             if ((Modifiers & (TypeModifiers.Global | TypeModifiers.Local)).CountSetBits() > 1)
@@ -78,6 +87,7 @@ namespace Ubytec.Language.HighLevel
                 throw new Exception($"Enum '{Name}' is declared as {(IsBitfield ? "" : "non-")}bitfield, but values do {(isBitfield ? "" : "not ")}match.");
         }
 
+        /// <summary>Emit the declaration through the legacy NASM compilation path using the supplied scopes.</summary>
         public string Compile(CompilationScopes scopes)
         {
             scopes.Push(new ScopeContext

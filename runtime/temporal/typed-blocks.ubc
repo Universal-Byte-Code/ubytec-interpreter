@@ -1,0 +1,189 @@
+module (name:"temporal_typed_blocks",version:"0.1",author:"Ubytec")
+{
+    // One mark per active non-root scope. Low 7 bits: entry prefix + 1.
+    // Bit 7 means the BLOCK has an explicit input contract (protected floor).
+    // Zero denotes a scope that is not a BLOCK.
+    func TemporalTypedBlockMark(t_uint64 scope,t_uint64 index) -> t_uint64 => TemporalCellGet(@scope, 257 + @index);
+
+    func TemporalTypedBlockMarkSized(t_uint64 scope,t_uint64 index,t_uint64 capacity) -> t_uint64
+    {
+        t_uint64 offset = TemporalTypedScopeMarkOffset(@capacity, @index);
+        if @scope == 0 || @offset == 0 || TemporalCellGet(@scope, 1) > @capacity || @index >= TemporalCellGet(@scope, 1);
+            return 0;
+        end;
+        return TemporalCellGet(@scope, @offset - 1);
+    }
+
+    func TemporalTypedBlockSetMarkSized(t_uint64 scope,t_uint64 index,t_uint64 capacity,t_uint64 mark) -> t_uint64
+    {
+        t_uint64 offset = TemporalTypedScopeMarkOffset(@capacity, @index);
+        if @scope == 0 || @offset == 0 || TemporalCellGet(@scope, 1) > @capacity || @index >= TemporalCellGet(@scope, 1);
+            return 0;
+        end;
+        if @mark != 0 && ((@mark & 127) == 0 || (@mark & 127) > 65 || @mark > 193);
+            return 0;
+        end;
+        call TemporalCellSet(@scope, @offset - 1, @mark);
+        return 1;
+    }
+
+    func TemporalTypedBlockFloor(t_uint64 scope) -> t_uint64
+    {
+        return TemporalTypedBlockFloorSized(@scope, 127);
+    }
+
+    // 65 cannot be a valid protected floor; callers must reject it.
+    func TemporalTypedBlockFloorSized(t_uint64 scope,t_uint64 capacity) -> t_uint64
+    {
+        if @scope == 0 || @capacity > 127 || TemporalCellGet(@scope, 1) > @capacity;
+            return 65;
+        end;
+        t_uint64 i = 0;
+        t_uint64 floor = 0;
+        t_uint64 mark = 0;
+        while @i < TemporalCellGet(@scope, 1);
+            mark = TemporalCellGet(@scope, 3 + @capacity * 2 + @i);
+            if (@mark & 128) != 0;
+                t_uint64 prefix = (@mark & 127) - 1;
+                if @prefix > @floor;
+                    floor = @prefix;
+                end;
+            end;
+            ++i;
+        end;
+        return @floor;
+    }
+
+    // Return 0 invalid, 1 success, 2 checked conversion trap.
+    // Validate all conversions before changing either operand row.
+    func TemporalTypedBlockEnter(t_uint64 bytes,t_uint64 offset,t_uint64 keys,t_uint64 values,t_uint64 height,t_uint64 floor) -> t_uint64
+    {
+        return TemporalTypedBlockEnterCore(@bytes, @offset, @keys, @values, @height, @floor, 0);
+    }
+
+    func TemporalTypedBlockEnterCore(t_uint64 bytes,t_uint64 offset,t_uint64 keys,t_uint64 values,t_uint64 height,t_uint64 floor,t_uint64 pool) -> t_uint64
+    {
+        local
+        {
+            t_uint64 inputs 0 t_uint64 i 0 t_uint64 index 0
+            t_uint64 primitive 0 t_uint64 bits 0 t_uint64 policy 0
+        }
+        inputs = TemporalReadU32(@bytes, @offset + 1);
+        if @inputs == 4294967295;
+            return 1;
+        end;
+        if @height < @floor || @inputs > @height - @floor;
+            return 0;
+        end;
+        policy = TemporalAuthorityReadByte(@bytes, @offset + 6 + @inputs);
+        while @i < @inputs;
+            index = @height - @inputs + @i + 1;
+            if !TemporalTypedFlowOrdinary(@pool, TemporalCellGet(@keys, @index));
+                return 0;
+            end;
+            primitive = TemporalAuthorityReadByte(@bytes, @offset + 5 + @i);
+            if TemporalTypedFlowScalar(@pool, @primitive) == 0;
+                return 0;
+            end;
+            bits = TemporalCellGet(@values, @index);
+            if @policy != 0 && TemporalTypedCanonical(@primitive, @bits) != @bits;
+                return 2;
+            end;
+            ++i;
+        end;
+        i = 0;
+        while @i < @inputs;
+            index = @height - @inputs + @i + 1;
+            primitive = TemporalAuthorityReadByte(@bytes, @offset + 5 + @i);
+            call TemporalTypedOperandSet(@keys, @values, @index, TemporalTypedFlowScalar(@pool, @primitive), TemporalTypedCanonical(@primitive, TemporalCellGet(@values, @index)));
+            ++i;
+        end;
+        return 1;
+    }
+
+    func TemporalTypedBlockComplete(t_uint64 bytes,t_uint64 headerOffset,t_uint64 headerPc,t_uint64 scope,t_uint64 keys,t_uint64 values,t_uint64 height) -> t_uint64
+    {
+        return TemporalTypedBlockCompleteCore(@bytes, @headerOffset, @headerPc, @scope, @keys, @values, @height, 0);
+    }
+
+    func TemporalTypedBlockCompleteCore(t_uint64 bytes,t_uint64 headerOffset,t_uint64 headerPc,t_uint64 scope,t_uint64 keys,t_uint64 values,t_uint64 height,t_uint64 pool) -> t_uint64
+    {
+        return TemporalTypedBlockCompleteSized(@bytes, @headerOffset, @headerPc, @scope, @keys, @values, @height, @pool, 127);
+    }
+
+    func TemporalTypedBlockCompleteSized(t_uint64 bytes,t_uint64 headerOffset,t_uint64 headerPc,t_uint64 scope,t_uint64 keys,t_uint64 values,t_uint64 height,t_uint64 pool,t_uint64 capacity) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 mark 0 t_uint64 inputs 0 t_uint64 resultType 0
+            t_uint64 prefix 0 t_uint64 bits 0 t_uint64 canonical 0
+        }
+        if @scope == 0 || @capacity > 127 || TemporalCellGet(@scope, 1) > @capacity;
+            return 0;
+        end;
+        while @i < TemporalCellGet(@scope, 1);
+            if TemporalCellGet(TemporalTypedScopeRow(@scope, @i), 0) == @headerPc + 1;
+                mark = TemporalCellGet(@scope, 3 + @capacity * 2 + @i);
+                break;
+            end;
+            ++i;
+        end;
+        if @mark == 0;
+            return 0;
+        end;
+        prefix = (@mark & 127) - 1;
+        inputs = TemporalReadU32(@bytes, @headerOffset + 1);
+        if @inputs == 4294967295;
+            inputs = 0;
+        end;
+        resultType = TemporalAuthorityReadByte(@bytes, @headerOffset + 5 + @inputs);
+        if @resultType == 0;
+            return @height == @prefix;
+        end;
+        if @height != @prefix + 1 || !TemporalTypedFlowOrdinary(@pool, TemporalCellGet(@keys, @height));
+            return 0;
+        end;
+        bits = TemporalCellGet(@values, @height);
+        canonical = TemporalTypedCanonical(@resultType, @bits);
+        if TemporalAuthorityReadByte(@bytes, @headerOffset + 6 + @inputs) != 0 && @canonical != @bits;
+            return 2;
+        end;
+        t_uint64 key = TemporalTypedFlowScalar(@pool, @resultType);
+        if @key == 0;
+            return 0;
+        end;
+        call TemporalTypedOperandSet(@keys, @values, @height, @key, @canonical);
+        return 1;
+    }
+
+    func TemporalTypedPower(t_uint64 value,t_uint64 exponent) -> t_uint64
+    {
+        t_uint64 result = 1;
+        while @exponent != 0;
+            if (@exponent & 1) != 0;
+                result = @result * @value;
+            end;
+            value = @value * @value;
+            exponent = @exponent >>> 1;
+        end;
+        return @result;
+    }
+
+    // Exact 64-bit case bits; case order and fallback come from wire.
+    func TemporalTypedSelect(t_uint64 bytes,t_uint64 offset,t_uint64 selector) -> t_uint64
+    {
+        t_uint64 count = TemporalReadU32(@bytes, @offset + 5);
+        t_uint64 i = 0;
+        t_uint64 candidate = 0;
+        while @i < @count;
+            push @bytes + @offset + 9 + @i * 12;
+            load t_uint64;
+            store candidate;
+            if @candidate == @selector;
+                return TemporalReadU32(@bytes, @offset + 17 + @i * 12);
+            end;
+            ++i;
+        end;
+        return TemporalReadU32(@bytes, @offset + 1);
+    }
+}

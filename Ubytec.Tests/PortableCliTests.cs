@@ -10,14 +10,14 @@ public sealed class PortableCliTests
         {
             func Helper() -> t_int64
             {
-                push 7
-                return
+                push 7;
+                return;
             }
 
             func Main() -> t_int64
             {
-                push 42
-                return
+                push 42;
+                return;
             }
         }
         """;
@@ -28,8 +28,8 @@ public sealed class PortableCliTests
         {
             func Echo(t_int64 value) -> t_int64
             {
-                load @value
-                return
+                load value;
+                return;
             }
         }
         """;

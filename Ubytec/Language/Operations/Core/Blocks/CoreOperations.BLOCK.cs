@@ -11,12 +11,21 @@ namespace Ubytec.Language.Operations
 {
     public static partial class CoreOperations
     {
+        /// <summary>Open a lexical block, optionally declaring a result and a scalar input contract.</summary>
+        /// <param name="BlockType">Optional result type.</param>
+        /// <param name="Variables">Variables declared in the block scope.</param>
+        /// <param name="InputTypes">Ordered scalar input types for a contract block, when supplied.</param>
+        /// <param name="Checked">Whether the explicit block contract requests checked conversion.</param>
+        /// <param name="LabelIDx">Optional source label identifier.</param>
         public readonly record struct BLOCK(UType? BlockType = null, SyntaxExpression? Variables = null,
             UType[]? InputTypes = null, bool Checked = false, int? LabelIDx = null) : IBlockOpCode, IOpVariableScope, IOpCodeFactory, IEquatable<BLOCK>
         {
+            /// <summary>Assigned core opcode byte.</summary>
             public const byte OP = 0x02;
+            /// <summary>Core opcode byte of this instruction.</summary>
             public readonly byte OpCode => OP;
 
+            /// <summary>Construct the instruction from source operands, rejecting unsupported forms.</summary>
             public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
             {
                 if (tokens.Skip(1).Any(t => t.Source.Contains('(') ||
@@ -35,12 +44,9 @@ namespace Ubytec.Language.Operations
                     return new BLOCK { BlockType = typeWithFlags, Variables = new([.. variables]) };
                 }
 
-                if (operands.Length >= 2 && operands[^1] is TypeModifiers customFlags && operands[..^1].All(o => o is char))
-                {
-                    var typeName = new string(operands[..^1].Cast<char>().ToArray());
-                    var typeWithFlags = new UType(PrimitiveType.CustomType, customFlags, UType.TypeIDLUT[typeName], typeName);
-                    return new BLOCK { BlockType = typeWithFlags, Variables = new([.. variables]) };
-                }
+                if (operands.Length == 1 && operands[0] is UType nominal &&
+                    nominal.Type == PrimitiveType.CustomType && nominal.ID.HasValue && nominal.ID.Value != Guid.Empty)
+                    return new BLOCK { BlockType = nominal, Variables = new([.. variables]) };
 
                 throw new SyntaxException(0x02BADBEEF,
                     $"BLOCK opcode received unrecognized operands: {string.Join(", ", operands.Select(o => o?.ToString() ?? "null"))}");
@@ -77,6 +83,7 @@ namespace Ubytec.Language.Operations
                 return new BLOCK(ParseType(match.Groups[4].Value, true), new([.. variables]), inputs, match.Groups[1].Success, label);
             }
 
+            /// <summary>Emit this instruction through the native compilation path.</summary>
             public string Compile(CompilationScopes scopes) => ((IOpCode)this).Compile(scopes);
 
             string IUbytecEntity.Compile(CompilationScopes scopes)

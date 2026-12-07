@@ -37,7 +37,8 @@ namespace Ubytec.Language.Syntax.TypeSystem
             Protected = 1 << 6,
             /// <summary>Internal visibility.</summary>
             Internal = 1 << 7,
-            /// <summary>Secret or restricted visibility.</summary>
+            // Confidentiality (orthogonal to access)
+            /// <summary>Requires cryptographically protected entity content; never a visibility grant.</summary>
             Secret = 1 << 8,
 
             // Mutability

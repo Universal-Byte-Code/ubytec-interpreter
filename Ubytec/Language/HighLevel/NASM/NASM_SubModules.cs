@@ -6,8 +6,10 @@ using static Ubytec.Language.Tools.FormattingHelper;
 
 namespace Ubytec.Language.HighLevel.NASM
 {
+    /// <summary>Legacy NASM emission helper. Append nested module assembly.</summary>
     public struct NASM_SubModules<T> where T : IUbytecHighLevelEntity
     {
+        /// <summary>Append nested module assembly.</summary>
         public NASM_SubModules(CompilationScopes scopes, StringBuilder sb, T contextEntity, bool nullableSubModules = false)
         {
             if (!contextEntity.HasProperty(nameof(Module.SubModules))) throw new NotImplementedException($"Property {nameof(Module.SubModules)} does not exists in type {typeof(T).Name}.");

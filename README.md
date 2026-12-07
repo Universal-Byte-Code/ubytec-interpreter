@@ -1,6 +1,6 @@
 # Ubytec interpreter
 
-Prototype compiler for Universal Byte Code, implemented in C#/.NET 9.
+Prototype compiler for Universal Byte Code, implemented in C#/.NET 10.
 The current backend emits NASM for Linux x86-64.
 
 Implemented and tested: integer stack operations, arithmetic, bits, comparisons,
@@ -44,6 +44,14 @@ metadata with deterministic binary framing. `--indexed-executable` additionally
 lowers supported function, frame, type and module-boundary references to canonical
 indices while remaining architecture-neutral. AST-only PMF output remains the
 default. See [Portable Module Format](Wiki/docs/portable-module-format.md).
+
+## Runtime architecture and integration backlog
+
+The autonomous temporal runtime is written in UBC. The managed implementation
+is a reference and may also be distributed as an optional self-contained runtime;
+executing the self-hosted runtime must not require C# or .NET. See the
+[integration backlog](Wiki/docs/integration-backlog.md) for implementation gaps
+and the criteria for closing them.
 
 ## Tests and supported subset
 

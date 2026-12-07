@@ -15,20 +15,20 @@ public class PortableBinaryVerifierTests
         {
             func Local(t_int64 value) -> t_int64
             {
-                load @value
-                push 1
-                add
-                return
+                load value;
+                push 1;
+                add;
+                return;
             }
 
             func Main(t_int64 value) -> t_int64
             {
-                load @value
-                call Local
-                push 1000
-                push 16384
-                call Remote
-                return
+                load value;
+                call Local;
+                push 1000;
+                push 16384;
+                call Remote;
+                return;
             }
         }
         """;
@@ -41,8 +41,8 @@ public class PortableBinaryVerifierTests
             {
                 func Main() -> t_int64
                 {
-                    push 42
-                    return
+                    push 42;
+                    return;
                 }
             }
             """;
@@ -125,10 +125,10 @@ public class PortableBinaryVerifierTests
             {
                 func Main() -> t_int64
                 {
-                    push 1
-                    dup
-                    add
-                    return
+                    push 1;
+                    dup;
+                    add;
+                    return;
                 }
             }
             """;
@@ -151,18 +151,18 @@ public class PortableBinaryVerifierTests
             {
                 func Pair(t_int64 left, t_int64 right) -> t_int64
                 {
-                    load @left
-                    load @right
-                    add
-                    return
+                    load left;
+                    load right;
+                    add;
+                    return;
                 }
 
                 func Main() -> t_int64
                 {
-                    push 1
-                    dup
-                    call Pair
-                    return
+                    push 1;
+                    dup;
+                    call Pair;
+                    return;
                 }
             }
             """;
@@ -186,11 +186,11 @@ public class PortableBinaryVerifierTests
             {
                 func Main() -> t_int64
                 {
-                    push 4096
-                    push 1000
-                    push 16384
-                    call Remote
-                    return
+                    push 4096;
+                    push 1000;
+                    push 16384;
+                    call Remote;
+                    return;
                 }
             }
             """;
@@ -218,10 +218,10 @@ public class PortableBinaryVerifierTests
                     {
                         readonly t_int64 value 1
                     }
-                    push 2
-                    load @value
-                    add
-                    return
+                    push 2;
+                    load value;
+                    add;
+                    return;
                 }
             }
             """;
@@ -244,8 +244,8 @@ public class PortableBinaryVerifierTests
             {
                 func Main() -> t_int64
                 {
-                    push 42
-                    return
+                    push 42;
+                    return;
                 }
             }
             """;
@@ -269,13 +269,13 @@ public class PortableBinaryVerifierTests
             {
                 func Anchor() -> t_int64
                 {
-                    push 1
-                    return
+                    push 1;
+                    return;
                 }
 
                 action Stop()
                 {
-                    return
+                    return;
                 }
             }
             """;
@@ -304,13 +304,13 @@ public class PortableBinaryVerifierTests
                     {
                         t_int64 value 1
                     }
-                    load @value
-                    return
+                    load value;
+                    return;
                 }
 
                 action Marker()
                 {
-                    return
+                    return;
                 }
             }
             """;

@@ -1,0 +1,52 @@
+name: .NET 9 to 10 paired migration baseline
+permissions:
+  contents: read
+# Experimental campaigns are explicit, not per-commit regression gates.
+on:
+  workflow_dispatch:
+concurrency:
+  group: dotnet-migration-baseline-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            9.0.x
+            10.0.x
+      - name: Build pre-migration and current revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=5e086f674c2721d7c944e681de6e1e983a128c7b
+          git fetch --no-tags --depth=1 origin "$baseline"
+          git worktree add --detach "$RUNNER_TEMP/net9-base" "$baseline"
+          printf '%s\n' '{"sdk":{"version":"9.0.100","rollForward":"latestFeature","allowPrerelease":false}}' > "$RUNNER_TEMP/net9-base/global.json"
+          mkdir -p artifacts/dotnet-migration
+          (
+            cd "$RUNNER_TEMP/net9-base"
+            git rev-parse HEAD
+            dotnet --info
+            dotnet build benchmarks/performance/RuntimeProfile/RuntimeProfile.csproj -c Release -p:EnableDocFxOnBuild=false -o "$RUNNER_TEMP/net9-profile"
+          ) | tee artifacts/dotnet-migration/net9-build.txt
+          (
+            git rev-parse HEAD
+            dotnet --info
+            dotnet build benchmarks/performance/RuntimeProfile/RuntimeProfile.csproj -c Release -p:EnableDocFxOnBuild=false -o "$RUNNER_TEMP/net10-profile"
+          ) | tee artifacts/dotnet-migration/net10-build.txt
+      - name: Paired runtime measurements
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tiered in 0 1; do
+            python benchmarks/performance/region-research/paired.py "$RUNNER_TEMP/net9-profile/Ubytec.RuntimeProfile.dll" "$RUNNER_TEMP/net10-profile/Ubytec.RuntimeProfile.dll" --pairs 8 --tiered "$tiered" | tee "artifacts/dotnet-migration/net9-vs-net10-tiered-$tiered.csv"
+          done
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: dotnet-migration-baseline
+          path: artifacts/dotnet-migration

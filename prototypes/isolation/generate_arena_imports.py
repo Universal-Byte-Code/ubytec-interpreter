@@ -13,7 +13,7 @@ import argparse,re,subprocess
 from pathlib import Path
 IMPORT=re.compile(r'^\s*import\s+(\w+)\s+from\s+\w+\.\w+\s*\(([^)]*)\)\s*->\s*(\w+)\s*$',re.M)
 REPO=Path(__file__).resolve().parents[2]
-FORMATTER_DLL=REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll'
+FORMATTER_DLL=REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll'
 FORMATTER_INPUTS=(
     REPO/'Directory.Build.props',
     REPO/'Ubytec/Ubytec.csproj',
@@ -54,11 +54,11 @@ def emit_wrappers(source):
         name='Arena_'+alias
         if name in names:raise ValueError('Wrapper name collision: '+name)
         names.add(name);params=[];locals=[];body=[]
-        def load(v):body.append('load @'+v)
+        def load(v):body.append('load '+v)
         def zero_result():load('resultcell');body.extend(('push 0','store t_int64'))
         def rejected(clean=()):
             for j in reversed(tuple(clean)):
-                load(f'a{j}_arena');load(f'a{j}_pointer');body.extend(('call ArenaUnpin', 'store @ignored'))
+                load(f'a{j}_arena');load(f'a{j}_pointer');body.extend(('call ArenaUnpin', 'store ignored'))
             body.extend(('push 1','return'))
         for i,t in enumerate(args):
             if i in loans:
@@ -70,19 +70,19 @@ def emit_wrappers(source):
         # Validate all spans before pinning. Subtraction avoids overflow, including
         # offsets/lengths with their high bit set. Never lend allocator headers.
         for i in loans:
-            load(f'a{i}_arena');load(f'a{i}_pointer');body += ['call ArenaFind','store @node'+str(i),f'if @node{i} == 0'];rejected();body+=['end']
-            load('node'+str(i));body += ['push 8','add','load t_uint64','store @size'+str(i),f'if @a{i}_offset > @size{i}'];rejected();body += ['end']
-            load('size'+str(i));load(f'a{i}_offset');body+=['sub','store @size'+str(i),f'if @a{i}_length > @size{i}'];rejected();body+=['end']
+            load(f'a{i}_arena');load(f'a{i}_pointer');body += ['call ArenaFind','store node'+str(i),f'if @node{i} == 0'];rejected();body+=['end']
+            load('node'+str(i));body += ['push 8','add','load t_uint64','store size'+str(i),f'if @a{i}_offset > @size{i}'];rejected();body += ['end']
+            load('size'+str(i));load(f'a{i}_offset');body+=['sub','store size'+str(i),f'if @a{i}_length > @size{i}'];rejected();body+=['end']
         pinned=[]
         for i in loans:
-            load(f'a{i}_arena');load(f'a{i}_pointer');body+=['call ArenaPin','store @ignored','if @ignored == 0'];rejected(pinned);body+=['end'];pinned.append(i)
+            load(f'a{i}_arena');load(f'a{i}_pointer');body+=['call ArenaPin','store ignored','if @ignored == 0'];rejected(pinned);body+=['end'];pinned.append(i)
         for i in range(len(args)):
             if i in loans:load(f'a{i}_pointer');load(f'a{i}_offset');body+=['add'];load(f'a{i}_length')
             else:load('a'+str(i))
-        load('budget');load('resultcell');body += ['call '+alias,'store @status']
-        for i in reversed(loans):load(f'a{i}_arena');load(f'a{i}_pointer');body+=['call ArenaUnpin','store @ignored']
+        load('budget');load('resultcell');body += ['call '+alias,'store status']
+        for i in reversed(loans):load(f'a{i}_arena');load(f'a{i}_pointer');body+=['call ArenaUnpin','store ignored']
         load('status');body+=['return']
-        out.append('func '+name+'('+','.join(params)+') -> t_int64 {\nlocal { '+' '.join(locals)+' }\n'+'\n'.join(body)+'\n}\n')
+        out.append('func '+name+'('+','.join(params)+') -> t_int64 {\nlocal { '+' '.join(locals)+' }\n'+'\n'.join(statement+';' for statement in body)+'\n}\n')
     if not out:raise ValueError('No supported imports found')
     return '// BEGIN GENERATED ARENA IMPORTS\n'+''.join(out)+'// END GENERATED ARENA IMPORTS\n'
 def generate(source,arena_library=None):

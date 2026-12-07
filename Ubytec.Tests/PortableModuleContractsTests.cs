@@ -12,15 +12,15 @@ public class PortableModuleContractsTests
         export Main as PublicMain (t_uint64) -> t_int64
         module (name:"portable-contracts", version:"0.1", author:"Ubytec") {
         func Main(t_uint64 value) -> t_int64 {
-        push 4096
-        push 16
-        push 8192
-        push 16
-        push 16
-        push 1000
-        push 16384
-        call Copy
-        return
+        push 4096;
+        push 16;
+        push 8192;
+        push 16;
+        push 16;
+        push 1000;
+        push 16384;
+        call Copy;
+        return;
         }
         }
         """;

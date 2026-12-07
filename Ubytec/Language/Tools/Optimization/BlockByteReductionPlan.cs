@@ -98,7 +98,7 @@ internal static class BlockByteReductionPlan
             """;
         return block + "\n" + plan.Emit(frame);
     }
-    private static string EmitSse2(string prefix) => $$"""
+    internal static string EmitSse2(string prefix) => $$"""
             pxor xmm0, xmm0
             pxor xmm2, xmm2
             pxor xmm3, xmm3
@@ -143,7 +143,7 @@ internal static class BlockByteReductionPlan
             add rax, rsi
             """;
 
-    private static string EmitAvx2(string prefix) => $$"""
+    internal static string EmitAvx2(string prefix) => $$"""
             vpxor ymm0, ymm0, ymm0
             vpxor ymm2, ymm2, ymm2
             vpxor ymm3, ymm3, ymm3

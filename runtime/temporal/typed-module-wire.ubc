@@ -1,0 +1,1679 @@
+module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
+{
+    // Private structural projection of an independently compiled v20
+    // conventional scalar module. NOT a receipt, linker or execution API.
+    // The host owns immutable bytes and disjoint, bounded scratch.
+    // Strict UTF-8 names use the managed ordinal UTF-16 contract.
+    // Contract header: valid, import count, export count.
+    // Import rows: stub, module offset/size, symbol offset/size,
+    // access offset, origin-count offset. Access count is stub arity.
+    // Export rows follow imports: symbol offset/size, function.
+    func TemporalTypedModuleImportRow(t_uint64 contracts,t_uint64 index) -> t_uint64 => TemporalCellAddress(@contracts, 3 + @index * 7);
+
+    func TemporalTypedModuleExportRow(t_uint64 contracts,t_uint64 importCount,t_uint64 index) -> t_uint64 => TemporalCellAddress(@contracts, 3 + @importCount * 7 + @index * 3);
+
+    // Canonical import rows are sorted by strictly increasing stub index.
+    func TemporalTypedModuleStub(t_uint64 contracts,t_uint64 count,t_uint64 target) -> t_uint64
+    {
+        t_uint64 lo = 0;
+        t_uint64 hi = @count;
+        while @lo < @hi;
+            t_uint64 mid = @lo + (@hi - @lo) / 2;
+            t_uint64 actual = TemporalCellGet(TemporalTypedModuleImportRow(@contracts, @mid), 0);
+            if @actual == @target;
+                return 1;
+            end;
+            if @actual < @target;
+                lo = @mid + 1;
+            else;
+                hi = @mid;
+            end;
+        end;
+        return 0;
+    }
+
+    // Strict UTF-8 scalar decode: next byte index in upper bits,
+    // scalar in low 21 bits. Zero is reserved for invalid input.
+    func TemporalTypedModuleUtf8(t_uint64 bytes,t_uint64 size,t_uint64 at) -> t_uint64
+    {
+        local
+        {
+            t_uint64 first 0 t_uint64 width 0 t_uint64 scalar 0 t_uint64 i 1 t_uint64 nextByte 0
+        }
+        if @at >= @size;
+            return 0;
+        end;
+        first = TemporalAuthorityReadByte(@bytes, @at);
+        if @first < 128;
+            return (@at + 1) * 2097152 + @first;
+        end;
+        if @first >= 194 && @first <= 223;
+            width = 2;
+            scalar = @first & 31;
+        else;
+            if @first >= 224 && @first <= 239;
+                width = 3;
+                scalar = @first & 15;
+            else;
+                if @first < 240 || @first > 244;
+                    return 0;
+                end;
+                width = 4;
+                scalar = @first & 7;
+            end;
+        end;
+        if @width > @size - @at;
+            return 0;
+        end;
+        while @i < @width;
+            nextByte = TemporalAuthorityReadByte(@bytes, @at + @i);
+            if @nextByte < 128 || @nextByte > 191;
+                return 0;
+            end;
+            scalar = @scalar * 64 + (@nextByte & 63);
+            ++i;
+        end;
+        if (@width == 3 && @scalar < 2048) || (@width == 4 && @scalar < 65536) || (@scalar >= 55296 && @scalar <= 57343) || @scalar > 1114111;
+            return 0;
+        end;
+        return (@at + @width) * 2097152 + @scalar;
+    }
+
+    func TemporalTypedModuleWhitespace(t_uint64 scalar) -> t_uint64
+    {
+        return (@scalar >= 9 && @scalar <= 13) || @scalar == 32 || @scalar == 133 || @scalar == 160 || @scalar == 5760 || (@scalar >= 8192 && @scalar <= 8202) || @scalar == 8232 || @scalar == 8233 || @scalar == 8239 || @scalar == 8287 || @scalar == 12288;
+    }
+
+    func TemporalTypedModuleValidName(t_uint64 bytes,t_uint64 size) -> t_uint64
+    {
+        local
+        {
+            t_uint64 at 0 t_uint64 decoded 0 t_uint64 scalar 0 t_uint64 previous 0 t_uint64 units 0
+        }
+        if @bytes == 0 || @size == 0 || @size > 4096;
+            return 0;
+        end;
+        while @at < @size;
+            decoded = TemporalTypedModuleUtf8(@bytes, @size, @at);
+            if @decoded == 0;
+                return 0;
+            end;
+            scalar = @decoded & 2097151;
+            if (@at == 0 && TemporalTypedModuleWhitespace(@scalar)) || (@previous == 58 && @scalar == 58);
+                return 0;
+            end;
+            at = @decoded >>> 21;
+            units = @units + 1;
+            if @scalar >= 65536;
+                ++units;
+            end;
+            if @units > 1024;
+                return 0;
+            end;
+            previous = @scalar;
+        end;
+        return !TemporalTypedModuleWhitespace(@previous);
+    }
+
+    // Supplementary scalars sort after D7FF and before E000 under UTF-16.
+    func TemporalTypedModuleOrdinalKey(t_uint64 scalar) -> t_uint64
+    {
+        if @scalar >= 65536;
+            return @scalar - 65536 + 55296;
+        end;
+        if @scalar >= 57344;
+            return @scalar + 1048576;
+        end;
+        return @scalar;
+    }
+
+    // Validated names only: 0 equal, 1 less, 2 greater, 3 invalid.
+    func TemporalTypedModuleNameCompare(t_uint64 left,t_uint64 leftSize,t_uint64 right,t_uint64 rightSize) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 a 0 t_uint64 b 0 t_uint64 x 0 t_uint64 y 0
+        }
+        while @i < @leftSize && @j < @rightSize;
+            a = TemporalTypedModuleUtf8(@left, @leftSize, @i);
+            b = TemporalTypedModuleUtf8(@right, @rightSize, @j);
+            if @a == 0 || @b == 0;
+                return 3;
+            end;
+            x = TemporalTypedModuleOrdinalKey(@a & 2097151);
+            y = TemporalTypedModuleOrdinalKey(@b & 2097151);
+            if @x < @y;
+                return 1;
+            end;
+            if @x > @y;
+                return 2;
+            end;
+            i = @a >>> 21;
+            j = @b >>> 21;
+        end;
+        if @i < @leftSize;
+            return 2;
+        end;
+        if @j < @rightSize;
+            return 1;
+        end;
+        return 0;
+    }
+
+    // Returns first byte after the name, or zero. Caller establishes
+    // the containing wire extent before reading either length or bytes.
+    func TemporalTypedModuleNameEnd(t_uint64 bytes,t_uint64 length,t_uint64 cursor) -> t_uint64
+    {
+        if @cursor > @length || @length - @cursor < 4;
+            return 0;
+        end;
+        t_uint64 size = TemporalReadU32(@bytes, @cursor);
+        cursor = @cursor + 4;
+        if @size > @length - @cursor || !TemporalTypedModuleValidName(@bytes + @cursor, @size);
+            return 0;
+        end;
+        return @cursor + @size;
+    }
+
+    // Mark references in a private bitset after the type rows, while
+    // accounting for recursive descriptor depth. Zero is rejection;
+    // a one-based remaining budget can represent exact exhaustion.
+    func TemporalTypedModuleChargeType(t_uint64 types,t_uint64 used,t_uint64 index,t_uint64 remaining) -> t_uint64
+    {
+        if @index >= TemporalCellGet(@types, 3);
+            return 0;
+        end;
+        t_uint64 depth = TemporalCellGet(TemporalTypedTypeRow(@types, @index), 3);
+        if @depth >= @remaining;
+            return 0;
+        end;
+        t_uint64 word = @index / 64;
+        t_uint64 bit = 1 << (@index % 64);
+        t_uint64 previous = TemporalCellGet(@used, @word);
+        call TemporalCellSet(@used, @word, @previous | @bit);
+        return @remaining - @depth;
+    }
+
+    // Repeat the independent managed raw evidence accounting for the
+    // conventional scalar/designation subset. No semantic allocations.
+    // Requires ceil(typeCount/64) extra cells after the type directory.
+    func TemporalTypedModuleEvidence(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 count,t_uint64 contracts,t_uint64 importCount,t_uint64 exportCount) -> t_uint64
+    {
+        local
+        {
+            t_uint64 cells 1000001 t_uint64 edges 1000000 t_uint64 typeCount 0 t_uint64 baseIndex 0
+            t_uint64 words 0 t_uint64 used 0 t_uint64 i 0 t_uint64 fn 0 t_uint64 row 0
+            t_uint64 cursor 0 t_uint64 pc 0 t_uint64 codeCount 0 t_uint64 bindings 0 t_uint64 arguments 0
+            t_uint64 charge 0 t_uint64 op 0 t_uint64 lexical 0 t_uint64 index 0
+        }
+        typeCount = TemporalCellGet(@types, 3);
+        baseIndex = 5 + @typeCount * 4;
+        words = (@typeCount + 63) / 64;
+        if @baseIndex > @typeExtent || @words > @typeExtent - @baseIndex;
+            return 0;
+        end;
+        used = TemporalCellAddress(@types, @baseIndex);
+        while @i < @words;
+            call TemporalCellSet(@used, @i, 0);
+            ++i;
+        end;
+        i = 0;
+        while @i < @typeCount;
+            charge = TemporalCellGet(TemporalTypedTypeRow(@types, @i), 3) + 1;
+            if @charge >= @cells;
+                return 0;
+            end;
+            cells = @cells - @charge;
+            ++i;
+        end;
+        while @fn < @count;
+            row = TemporalTypedFunctionRow(@functions, @fn);
+            bindings = TemporalCellGet(@row, 1);
+            arguments = TemporalCellGet(@row, 0);
+            codeCount = TemporalCellGet(@row, 4);
+            charge = @bindings + 1;
+            if @charge >= @cells;
+                return 0;
+            end;
+            cells = TemporalTypedModuleChargeType(@types, @used, TemporalCellGet(@row, 2), @cells - @charge);
+            if @cells == 0;
+                return 0;
+            end;
+            i = 0;
+            while @i < @bindings;
+                index = TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + @i * 4);
+                cells = TemporalTypedModuleChargeType(@types, @used, @index, @cells);
+                if @cells == 0;
+                    return 0;
+                end;
+                ++i;
+            end;
+            pc = 0;
+            cursor = TemporalCellGet(@row, 5);
+            while @pc < @codeCount;
+                op = TemporalTypedModuleIdentity(@bytes, @length, @cursor);
+                if @op == 17 || (@op >= 264 && @op <= 268);
+                    index = @cursor + 1;
+                    if @op >= 264;
+                        index = @cursor + 3;
+                    end;
+                    cells = TemporalTypedModuleChargeType(@types, @used, TemporalReadU32(@bytes, @index), @cells);
+                    if @cells == 0;
+                        return 0;
+                    end;
+                end;
+                if @op == 2;
+                    charge = TemporalReadU32(@bytes, @cursor + 1);
+                    if @charge != 4294967295;
+                        if @charge >= @cells;
+                            return 0;
+                        end;
+                        cells = @cells - @charge;
+                    end;
+                end;
+                if @op == 11;
+                    charge = TemporalReadU32(@bytes, @cursor + 5) + 1;
+                    if @charge > @edges;
+                        return 0;
+                    end;
+                    edges = @edges - @charge;
+                end;
+                cursor = TemporalTypedModuleInstructionEnd(@bytes, @length, @cursor, @types, @bindings, @arguments, @codeCount, @pc);
+                if @cursor == 0;
+                    return 0;
+                end;
+                ++pc;
+            end;
+            lexical = TemporalCellGet(@row, 6) + @bindings * 4;
+            lexical = @lexical + 4 + TemporalReadU32(@bytes, @lexical) * 4;
+            pc = 0;
+            while @pc < @codeCount;
+                charge = TemporalAuthorityReadByte(@bytes, @lexical);
+                if @charge + 1 >= @cells;
+                    return 0;
+                end;
+                cells = @cells - @charge - 1;
+                lexical = @lexical + 1 + @charge * 4;
+                ++pc;
+            end;
+            ++fn;
+        end;
+        i = 0;
+        while @i < @importCount;
+            row = TemporalTypedModuleImportRow(@contracts, @i);
+            charge = TemporalCellGet(TemporalTypedFunctionRow(@functions, TemporalCellGet(@row, 0)), 0) + 1 + TemporalReadU32(@bytes, TemporalCellGet(@row, 6));
+            if @charge >= @cells;
+                return 0;
+            end;
+            cells = @cells - @charge;
+            ++i;
+        end;
+        if @exportCount >= @cells;
+            return 0;
+        end;
+        i = 0;
+        while @i < @typeCount;
+            if (TemporalCellGet(@used, @i / 64) & (1 << (@i % 64))) == 0;
+                return 0;
+            end;
+            ++i;
+        end;
+        return 1;
+    }
+
+    func TemporalTypedReadModuleContracts(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 contracts,t_uint64 contractExtent,t_uint64 trustedBinding,t_uint64 bindingSize) -> t_uint64
+    {
+        local
+        {
+            t_uint64 count 0 t_uint64 cursor 0 t_uint64 budget 100000 t_uint64 i 0
+            t_uint64 row 0 t_uint64 fn 0 t_uint64 importCount 0 t_uint64 exportCount 0
+            t_uint64 stub 0 t_uint64 prior 0 t_uint64 arity 0 t_uint64 j 0
+            t_uint64 size 0 t_uint64 start 0 t_uint64 flag 0 t_uint64 target 0
+            t_uint64 typeRow 0 t_uint64 resultIndex 0 t_uint64 originCount 0
+            t_uint64 previousOffset 0 t_uint64 previousSize 0
+            t_uint64 originArgument 0 t_uint64 originType 0 t_uint64 originRow 0 t_uint64 resultRow 0
+        }
+        if @contracts == 0 || @contractExtent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@contracts, 0, 0);
+        if @contractExtent < 3 || @bytes == 0 || @types == 0 || @functions == 0 || @functionExtent < 3 || @trustedBinding == 0 || @bindingSize == 0 || @bindingSize > 16777216;
+            return 0;
+        end;
+        call TemporalCellSet(@functions, 0, 0);
+        // Profile 3 is conventional unowned v20 (entry or library).
+        // Function profile 3 reads recursive scalar/designation signatures
+        // independently of the current native dispatch ABI.
+        if !TemporalTypedReadPrefixCore(@bytes, @length, @types, @typeExtent, 3);
+            return 0;
+        end;
+        count = TemporalCellGet(@types, 2);
+        if 3 + @count * 8 > @functionExtent;
+            return 0;
+        end;
+        cursor = TemporalCellGet(@types, 4);
+        while @i < @count;
+            row = TemporalTypedFunctionRow(@functions, @i);
+            cursor = TemporalTypedReadFunctionCore(@bytes, @length, @cursor, @types, @i, @row, @budget, 3);
+            if @cursor == 0;
+                return 0;
+            end;
+            budget = @budget - TemporalCellGet(@row, 4);
+            ++i;
+        end;
+        if @length - @cursor < 4;
+            return 0;
+        end;
+        importCount = TemporalReadU32(@bytes, @cursor);
+        cursor = @cursor + 4;
+        if @importCount > @count || @importCount > (@contractExtent - 3) / 7;
+            return 0;
+        end;
+        i = 0;
+        while @i < @importCount;
+            if @length - @cursor < 4;
+                return 0;
+            end;
+            stub = TemporalReadU32(@bytes, @cursor);
+            cursor = @cursor + 4;
+            if @stub >= @count || @stub == TemporalCellGet(@types, 1) || (@i != 0 && @stub <= @prior);
+                return 0;
+            end;
+            prior = @stub;
+            fn = TemporalTypedFunctionRow(@functions, @stub);
+            arity = TemporalCellGet(@fn, 0);
+            if TemporalCellGet(@fn, 1) != @arity || TemporalCellGet(@fn, 4) != 1 || TemporalTypedIdentity(@bytes, @length, TemporalCellGet(@fn, 5), 20) != 0;
+                return 0;
+            end;
+            row = TemporalTypedModuleImportRow(@contracts, @i);
+            call TemporalCellSet(@row, 0, @stub);
+            start = @cursor;
+            cursor = TemporalTypedModuleNameEnd(@bytes, @length, @cursor);
+            if @cursor == 0;
+                return 0;
+            end;
+            call TemporalCellSet(@row, 1, @start + 4);
+            call TemporalCellSet(@row, 2, @cursor - @start - 4);
+            start = @cursor;
+            cursor = TemporalTypedModuleNameEnd(@bytes, @length, @cursor);
+            if @cursor == 0 || @length - @cursor < 4;
+                return 0;
+            end;
+            call TemporalCellSet(@row, 3, @start + 4);
+            call TemporalCellSet(@row, 4, @cursor - @start - 4);
+            size = TemporalReadU32(@bytes, @cursor);
+            cursor = @cursor + 4;
+            if @size != @arity || @size > @length - @cursor;
+                return 0;
+            end;
+            call TemporalCellSet(@row, 5, @cursor);
+            j = 0;
+            while @j < @arity;
+                flag = TemporalAuthorityReadByte(@bytes, @cursor + @j);
+                typeRow = TemporalTypedTypeRow(@types, TemporalReadU32(@bytes, TemporalCellGet(@fn, 3) + @j * 4));
+                if @flag > 3 || (TemporalCellGet(@typeRow, 3) == 0 && @flag != 0);
+                    return 0;
+                end;
+                ++j;
+            end;
+            cursor = @cursor + @size;
+            if @length - @cursor < 4;
+                return 0;
+            end;
+            call TemporalCellSet(@row, 6, @cursor);
+            originCount = TemporalReadU32(@bytes, @cursor);
+            cursor = @cursor + 4;
+            if @originCount > 64 || @originCount * 4 > @length - @cursor;
+                return 0;
+            end;
+            resultIndex = TemporalCellGet(@fn, 2);
+            if @originCount != 0 && TemporalCellGet(TemporalTypedTypeRow(@types, @resultIndex), 3) == 0;
+                return 0;
+            end;
+            j = 0;
+            target = 0;
+            while @j < @originCount;
+                flag = TemporalReadU32(@bytes, @cursor);
+                originArgument = @flag & 0xBFFF_FFFF;
+                if @originArgument >= @arity || (@j != 0 && @flag <= @target);
+                    return 0;
+                end;
+                originType = TemporalReadU32(@bytes, TemporalCellGet(@fn, 3) + @originArgument * 4);
+                if (@flag & 0x4000_0000) != 0;
+                    originRow = TemporalTypedTypeRow(@types, @originType);
+                    resultRow = TemporalTypedTypeRow(@types, @resultIndex);
+                    // Independent fixed-array parent and exact scalar leaf.
+                    // This is a declared may-origin, never a dynamic grant.
+                    if TemporalCellGet(@originRow, 2) != 256 || TemporalCellGet(@originRow, 3) != 1 || TemporalCellGet(@originRow, 1) != 34 || TemporalCellGet(@resultRow, 3) != 1 || TemporalCellGet(@resultRow, 1) != 7;
+                        return 0;
+                    end;
+                    if TemporalTypedModuleAggregateShape(@bytes, @types, @originType) % 256 != TemporalCellGet(@resultRow, 2) || TemporalReadU32(@bytes, TemporalCellGet(@resultRow, 0) + 3) != 0;
+                        return 0;
+                    end;
+                else;
+                    if @originType != @resultIndex;
+                        return 0;
+                    end;
+                end;
+                target = @flag;
+                cursor = @cursor + 4;
+                ++j;
+            end;
+            ++i;
+        end;
+        if @length - @cursor < 4;
+            return 0;
+        end;
+        exportCount = TemporalReadU32(@bytes, @cursor);
+        cursor = @cursor + 4;
+        if @exportCount > 100000 || @exportCount > (@contractExtent - 3 - @importCount * 7) / 3;
+            return 0;
+        end;
+        i = 0;
+        while @i < @exportCount;
+            start = @cursor;
+            cursor = TemporalTypedModuleNameEnd(@bytes, @length, @cursor);
+            if @cursor == 0 || @length - @cursor < 4;
+                return 0;
+            end;
+            size = @cursor - @start - 4;
+            start = @start + 4;
+            if @i != 0 && TemporalTypedModuleNameCompare(@bytes + @previousOffset, @previousSize, @bytes + @start, @size) != 1;
+                return 0;
+            end;
+            previousOffset = @start;
+            previousSize = @size;
+            target = TemporalReadU32(@bytes, @cursor);
+            cursor = @cursor + 4;
+            if @target >= @count || TemporalTypedModuleStub(@contracts, @importCount, @target);
+                return 0;
+            end;
+            row = TemporalTypedModuleExportRow(@contracts, @importCount, @i);
+            call TemporalCellSet(@row, 0, @start);
+            call TemporalCellSet(@row, 1, @size);
+            call TemporalCellSet(@row, 2, @target);
+            ++i;
+        end;
+        // Conventional module only: zero process count, exact registry.
+        if @length - @cursor < 8 || TemporalReadU32(@bytes, @cursor) != 0 || TemporalReadU32(@bytes, @cursor + 4) != @bindingSize;
+            return 0;
+        end;
+        cursor = @cursor + 8;
+        if @bindingSize != @length - @cursor;
+            return 0;
+        end;
+        i = 0;
+        while @i < @bindingSize;
+            if TemporalAuthorityReadByte(@bytes, @cursor + @i) != TemporalAuthorityReadByte(@trustedBinding, @i);
+                return 0;
+            end;
+            ++i;
+        end;
+        if !TemporalTypedModuleEvidence(@bytes, @length, @types, @typeExtent, @functions, @count, @contracts, @importCount, @exportCount);
+            return 0;
+        end;
+        call TemporalCellSet(@functions, 1, 100000 - @budget);
+        call TemporalCellSet(@functions, 2, @cursor);
+        call TemporalCellSet(@functions, 0, @count);
+        call TemporalCellSet(@contracts, 1, @importCount);
+        call TemporalCellSet(@contracts, 2, @exportCount);
+        call TemporalCellSet(@contracts, 0, 1);
+        return 1;
+    }
+
+    // The PMF AST uses a compact JSON object. These helpers validate
+    // structure and decoded ordinal property ordering without materializing
+    // a tree. Default encoder escaping, volatile metadata and the clear
+    // modifier guard are checked during the same bounded traversal.
+    func TemporalTypedJsonHex(t_uint64 byteValue) -> t_uint64
+    {
+        if @byteValue >= 48 && @byteValue <= 57;
+            return @byteValue - 48;
+        end;
+        if @byteValue >= 65 && @byteValue <= 70;
+            return @byteValue - 55;
+        end;
+        return 16;
+    }
+
+    // Default Utf8JsonWriter/JavaScriptEncoder ASCII allowlist.
+    func TemporalTypedJsonLiteralAscii(t_uint64 c) -> t_uint64
+    {
+        return @c >= 32 && @c < 127 && @c != 34 && @c != 38 && @c != 39 && @c != 43 && @c != 60 && @c != 62 && @c != 92 && @c != 96;
+    }
+
+    // One decoded UTF-16 unit, next offset in upper bits. Canonical PMF
+    // uses escaped non-ASCII; surrogate pairs are checked by StringEnd.
+    func TemporalTypedJsonUnit(t_uint64 bytes,t_uint64 length,t_uint64 cursor) -> t_uint64
+    {
+        local
+        {
+            t_uint64 c 0 t_uint64 value 0 t_uint64 i 0 t_uint64 digit 0
+        }
+        if @cursor >= @length;
+            return 0;
+        end;
+        c = TemporalAuthorityReadByte(@bytes, @cursor);
+        ++cursor;
+        if @c != 92;
+            if !TemporalTypedJsonLiteralAscii(@c);
+                return 0;
+            end;
+            return @cursor * 65536 + @c;
+        end;
+        if @cursor >= @length;
+            return 0;
+        end;
+        c = TemporalAuthorityReadByte(@bytes, @cursor);
+        ++cursor;
+        if @c == 117;
+            if @length - @cursor < 4;
+                return 0;
+            end;
+            while @i < 4;
+                digit = TemporalTypedJsonHex(TemporalAuthorityReadByte(@bytes, @cursor + @i));
+                if @digit >= 16;
+                    return 0;
+                end;
+                value = @value * 16 + @digit;
+                ++i;
+            end;
+            if TemporalTypedJsonLiteralAscii(@value) || @value == 8 || @value == 9 || @value == 10 || @value == 12 || @value == 13 || @value == 92;
+                return 0;
+            end;
+            return (@cursor + 4) * 65536 + @value;
+        end;
+        if @c == 92;
+            return @cursor * 65536 + @c;
+        end;
+        if @c == 98;
+            return @cursor * 65536 + 8;
+        end;
+        if @c == 102;
+            return @cursor * 65536 + 12;
+        end;
+        if @c == 110;
+            return @cursor * 65536 + 10;
+        end;
+        if @c == 114;
+            return @cursor * 65536 + 13;
+        end;
+        if @c == 116;
+            return @cursor * 65536 + 9;
+        end;
+        return 0;
+    }
+
+    func TemporalTypedJsonStringEnd(t_uint64 bytes,t_uint64 length,t_uint64 cursor) -> t_uint64
+    {
+        local
+        {
+            t_uint64 unit 0 t_uint64 scalar 0 t_uint64 high 0
+        }
+        if @cursor >= @length || TemporalAuthorityReadByte(@bytes, @cursor) != 34;
+            return 0;
+        end;
+        ++cursor;
+        while @cursor < @length;
+            if TemporalAuthorityReadByte(@bytes, @cursor) == 34;
+                if @high != 0;
+                    return 0;
+                end;
+                return @cursor + 1;
+            end;
+            unit = TemporalTypedJsonUnit(@bytes, @length, @cursor);
+            if @unit == 0;
+                return 0;
+            end;
+            scalar = @unit & 65535;
+            cursor = @unit >>> 16;
+            if @high != 0;
+                if @scalar < 56320 || @scalar > 57343;
+                    return 0;
+                end;
+                high = 0;
+            else;
+                if @scalar >= 56320 && @scalar <= 57343;
+                    return 0;
+                end;
+                if @scalar >= 55296 && @scalar <= 56319;
+                    high = 1;
+                end;
+            end;
+        end;
+        return 0;
+    }
+
+    // The two string ranges exclude their surrounding quotes.
+    func TemporalTypedJsonPropertyLess(t_uint64 bytes,t_uint64 left,t_uint64 leftEnd,t_uint64 right,t_uint64 rightEnd) -> t_uint64
+    {
+        local
+        {
+            t_uint64 a 0 t_uint64 b 0
+        }
+        while @left < @leftEnd && @right < @rightEnd;
+            a = TemporalTypedJsonUnit(@bytes, @leftEnd, @left);
+            b = TemporalTypedJsonUnit(@bytes, @rightEnd, @right);
+            if @a == 0 || @b == 0;
+                return 0;
+            end;
+            if (@a & 65535) != (@b & 65535);
+                return (@a & 65535) < (@b & 65535);
+            end;
+            left = @a >>> 16;
+            right = @b >>> 16;
+        end;
+        return @left == @leftEnd && @right < @rightEnd;
+    }
+
+    func TemporalTypedJsonDigits(t_uint64 bytes,t_uint64 length,t_uint64 cursor) -> t_uint64
+    {
+        while @cursor < @length;
+            t_uint64 c = TemporalAuthorityReadByte(@bytes, @cursor);
+            if @c < 48 || @c > 57;
+                return @cursor;
+            end;
+            ++cursor;
+        end;
+        return @cursor;
+    }
+
+    func TemporalTypedJsonNumberEnd(t_uint64 bytes,t_uint64 length,t_uint64 cursor) -> t_uint64
+    {
+        local
+        {
+            t_uint64 c 0 t_uint64 start 0
+        }
+        if @cursor >= @length;
+            return 0;
+        end;
+        if TemporalAuthorityReadByte(@bytes, @cursor) == 45;
+            ++cursor;
+        end;
+        if @cursor >= @length;
+            return 0;
+        end;
+        c = TemporalAuthorityReadByte(@bytes, @cursor);
+        if @c == 48;
+            ++cursor;
+        else;
+            if @c < 49 || @c > 57;
+                return 0;
+            end;
+            cursor = TemporalTypedJsonDigits(@bytes, @length, @cursor);
+        end;
+        if @cursor < @length && TemporalAuthorityReadByte(@bytes, @cursor) == 46;
+            start = @cursor + 1;
+            cursor = TemporalTypedJsonDigits(@bytes, @length, @start);
+            if @cursor == @start;
+                return 0;
+            end;
+        end;
+        if @cursor < @length;
+            c = TemporalAuthorityReadByte(@bytes, @cursor);
+            if @c == 69 || @c == 101;
+                ++cursor;
+                if @cursor < @length;
+                    c = TemporalAuthorityReadByte(@bytes, @cursor);
+                    if @c == 43 || @c == 45;
+                        ++cursor;
+                    end;
+                end;
+                start = @cursor;
+                cursor = TemporalTypedJsonDigits(@bytes, @length, @cursor);
+                if @cursor == @start;
+                    return 0;
+                end;
+            end;
+        end;
+        return @cursor;
+    }
+
+    // Property names are already canonical: these ASCII names have one
+    // exact encoding. 1 Metadata, 2 guid, 3 modifiers.
+    func TemporalTypedJsonPropertyKind(t_uint64 bytes,t_uint64 start,t_uint64 size) -> t_uint64
+    {
+        if @size == 8 && TemporalTypedWireU64(@bytes, @start) == 0x617461646174654D;
+            return 1;
+        end;
+        if @size == 4 && TemporalReadU32(@bytes, @start) == 0x64697567;
+            return 2;
+        end;
+        if @size == 9 && TemporalAuthorityReadByte(@bytes, @start + 8) == 115;
+            t_uint64 key = TemporalTypedWireU64(@bytes, @start);
+            if @key == 0x7265696669646F4D || @key == 0x7265696669646F6D;
+                return 3;
+            end;
+        end;
+        return 0;
+    }
+
+    // Return 0 for an unknown enum member, 1 for a known clear member,
+    // 3 for Secret. Exact ASCII case-insensitive matching, no hash aliases.
+    func TemporalTypedJsonModifierName(t_uint64 first,t_uint64 second,t_uint64 size) -> t_uint64
+    {
+        if @size == 4 && @first == 0x656E6F6E && @second == 0x0;
+            return 1;
+        end;
+        if @size == 8 && @first == 0x656C62616C6C756E && @second == 0x0;
+            return 1;
+        end;
+        if @size == 7 && @first == 0x79617272617369 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 13 && @first == 0x656C62616C6C756E && @second == 0x7961727261;
+            return 1;
+        end;
+        if @size == 13 && @first == 0x656C62616C6C756E && @second == 0x736D657469;
+            return 1;
+        end;
+        if @size == 6 && @first == 0x63696C627570 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 7 && @first == 0x65746176697270 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 9 && @first == 0x65746365746F7270 && @second == 0x64;
+            return 1;
+        end;
+        if @size == 8 && @first == 0x6C616E7265746E69 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 6 && @first == 0x746572636573 && @second == 0x0;
+            return 3;
+        end;
+        if @size == 5 && @first == 0x74736E6F63 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 8 && @first == 0x796C6E6F64616572 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 8 && @first == 0x7463617274736261 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 7 && @first == 0x6C617574726976 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 8 && @first == 0x656469727265766F && @second == 0x0;
+            return 1;
+        end;
+        if @size == 6 && @first == 0x64656C616573 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 5 && @first == 0x6C61636F6C && @second == 0x0;
+            return 1;
+        end;
+        if @size == 6 && @first == 0x6C61626F6C67 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 8 && @first == 0x6465767265736572 && @second == 0x0;
+            return 1;
+        end;
+        return 0;
+    }
+
+    // Int32 flags, including a signed representation. Invalid or
+    // out-of-range numbers are ignored by managed TryGetInt32/TryParse.
+    // The string variant decodes canonical UTF-16 escapes and trims.
+    func TemporalTypedJsonSecretNumber(t_uint64 bytes,t_uint64 start,t_uint64 endOffset,t_uint64 quoted) -> t_uint64
+    {
+        local
+        {
+            t_uint64 unit 0 t_uint64 c 0 t_uint64 magnitude 0 t_uint64 negative 0
+            t_uint64 digits 0 t_uint64 signSeen 0 t_uint64 trailing 0 t_uint64 limit 2147483647
+        }
+        while @start < @endOffset;
+            if @quoted != 0;
+                unit = TemporalTypedJsonUnit(@bytes, @endOffset, @start);
+                if @unit == 0;
+                    return 0;
+                end;
+                c = @unit & 65535;
+                start = @unit >>> 16;
+            else;
+                c = TemporalAuthorityReadByte(@bytes, @start);
+                ++start;
+            end;
+            if @quoted != 0 && TemporalTypedModuleWhitespace(@c);
+                if @digits != 0 || @signSeen != 0;
+                    trailing = 1;
+                end;
+            else;
+                if @trailing != 0;
+                    return 0;
+                end;
+                if @digits == 0 && @signSeen == 0 && (@c == 45 || (@quoted != 0 && @c == 43));
+                    signSeen = 1;
+                    if @c == 45;
+                        negative = 1;
+                        limit = 2147483648;
+                    end;
+                else;
+                    if @c < 48 || @c > 57;
+                        return 0;
+                    end;
+                    if @magnitude > (@limit - (@c - 48)) / 10;
+                        return 0;
+                    end;
+                    magnitude = @magnitude * 10 + @c - 48;
+                    digits = 1;
+                end;
+            end;
+        end;
+        if @digits == 0;
+            return 0;
+        end;
+        if @negative != 0;
+            magnitude = 4294967296 - @magnitude;
+        end;
+        return (@magnitude & 256) != 0;
+    }
+
+    // Match comma-separated enum members with Unicode whitespace around
+    // each token. A malformed list is not a successful Enum.TryParse.
+    func TemporalTypedJsonSecretNames(t_uint64 bytes,t_uint64 start,t_uint64 endOffset) -> t_uint64
+    {
+        local
+        {
+            t_uint64 unit 0 t_uint64 c 0 t_uint64 first 0 t_uint64 second 0
+            t_uint64 size 0 t_uint64 trailing 0 t_uint64 member 0 t_uint64 secretMask 0
+        }
+        while @start < @endOffset;
+            unit = TemporalTypedJsonUnit(@bytes, @endOffset, @start);
+            if @unit == 0;
+                return 0;
+            end;
+            start = @unit >>> 16;
+            c = @unit & 65535;
+            if @c == 44;
+                member = TemporalTypedJsonModifierName(@first, @second, @size);
+                if @member == 0;
+                    return 0;
+                end;
+                secretMask = @secretMask | (@member & 2);
+                first = 0;
+                second = 0;
+                size = 0;
+                trailing = 0;
+            else;
+                if TemporalTypedModuleWhitespace(@c);
+                    if @size != 0;
+                        trailing = 1;
+                    end;
+                else;
+                    if @trailing != 0 || @size >= 16;
+                        return 0;
+                    end;
+                    if @c >= 65 && @c <= 90;
+                        c = @c + 32;
+                    end;
+                    if @c < 97 || @c > 122;
+                        return 0;
+                    end;
+                    if @size < 8;
+                        first = @first | (@c << (@size * 8));
+                    else;
+                        second = @second | (@c << ((@size - 8) * 8));
+                    end;
+                    ++size;
+                end;
+            end;
+        end;
+        member = TemporalTypedJsonModifierName(@first, @second, @size);
+        if @member == 0;
+            return 0;
+        end;
+        return (@secretMask | (@member & 2)) != 0;
+    }
+
+    func TemporalTypedJsonSecretValue(t_uint64 bytes,t_uint64 start,t_uint64 endOffset) -> t_uint64
+    {
+        t_uint64 c = TemporalAuthorityReadByte(@bytes, @start);
+        if @c == 34;
+            return TemporalTypedJsonSecretNumber(@bytes, @start + 1, @endOffset - 1, 1) || TemporalTypedJsonSecretNames(@bytes, @start + 1, @endOffset - 1);
+        end;
+        if @c == 45 || (@c >= 48 && @c <= 57);
+            return TemporalTypedJsonSecretNumber(@bytes, @start, @endOffset, 0);
+        end;
+        return 0;
+    }
+
+    func TemporalTypedJsonValueEnd(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 depth,t_uint64 metadata) -> t_uint64
+    {
+        local
+        {
+            t_uint64 c 0 t_uint64 close 0 t_uint64 keyStart 0 t_uint64 keyEnd 0
+            t_uint64 priorStart 0 t_uint64 priorEnd 0
+            t_uint64 propertyKind 0 t_uint64 valueStart 0
+        }
+        if @cursor >= @length;
+            return 0;
+        end;
+        c = TemporalAuthorityReadByte(@bytes, @cursor);
+        if @c == 34;
+            return TemporalTypedJsonStringEnd(@bytes, @length, @cursor);
+        end;
+        if @c == 45 || (@c >= 48 && @c <= 57);
+            return TemporalTypedJsonNumberEnd(@bytes, @length, @cursor);
+        end;
+        if @length - @cursor >= 4;
+            if TemporalReadU32(@bytes, @cursor) == 0x65757274 || TemporalReadU32(@bytes, @cursor) == 0x6C6C756E;
+                return @cursor + 4;
+            end;
+            if @length - @cursor >= 5 && TemporalReadU32(@bytes, @cursor) == 0x736C6166 && TemporalAuthorityReadByte(@bytes, @cursor + 4) == 101;
+                return @cursor + 5;
+            end;
+        end;
+        if (@c != 123 && @c != 91) || @depth >= 64;
+            return 0;
+        end;
+        close = 125;
+        if @c == 91;
+            close = 93;
+        end;
+        ++cursor;
+        if @cursor < @length && TemporalAuthorityReadByte(@bytes, @cursor) == @close;
+            return @cursor + 1;
+        end;
+        while @cursor < @length;
+            if @close == 125;
+                keyStart = @cursor + 1;
+                keyEnd = TemporalTypedJsonStringEnd(@bytes, @length, @cursor);
+                if @keyEnd == 0 || @keyEnd >= @length || TemporalAuthorityReadByte(@bytes, @keyEnd) != 58;
+                    return 0;
+                end;
+                if @priorEnd != 0 && !TemporalTypedJsonPropertyLess(@bytes, @priorStart, @priorEnd, @keyStart, @keyEnd - 1);
+                    return 0;
+                end;
+                priorStart = @keyStart;
+                priorEnd = @keyEnd - 1;
+                propertyKind = TemporalTypedJsonPropertyKind(@bytes, @keyStart, @keyEnd - @keyStart - 1);
+                if @metadata != 0 && @propertyKind == 2;
+                    return 0;
+                end;
+                cursor = @keyEnd + 1;
+            end;
+            valueStart = @cursor;
+            cursor = TemporalTypedJsonValueEnd(@bytes, @length, @cursor, @depth + 1, @propertyKind == 1);
+            if @cursor == 0 || @cursor >= @length;
+                return 0;
+            end;
+            if @propertyKind == 3 && TemporalTypedJsonSecretValue(@bytes, @valueStart, @cursor);
+                return 0;
+            end;
+            c = TemporalAuthorityReadByte(@bytes, @cursor);
+            ++cursor;
+            if @c == @close;
+                return @cursor;
+            end;
+            if @c != 44;
+                return 0;
+            end;
+        end;
+        return 0;
+    }
+
+    func TemporalTypedJsonObject(t_uint64 bytes,t_uint64 length) -> t_uint64
+    {
+        if @bytes == 0 || @length < 2 || @length > 67_108_864 || TemporalAuthorityReadByte(@bytes, 0) != 123;
+            return 0;
+        end;
+        return TemporalTypedJsonValueEnd(@bytes, @length, 0, 0, 0) == @length;
+    }
+
+    // Structural framing for the canonical two-section unowned module
+    // emitted by EncodeModule. AST framing and property order are checked;
+    // this is not full PMF semantic admission or an execution receipt.
+    // View: valid, typed payload offset, typed payload size.
+    func TemporalTypedLocateConventionalModule(t_uint64 image,t_uint64 length,t_uint64 view,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 cursor 12 t_uint64 i 0 t_uint64 size 0 t_uint64 kind 0
+            t_uint64 typedOffset 0 t_uint64 typedSize 0
+        }
+        if @view == 0 || @extent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@view, 0, 0);
+        if @image == 0 || @extent < 3 || @length < 36 || @length > 67_108_864;
+            return 0;
+        end;
+        if TemporalReadU32(@image, 0) != 0x4D434255 || TemporalReadU32(@image, 4) != 0 || TemporalReadU32(@image, 8) != 2;
+            return 0;
+        end;
+        while @i < 2;
+            if @length - @cursor < 12;
+                return 0;
+            end;
+            kind = TemporalAuthorityReadU16(@image, @cursor);
+            if (@i == 0 && @kind != 1) || (@i == 1 && @kind != 27) || TemporalAuthorityReadU16(@image, @cursor + 2) != 1;
+                return 0;
+            end;
+            size = TemporalReadU32(@image, @cursor + 4) + TemporalReadU32(@image, @cursor + 8) * 4294967296;
+            cursor = @cursor + 12;
+            if @size == 0 || @size > @length - @cursor;
+                return 0;
+            end;
+            if @i == 1;
+                typedOffset = @cursor;
+                typedSize = @size;
+            else;
+                if !TemporalTypedJsonObject(@image + @cursor, @size);
+                    return 0;
+                end;
+            end;
+            cursor = @cursor + @size;
+            ++i;
+        end;
+        if @cursor != @length || @typedSize < 16 || @typedSize > 16_777_216;
+            return 0;
+        end;
+        call TemporalCellSet(@view, 1, @typedOffset);
+        call TemporalCellSet(@view, 2, @typedSize);
+        call TemporalCellSet(@view, 0, 1);
+        return 1;
+    }
+
+    func TemporalTypedReadConventionalModule(t_uint64 image,t_uint64 length,t_uint64 view,t_uint64 viewExtent,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 contracts,t_uint64 contractExtent,t_uint64 registry,t_uint64 registrySize) -> t_uint64
+    {
+        if @contracts == 0 || @contractExtent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@contracts, 0, 0);
+        if !TemporalTypedLocateConventionalModule(@image, @length, @view, @viewExtent);
+            return 0;
+        end;
+        if !TemporalTypedReadModuleContracts(@image + TemporalCellGet(@view, 1), TemporalCellGet(@view, 2), @types, @typeExtent, @functions, @functionExtent, @contracts, @contractExtent, @registry, @registrySize);
+            call TemporalCellSet(@view, 0, 0);
+            return 0;
+        end;
+        return 1;
+    }
+
+    // Raw bounded aggregate contract table, independent of semantic
+    // descriptor decoding. The caller supplies disjoint SHA scratch.
+    // Domain-separated digest, strict fingerprint order and exact extent.
+    // No aggregate admission or runtime receipt is implied.
+    func TemporalTypedVerifyAggregateTable(t_uint64 bytes,t_uint64 length,t_uint64 scratch,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 count 0 t_uint64 cursor 4 t_uint64 i 0 t_uint64 size 0 t_uint64 previous 0
+        }
+        if @bytes == 0 || @scratch == 0 || @length < 4 || @length > 16_777_216 || @extent < Sha256ScratchBytes();
+            return 0;
+        end;
+        count = TemporalReadU32(@bytes, 0);
+        if @count > 4096 || @count > (@length - 4) / 37;
+            return 0;
+        end;
+        while @i < @count;
+            if @length - @cursor < 36;
+                return 0;
+            end;
+            size = TemporalReadU32(@bytes, @cursor + 32);
+            if @size == 0 || @size > 4_194_304 || @size > @length - @cursor - 36;
+                return 0;
+            end;
+            if @i != 0 && !TemporalTypedBytesLess(@bytes, @previous, 32, @cursor, 32);
+                return 0;
+            end;
+            if !Sha256AggregateDescriptor(@bytes + @cursor + 36, @size, @scratch, @extent) || !ShaMatches(@scratch, @bytes + @cursor);
+                return 0;
+            end;
+            previous = @cursor;
+            cursor = @cursor + 36 + @size;
+            ++i;
+        end;
+        return @cursor == @length;
+    }
+
+    // Structural recursive type codec: scalar result depth+1 or
+    // aggregate result 256+depth+1. The directory uses private sentinel
+    // 256 for aggregate terminals; it is not a scalar primitive opcode.
+    func TemporalTypedModuleType(t_uint64 bytes,t_uint64 size) -> t_uint64
+    {
+        local
+        {
+            t_uint64 cursor 0 t_uint64 depth 0 t_uint64 tag 0
+        }
+        if @bytes == 0 || @size < 6 || @size > 2209;
+            return 0;
+        end;
+        while @cursor < @size;
+            tag = TemporalAuthorityReadByte(@bytes, @cursor);
+            if @tag == 0;
+                return TemporalTypedDomainType(@bytes, @size);
+            end;
+            if @tag == 3;
+                if @size - @cursor != 33;
+                    return 0;
+                end;
+                return 257 + @depth;
+            end;
+            if @depth >= 128;
+                return 0;
+            end;
+            if @tag == 1;
+                ++cursor;
+            else;
+                if @tag != 2 || @size - @cursor < 17;
+                    return 0;
+                end;
+                if TemporalTypedWireU64(@bytes, @cursor + 1) == 0 && TemporalTypedWireU64(@bytes, @cursor + 9) == 0;
+                    return 0;
+                end;
+                cursor = @cursor + 17;
+            end;
+            ++depth;
+        end;
+        return 0;
+    }
+
+    // Geometry of independently trusted canonical aggregate descriptors.
+    // These functions never admit nominal authority, create a type key or
+    // grant a loan. The caller must independently resolve the nominal
+    // contract and member permissions before using this evidence.
+    func TemporalTypedAggregateTextEnd(t_uint64 bytes,t_uint64 size,t_uint64 cursor) -> t_uint64
+    {
+        if @cursor > @size || @size - @cursor < 4;
+            return 0;
+        end;
+        t_uint64 length = TemporalReadU32(@bytes, @cursor);
+        if @length == 0 || @length > 256 || @length > @size - @cursor - 4;
+            return 0;
+        end;
+        return @cursor + 4 + @length;
+    }
+
+    // Nominal header: three length-prefixed UTF-8 identities, UUID,
+    // definition digest and member count. Text semantics come from the
+    // trusted canonical contract, never from an untrusted guest claim.
+    func TemporalTypedAggregateFields(t_uint64 bytes,t_uint64 size,t_uint64 cursor) -> t_uint64
+    {
+        t_uint64 next = @cursor + 4;
+        t_uint64 i = 0;
+        while @i < 3;
+            next = TemporalTypedAggregateTextEnd(@bytes, @size, @next);
+            if @next == 0;
+                return 0;
+            end;
+            ++i;
+        end;
+        if @size - @next < 52;
+            return 0;
+        end;
+        return @next + 48;
+    }
+
+    // Packed private result: end offset (23 bits), leaf count (13 bits),
+    // expanded compound count (18 bits). Arrays are measured once, not
+    // expanded. Depth/extent/leaves bound recursion and all arithmetic.
+    func TemporalTypedAggregateMeasure(t_uint64 bytes,t_uint64 size,t_uint64 cursor,t_uint64 depth) -> t_uint64
+    {
+        local
+        {
+            t_uint64 tag 0 t_uint64 count 0 t_uint64 next 0 t_uint64 child 0
+            t_uint64 leaves 0 t_uint64 compounds 0 t_uint64 i 0
+        }
+        if @bytes == 0 || @size > 4194304 || @depth > 32 || @cursor > @size || @size - @cursor < 8;
+            return 0;
+        end;
+        tag = TemporalReadU32(@bytes, @cursor);
+        if @tag == 0;
+            count = TemporalReadU32(@bytes, @cursor + 4);
+            if @count == 0 || @count > 11;
+                return 0;
+            end;
+            return @cursor + 8 + 8388608;
+        end;
+        if @tag == 1;
+            count = TemporalReadU32(@bytes, @cursor + 4);
+            if @count == 0 || @count > 4096;
+                return 0;
+            end;
+            child = TemporalTypedAggregateMeasure(@bytes, @size, @cursor + 8, @depth + 1);
+            if @child == 0;
+                return 0;
+            end;
+            next = @child & 8388607;
+            leaves = ((@child >>> 23) & 8191) * @count;
+            compounds = 1 + (@child >>> 36) * @count;
+        else;
+            if @tag < 2 || @tag > 5;
+                return 0;
+            end;
+            next = TemporalTypedAggregateFields(@bytes, @size, @cursor);
+            if @next == 0;
+                return 0;
+            end;
+            count = TemporalReadU32(@bytes, @next);
+            next = @next + 4;
+            if @count == 0 || @count > 4096;
+                return 0;
+            end;
+            compounds = 1;
+            while @i < @count;
+                next = TemporalTypedAggregateTextEnd(@bytes, @size, @next);
+                if @next == 0;
+                    return 0;
+                end;
+                child = TemporalTypedAggregateMeasure(@bytes, @size, @next, @depth + 1);
+                if @child == 0;
+                    return 0;
+                end;
+                next = @child & 8388607;
+                leaves = @leaves + ((@child >>> 23) & 8191);
+                compounds = @compounds + (@child >>> 36);
+                if @leaves > 4096 || @compounds > 131073;
+                    return 0;
+                end;
+                ++i;
+            end;
+        end;
+        if @leaves == 0 || @leaves > 4096 || @compounds > 131073;
+            return 0;
+        end;
+        return @next + @leaves * 8388608 + @compounds * 68719476736UL;
+    }
+
+    // Exact match against an independently supplied, admitted canonical
+    // descriptor is mandatory. The geometry result consists of:
+    // leaf offset/count, descriptor offset/length, compound ordinal/count.
+    // Compound ordinal is preorder excluding root, matching managed
+    // SelectSubtree. Unlike flattened storage, it distinguishes wrappers
+    // with identical cell intervals. Output is untouched on rejection.
+    func TemporalTypedTrustedAggregateSubtree(t_uint64 bytes,t_uint64 size,t_uint64 trusted,t_uint64 trustedSize,t_uint64 ordinal,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 cursor 0 t_uint64 remaining 0 t_uint64 leafOffset 0
+            t_uint64 measure 0 t_uint64 tag 0 t_uint64 childStart 0 t_uint64 child 0
+            t_uint64 count 0 t_uint64 childCompounds 0 t_uint64 childLeaves 0
+            t_uint64 index 0 t_uint64 found 0 t_uint64 depth 0
+        }
+        if @bytes == 0 || @trusted == 0 || @output == 0 || @extent < 6 || @size == 0 || @size > 4194304 || @size != @trustedSize;
+            return 0;
+        end;
+        while @i < @size;
+            if TemporalAuthorityReadByte(@bytes, @i) != TemporalAuthorityReadByte(@trusted, @i);
+                return 0;
+            end;
+            ++i;
+        end;
+        measure = TemporalTypedAggregateMeasure(@trusted, @size, 0, 0);
+        if @measure == 0 || (@measure & 8388607) != @size || (@measure >>> 36) <= 1 || @ordinal >= (@measure >>> 36) - 1;
+            return 0;
+        end;
+        remaining = @ordinal + 1;
+        while @remaining != 0;
+            if @depth >= 32;
+                return 0;
+            end;
+            --remaining;
+            tag = TemporalReadU32(@trusted, @cursor);
+            if @tag == 1;
+                count = TemporalReadU32(@trusted, @cursor + 4);
+                childStart = @cursor + 8;
+                child = TemporalTypedAggregateMeasure(@trusted, @size, @childStart, @depth + 1);
+                childCompounds = @child >>> 36;
+                if @childCompounds == 0;
+                    return 0;
+                end;
+                index = @remaining / @childCompounds;
+                if @index >= @count;
+                    return 0;
+                end;
+                leafOffset = @leafOffset + @index * ((@child >>> 23) & 8191);
+                remaining = @remaining % @childCompounds;
+                cursor = @childStart;
+            else;
+                if @tag < 2 || @tag > 5;
+                    return 0;
+                end;
+                childStart = TemporalTypedAggregateFields(@trusted, @size, @cursor);
+                if @childStart == 0;
+                    return 0;
+                end;
+                count = TemporalReadU32(@trusted, @childStart);
+                childStart = @childStart + 4;
+                i = 0;
+                found = 0;
+                while @i < @count && @found == 0;
+                    childStart = TemporalTypedAggregateTextEnd(@trusted, @size, @childStart);
+                    if @childStart == 0;
+                        return 0;
+                    end;
+                    child = TemporalTypedAggregateMeasure(@trusted, @size, @childStart, @depth + 1);
+                    if @child == 0;
+                        return 0;
+                    end;
+                    childCompounds = @child >>> 36;
+                    childLeaves = (@child >>> 23) & 8191;
+                    if @remaining < @childCompounds;
+                        cursor = @childStart;
+                        found = 1;
+                    else;
+                        remaining = @remaining - @childCompounds;
+                        leafOffset = @leafOffset + @childLeaves;
+                        childStart = @child & 8388607;
+                    end;
+                    ++i;
+                end;
+                if @found == 0;
+                    return 0;
+                end;
+            end;
+            measure = @child;
+            ++depth;
+        end;
+        call TemporalCellSet(@output, 0, @leafOffset);
+        call TemporalCellSet(@output, 1, (@measure >>> 23) & 8191);
+        call TemporalCellSet(@output, 2, @cursor);
+        call TemporalCellSet(@output, 3, (@measure & 8388607) - @cursor);
+        call TemporalCellSet(@output, 4, @ordinal);
+        call TemporalCellSet(@output, 5, @measure >>> 36);
+        return 1;
+    }
+
+    // A strict preorder interval is structural containment only; callers
+    // must independently match the root contract and live parent identity.
+    func TemporalTypedAggregateSubtreeContains(t_uint64 outer,t_uint64 outerCount,t_uint64 inner,t_uint64 innerCount) -> t_uint64
+    {
+        if @outer > 131072 || @inner > 131072 || @outerCount == 0 || @innerCount == 0 || @outerCount > 131073 - @outer || @innerCount > 131073 - @inner || @inner < @outer;
+            return 0;
+        end;
+        return @inner + @innerCount <= @outer + @outerCount;
+    }
+
+    // Host-owned immutable descriptor directory. Row = address, byte
+    // extent. A key is the one-based directory ordinal, never a hash,
+    // address, guest wire index or flattened storage layout.
+    // The entire directory belongs to a single trusted residence group.
+    // The host must authenticate nominal declarations independently.
+    func TemporalTypedTrustedAggregateKey(t_uint64 catalog,t_uint64 count,t_uint64 extent,t_uint64 bytes,t_uint64 size) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 candidate 0 t_uint64 length 0
+            t_uint64 result 0 t_uint64 j 0 t_uint64 budget 16777216
+            t_uint64 measure 0
+        }
+        if @catalog == 0 || @count == 0 || @count > 4096 || @extent < @count * 2 || @bytes == 0 || @size == 0 || @size > 4194304;
+            return 0;
+        end;
+        while @i < @count;
+            row = TemporalCellAddress(@catalog, @i * 2);
+            candidate = TemporalCellGet(@row, 0);
+            length = TemporalCellGet(@row, 1);
+            if @candidate == 0 || @length == 0 || @length > 4194304 || @length > @budget;
+                return 0;
+            end;
+            budget = @budget - @length;
+            if @length == @size;
+                j = 0;
+                while @j < @size && TemporalAuthorityReadByte(@candidate, @j) == TemporalAuthorityReadByte(@bytes, @j);
+                    ++j;
+                end;
+                if @j == @size;
+                    if @result != 0;
+                        return 0;
+                    end;
+                    result = @i + 1;
+                end;
+            end;
+            ++i;
+        end;
+        if @result == 0;
+            return 0;
+        end;
+        measure = TemporalTypedAggregateMeasure(@bytes, @size, 0, 0);
+        if @measure == 0 || (@measure & 8388607) != @size || (@measure >>> 36) == 0;
+            return 0;
+        end;
+        return @result;
+    }
+
+    // Resolve a selected child to the same exact trusted type key as a
+    // separately declared aggregate. The geometry is published only on
+    // success. Scratch/output and the immutable directory are disjoint.
+    func TemporalTypedTrustedAggregateChildKey(t_uint64 catalog,t_uint64 count,t_uint64 extent,t_uint64 parentKey,t_uint64 ordinal,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 row 0 t_uint64 bytes 0 t_uint64 size 0 t_uint64 child 0
+        }
+        if @catalog == 0 || @count == 0 || @count > 4096 || @extent < @count * 2 || @parentKey == 0 || @parentKey > @count || @scratch == 0 || @scratchExtent < 6 || @output == 0 || @outputExtent < 6 || !TemporalTypedJournalDisjoint(@scratch, 6, @output, 6);
+            return 0;
+        end;
+        row = TemporalCellAddress(@catalog, (@parentKey - 1) * 2);
+        bytes = TemporalCellGet(@row, 0);
+        size = TemporalCellGet(@row, 1);
+        if TemporalTypedTrustedAggregateKey(@catalog, @count, @extent, @bytes, @size) != @parentKey;
+            return 0;
+        end;
+        if !TemporalTypedTrustedAggregateSubtree(@bytes, @size, @bytes, @size, @ordinal, @scratch, @scratchExtent);
+            return 0;
+        end;
+        child = TemporalTypedTrustedAggregateKey(@catalog, @count, @extent, @bytes + TemporalCellGet(@scratch, 2), TemporalCellGet(@scratch, 3));
+        if @child == 0;
+            return 0;
+        end;
+        call TemporalTypedFlowCopy(@scratch, @output, 6);
+        return @child;
+    }
+
+    // The independently linked conventional module has no trusted nominal
+    // catalogue, just like managed PortableTypedModuleLinker.DecodeModule.
+    // Its only self-describing executable aggregate is a fixed scalar
+    // array. Packed shape is (leaf count * 256 + scalar primitive).
+    func TemporalTypedModuleArrayShape(t_uint64 bytes,t_uint64 size) -> t_uint64
+    {
+        if @size != 16 || TemporalReadU32(@bytes, 0) != 1 || TemporalReadU32(@bytes, 8) != 0;
+            return 0;
+        end;
+        t_uint64 count = TemporalReadU32(@bytes, 4);
+        t_uint64 primitive = TemporalReadU32(@bytes, 12);
+        if @count == 0 || @count > 4096 || @primitive == 0 || @primitive > 11;
+            return 0;
+        end;
+        return @count * 256 + @primitive;
+    }
+
+    // Retrieve the exact shape of an already verified aggregate reference.
+    // Directory rows are private scratch; callers must retain immutable bytes.
+    func TemporalTypedModuleAggregateShape(t_uint64 bytes,t_uint64 types,t_uint64 index) -> t_uint64
+    {
+        local
+        {
+            t_uint64 typeCount 0 t_uint64 row 0 t_uint64 fingerprint 0
+            t_uint64 table 0 t_uint64 lo 0 t_uint64 hi 0 t_uint64 mid 0
+            t_uint64 rows 0 t_uint64 target 0
+        }
+        typeCount = TemporalCellGet(@types, 3);
+        if @index >= @typeCount;
+            return 0;
+        end;
+        row = TemporalTypedTypeRow(@types, @index);
+        if TemporalCellGet(@row, 2) != 256;
+            return 0;
+        end;
+        fingerprint = TemporalCellGet(@row, 0) + TemporalCellGet(@row, 1) - 32;
+        row = TemporalTypedTypeRow(@types, @typeCount - 1);
+        table = TemporalCellGet(@row, 0) + TemporalCellGet(@row, 1) + 4;
+        hi = TemporalReadU32(@bytes, @table);
+        rows = TemporalCellAddress(@types, 5 + @typeCount * 4 + (@typeCount + 63) / 64 + 44);
+        while @lo < @hi;
+            mid = @lo + (@hi - @lo) / 2;
+            target = TemporalCellGet(TemporalCellAddress(@rows, @mid * 2), 0);
+            if TemporalAuthorityBytesEqual(@bytes, @target, @fingerprint, 32);
+                return TemporalTypedModuleArrayShape(@bytes + @target + 36, TemporalReadU32(@bytes, @target + 32));
+            end;
+            if TemporalTypedBytesLess(@bytes, @target, 32, @fingerprint, 32);
+                lo = @mid + 1;
+            else;
+                hi = @mid;
+            end;
+        end;
+        return 0;
+    }
+
+    // The scratch layout extends the type rows and existing type-use bitset:
+    // 44 SHA cells, followed by (fingerprint offset, referenced) per contract.
+    // SHA verification precedes all reference lookups. No copies of descriptors.
+    func TemporalTypedModuleAggregatePrefix(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 types,t_uint64 extent,t_uint64 typeCount) -> t_uint64
+    {
+        local
+        {
+            t_uint64 size 0 t_uint64 count 0 t_uint64 baseIndex 0 t_uint64 scratch 0
+            t_uint64 rows 0 t_uint64 start 0 t_uint64 offset 0 t_uint64 i 0
+            t_uint64 row 0 t_uint64 fingerprint 0 t_uint64 lo 0 t_uint64 hi 0 t_uint64 mid 0
+            t_uint64 target 0 t_uint64 order 0 t_uint64 found 0
+        }
+        if @cursor > @length || @length - @cursor < 4;
+            return 0;
+        end;
+        size = TemporalReadU32(@bytes, @cursor);
+        start = @cursor + 4;
+        if @size < 4 || @size > @length - @start;
+            return 0;
+        end;
+        count = TemporalReadU32(@bytes, @start);
+        baseIndex = 5 + @typeCount * 4 + (@typeCount + 63) / 64;
+        if @count == 0 || @count > 4096 || @baseIndex > @extent || @extent - @baseIndex < 44 || @count > (@extent - @baseIndex - 44) / 2;
+            return 0;
+        end;
+        scratch = TemporalCellAddress(@types, @baseIndex);
+        rows = TemporalCellAddress(@scratch, 44);
+        if !TemporalTypedVerifyAggregateTable(@bytes + @start, @size, @scratch, 352);
+            return 0;
+        end;
+        offset = @start + 4;
+        while @i < @count;
+            if !TemporalTypedModuleArrayShape(@bytes + @offset + 36, TemporalReadU32(@bytes, @offset + 32));
+                return 0;
+            end;
+            row = TemporalCellAddress(@rows, @i * 2);
+            call TemporalCellSet(@row, 0, @offset);
+            call TemporalCellSet(@row, 1, 0);
+            offset = @offset + 36 + TemporalReadU32(@bytes, @offset + 32);
+            ++i;
+        end;
+        i = 0;
+        while @i < @typeCount;
+            row = TemporalTypedTypeRow(@types, @i);
+            if TemporalCellGet(@row, 2) == 256;
+                fingerprint = TemporalCellGet(@row, 0) + TemporalCellGet(@row, 1) - 32;
+                lo = 0;
+                hi = @count;
+                found = 0;
+                while @lo < @hi && @found == 0;
+                    mid = @lo + (@hi - @lo) / 2;
+                    row = TemporalCellAddress(@rows, @mid * 2);
+                    target = TemporalCellGet(@row, 0);
+                    if TemporalAuthorityBytesEqual(@bytes, @target, @fingerprint, 32);
+                        call TemporalCellSet(@row, 1, 1);
+                        found = 1;
+                    else;
+                        order = TemporalTypedBytesLess(@bytes, @target, 32, @fingerprint, 32);
+                        if @order != 0;
+                            lo = @mid + 1;
+                        else;
+                            hi = @mid;
+                        end;
+                    end;
+                end;
+                if @found == 0;
+                    return 0;
+                end;
+            end;
+            ++i;
+        end;
+        i = 0;
+        while @i < @count;
+            if TemporalCellGet(TemporalCellAddress(@rows, @i * 2), 1) == 0;
+                return 0;
+            end;
+            ++i;
+        end;
+        return @start + @size;
+    }
+
+    // The structural v20 module profile additionally recognizes FF F0
+    // 08..0C. The closed execution decoder is intentionally unchanged.
+    func TemporalTypedModuleIdentity(t_uint64 bytes,t_uint64 length,t_uint64 cursor) -> t_uint64
+    {
+        if @cursor < @length && @length - @cursor >= 3;
+            if TemporalAuthorityReadByte(@bytes, @cursor) == 255 && TemporalAuthorityReadByte(@bytes, @cursor + 1) == 240;
+                t_uint64 op = TemporalAuthorityReadByte(@bytes, @cursor + 2);
+                if @op >= 8 && @op <= 12;
+                    return 256 + @op;
+                end;
+            end;
+        end;
+        return TemporalTypedIdentity(@bytes, @length, @cursor, 20);
+    }
+
+    func TemporalTypedModuleInstructionEnd(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 types,t_uint64 bindings,t_uint64 arguments,t_uint64 codeCount,t_uint64 pc) -> t_uint64
+    {
+        t_uint64 op = TemporalTypedModuleIdentity(@bytes, @length, @cursor);
+        if @op >= 512;
+            return 0;
+        end;
+        if @op == 11;
+            // Conventional SWITCH uses the wire-wide instruction bound.
+            // Aggregate edge evidence is charged in the module scan.
+            if @length - @cursor < 9 || !TemporalTypedIndex(@bytes, @length, @cursor + 1, @codeCount);
+                return 0;
+            end;
+            t_uint64 cases = TemporalReadU32(@bytes, @cursor + 5);
+            cursor = @cursor + 9;
+            if @cases > 100000 || @cases * 12 > @length - @cursor;
+                return 0;
+            end;
+            t_uint64 i = 0;
+            while @i < @cases;
+                if !TemporalTypedIndex(@bytes, @length, @cursor + 8, @codeCount);
+                    return 0;
+                end;
+                cursor = @cursor + 12;
+                ++i;
+            end;
+            return @cursor;
+        end;
+        if @op < 264 || @op > 268;
+            if @op == 17;
+                if @length - @cursor < 13 || !TemporalTypedIndex(@bytes, @length, @cursor + 1, TemporalCellGet(@types, 3));
+                    return 0;
+                end;
+                if TemporalCellGet(TemporalTypedTypeRow(@types, TemporalReadU32(@bytes, @cursor + 1)), 2) == 256;
+                    return 0;
+                end;
+            end;
+            return TemporalTypedInstructionEnd(@bytes, @length, @cursor, @types, @bindings, @arguments, @codeCount, @pc);
+        end;
+        cursor = @cursor + 3;
+        if !TemporalTypedIndex(@bytes, @length, @cursor, TemporalCellGet(@types, 3));
+            return 0;
+        end;
+        t_uint64 index = TemporalReadU32(@bytes, @cursor);
+        t_uint64 row = TemporalTypedTypeRow(@types, @index);
+        if TemporalCellGet(@row, 2) != 256 || TemporalCellGet(@row, 3) != 0;
+            return 0;
+        end;
+        cursor = @cursor + 4;
+        t_uint64 shape = TemporalTypedModuleAggregateShape(@bytes, @types, @index);
+        // Flat scalar arrays have no compound descendants.
+        if @shape == 0 || @op == 268;
+            return 0;
+        end;
+        if @op == 265 || @op == 266;
+            if !TemporalTypedIndex(@bytes, @length, @cursor, @shape / 256);
+                return 0;
+            end;
+            cursor = @cursor + 4;
+        end;
+        return @cursor;
+    }
+}

@@ -19,6 +19,9 @@ namespace Ubytec.Language.Grammar
         /// <summary>Optional local grammar JSON, used without network access.</summary>
         public string? GrammarJson { get; set; }
 
+        /// <summary>Optional local default theme JSON, used without network access.</summary>
+        public string? ThemeJson { get; set; }
+
         /// <summary>
         /// URL of the TextMate grammar (lexicon) JSON file defining Ubytec syntax.
         /// </summary>
@@ -88,6 +91,12 @@ namespace Ubytec.Language.Grammar
         public IRawTheme? GetDefaultTheme()
 #nullable disable
         {
+            if (ThemeJson is not null)
+            {
+                using var stream = GetStreamWithStreamWriter(ThemeJson);
+                using var reader = new StreamReader(stream);
+                return ThemeReader.ReadThemeSync(reader);
+            }
             var themeFetchTask = FetchTheme(DefaultThemeUrl?.AbsoluteUri);
             var themeReadTask = themeFetchTask.ContinueWith(task =>
             {

@@ -4,11 +4,15 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 namespace Ubytec.Language.Portable;
 
 /// <summary>Exact ordered scalar signature, with no callable value or runtime address.</summary>
+[CLSCompliant(false)]
 public sealed class PortableCallableSignature
 {
+    /// <summary>Index of the declared return type.</summary>
     public uint ReturnTypeIndex { get; }
+    /// <summary>Ordered argument type indices.</summary>
     public IReadOnlyList<uint> ArgumentTypeIndices { get; }
 
+    /// <summary>Snapshot the ordered scalar signature.</summary>
     public PortableCallableSignature(uint returnTypeIndex, IReadOnlyList<uint> argumentTypeIndices)
     {
         ArgumentNullException.ThrowIfNull(argumentTypeIndices);
@@ -21,13 +25,19 @@ public sealed class PortableCallableSignature
 }
 
 /// <summary>Immutable declaration of banks; does not contain initialized capabilities.</summary>
+[CLSCompliant(false)]
 public sealed class PortableCallableTable
 {
+    /// <summary>Maximum number of callable slots in one function bank.</summary>
     public const int MaxSlotsPerFunction = 4096;
+    /// <summary>Maximum number of slots across all banks.</summary>
     public const int MaxTotalSlots = 65536;
+    /// <summary>Maximum argument count in one callable signature.</summary>
     public const int MaxSignatureArguments = 1024;
+    /// <summary>Immutable function-indexed banks of slot signatures.</summary>
     public IReadOnlyList<IReadOnlyList<PortableCallableSignature>> Banks { get; }
 
+    /// <summary>Validate bank limits and snapshot the declarations.</summary>
     public PortableCallableTable(IReadOnlyList<IReadOnlyList<PortableCallableSignature>> banks)
     {
         ArgumentNullException.ThrowIfNull(banks);
@@ -44,6 +54,7 @@ public sealed class PortableCallableTable
         Banks = copy.AsReadOnly();
     }
 
+    /// <summary>Resolve a slot signature in the specified function bank.</summary>
     public PortableCallableSignature Get(int function, uint slot)
     {
         if (function < 0 || function >= Banks.Count || slot >= (uint)Banks[function].Count)
@@ -51,6 +62,7 @@ public sealed class PortableCallableTable
         return Banks[function][(int)slot];
     }
 
+    /// <summary>Encode the declaration table in canonical little-endian wire order.</summary>
     public byte[] Encode()
     {
         using var output = new MemoryStream();
@@ -87,6 +99,10 @@ public sealed class PortableCallableTable
 
     internal static PortableCallableTable? ReadSection(
         PortableContextTable contexts, bool present, ReadOnlyMemory<byte> payload, int functionCount,
+        Func<uint, bool, bool> validType) => ReadSectionSpan(contexts, present, payload.Span, functionCount, validType);
+
+    internal static PortableCallableTable? ReadSectionSpan(
+        PortableContextTable contexts, bool present, ReadOnlySpan<byte> data, int functionCount,
         Func<uint, bool, bool> validType)
     {
         if (contexts.Profile != PortableExecutionProfile.CallableLocal)
@@ -97,7 +113,6 @@ public sealed class PortableCallableTable
         }
         if (!present)
             throw new InvalidDataException("CallableLocal requires the critical callable slot section.");
-        ReadOnlySpan<byte> data = payload.Span;
         if (Read(ref data) != 0 || Read(ref data) != (uint)functionCount)
             throw new InvalidDataException("Invalid callable slot version or function count.");
         if (functionCount < 0 || functionCount > data.Length / 4)

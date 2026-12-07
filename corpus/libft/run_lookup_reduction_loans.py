@@ -8,55 +8,55 @@ export Main as Main
 module (name:"lookup_caller",version:"0.1",author:"Ubytec") {
 func Main(t_uint64 buffer,t_uint64 length,t_uint64 foreign,t_uint64 monitor) -> t_int64 {
 local { t_int64 status 0 }
-load @buffer
-push 32
-add
-load @buffer
-load t_uint64
-load @buffer
-push 8
-add
-load t_uint64
-load @buffer
-push 32
-add
-load @buffer
-load t_uint64
-add
-load @buffer
-push 16
-add
-load t_uint64
-load @buffer
-push 24
-add
-load t_uint64
-push 1000
-load @buffer
-load @length
-add
-push 8
-sub
-call Find
-store @status
-if @status != 0
-load @status
-return
-end
-load @buffer
-load @length
-add
-push 8
-sub
-load t_int64
-return
+load buffer;
+push 32;
+add;
+load buffer;
+load t_uint64;
+load buffer;
+push 8;
+add;
+load t_uint64;
+load buffer;
+push 32;
+add;
+load buffer;
+load t_uint64;
+add;
+load buffer;
+push 16;
+add;
+load t_uint64;
+load buffer;
+push 24;
+add;
+load t_uint64;
+push 1000;
+load buffer;
+load length;
+add;
+push 8;
+sub;
+call Find;
+store status;
+if @status != 0;
+load status;
+return;
+end;
+load buffer;
+load length;
+add;
+push 8;
+sub;
+load t_int64;
+return;
 }
 }
 '''
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dotnet',default='dotnet');p.add_argument('--compiler',type=Path)
     p.add_argument('--output',type=Path,default=ROOT/'build/lookup-loans');a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
-    compiler=a.compiler or REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll'
+    compiler=a.compiler or REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll'
     files=[ROOT/'run_lookup_reduction_loans.py',ROOT/'lookup-loan-fixture.c',ROOT/'run_block_reduction_loans.py',ROOT/'diagnose-kernels.ubc',
            PROTO/'linux/program.c',PROTO/'linux/bridge-runtime.c',PROTO/'linux/module.ld',*(PROTO/'linux').glob('*.h')]
     report={'accepted':False,'compiler_sha256':sha(compiler),'source_sha256':{f.relative_to(REPO).as_posix():sha(f) for f in files},

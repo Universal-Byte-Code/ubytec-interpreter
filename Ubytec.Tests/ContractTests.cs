@@ -7,13 +7,13 @@ import Read from tools.Read (t_uint64,t_uint64,t_uint64,t_uint64) -> t_int64
 export Main as Main
 module (name:"test", version:"0.1", author:"Ubytec") {
 func Main(t_uint64 a,t_uint64 b,t_uint64 c,t_uint64 d) -> t_int64 {
-push 4096
-push 16
-push 1
-push 1000
-push 8192
-call Read
-return
+push 4096;
+push 16;
+push 1;
+push 1000;
+push 8192;
+call Read;
+return;
 }
 }
 """;

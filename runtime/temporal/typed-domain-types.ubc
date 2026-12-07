@@ -1,0 +1,175 @@
+module (name:"temporal_typed_domain_types",version:"0.1",author:"Ubytec")
+{
+    // Recursive scalar type descriptor: tag 1 contextual, tag 2 common
+    // plus 16 exact binder bytes, terminal tag 0 + primitive + flags.
+    // Return depth + 1. No domain is inferred from size or depth.
+    // Aggregate terminals and unsupported scalar modifiers remain closed.
+    func TemporalTypedDomainType(t_uint64 bytes,t_uint64 size) -> t_uint64
+    {
+        t_uint64 cursor = 0;
+        t_uint64 depth = 0;
+        t_uint64 tag = 0;
+        t_uint64 primitive = 0;
+        t_uint64 flags = 0;
+        if @bytes == 0 || @size < 6 || @size > 2182;
+            return 0;
+        end;
+        while @cursor < @size - 6;
+            tag = TemporalAuthorityReadByte(@bytes, @cursor);
+            if @depth >= 128;
+                return 0;
+            end;
+            if @tag == 1;
+                ++cursor;
+            else;
+                if @tag != 2 || @size - 6 - @cursor < 17;
+                    return 0;
+                end;
+                if TemporalTypedWireU64(@bytes, @cursor + 1) == 0 && TemporalTypedWireU64(@bytes, @cursor + 9) == 0;
+                    return 0;
+                end;
+                cursor = @cursor + 17;
+            end;
+            ++depth;
+        end;
+        if @cursor != @size - 6 || TemporalAuthorityReadByte(@bytes, @cursor) != 0;
+            return 0;
+        end;
+        primitive = TemporalAuthorityReadByte(@bytes, @cursor + 1);
+        flags = TemporalReadU32(@bytes, @cursor + 2);
+        if @primitive > 11 || (@flags & 1536) != @flags || (@primitive == 0 && (@depth != 0 || @flags != 0));
+            return 0;
+        end;
+        return @depth + 1;
+    }
+
+    // Return the byte length of the selected outer layer. The private
+    // directory must come from the domain-aware prefix reader.
+    // Output: tag, exact binder halves, absolute content offset.
+    func TemporalTypedDomainLayer(t_uint64 bytes,t_uint64 types,t_uint64 index,t_uint64 layer,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        if @index >= TemporalCellGet(@types, 3) || @output == 0 || @extent < 4;
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedTypeRow(@types, @index);
+        if @layer >= TemporalCellGet(@row, 3);
+            return 0;
+        end;
+        t_uint64 cursor = TemporalCellGet(@row, 0);
+        t_uint64 i = 0;
+        t_uint64 tag = 0;
+        t_uint64 width = 0;
+        while @i <= @layer;
+            tag = TemporalAuthorityReadByte(@bytes, @cursor);
+            width = 1;
+            if @tag == 2;
+                width = 17;
+            end;
+            if @tag != 1 && @tag != 2;
+                return 0;
+            end;
+            if @i == @layer;
+                break;
+            end;
+            cursor = @cursor + @width;
+            ++i;
+        end;
+        call TemporalCellSet(@output, 0, @tag);
+        call TemporalCellSet(@output, 1, 0);
+        call TemporalCellSet(@output, 2, 0);
+        if @tag == 2;
+            call TemporalCellSet(@output, 1, TemporalTypedWireU64(@bytes, @cursor + 1));
+            call TemporalCellSet(@output, 2, TemporalTypedWireU64(@bytes, @cursor + 9));
+        end;
+        call TemporalCellSet(@output, 3, @cursor + @width);
+        return @width;
+    }
+
+    // Canonical table search for exact content bytes, not a hash or a
+    // depth/primitive key. Return index + 1; zero if absent.
+    // Callers must explicitly handle a suffix not in the wire table.
+    func TemporalTypedDomainFind(t_uint64 bytes,t_uint64 types,t_uint64 offset,t_uint64 size) -> t_uint64
+    {
+        t_uint64 low = 0;
+        t_uint64 high = TemporalCellGet(@types, 3);
+        t_uint64 mid = 0;
+        t_uint64 row = 0;
+        t_uint64 candidate = 0;
+        t_uint64 extent = 0;
+        while @low < @high;
+            mid = @low + (@high - @low) / 2;
+            row = TemporalTypedTypeRow(@types, @mid);
+            candidate = TemporalCellGet(@row, 0);
+            extent = TemporalCellGet(@row, 1);
+            if TemporalTypedBytesLess(@bytes, @candidate, @extent, @offset, @size);
+                low = @mid + 1;
+            else;
+                if TemporalTypedBytesLess(@bytes, @offset, @size, @candidate, @extent);
+                    high = @mid;
+                else;
+                    return @mid + 1;
+                end;
+            end;
+        end;
+        return 0;
+    }
+
+    func TemporalTypedDomainSuffix(t_uint64 bytes,t_uint64 types,t_uint64 index) -> t_uint64
+    {
+        if @index >= TemporalCellGet(@types, 3);
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedTypeRow(@types, @index);
+        if TemporalCellGet(@row, 3) == 0;
+            return 0;
+        end;
+        t_uint64 offset = TemporalCellGet(@row, 0);
+        t_uint64 width = 1;
+        if TemporalAuthorityReadByte(@bytes, @offset) == 2;
+            width = 17;
+        end;
+        return TemporalTypedDomainFind(@bytes, @types, @offset + @width, TemporalCellGet(@row, 1) - @width);
+    }
+
+    // Cross-context compatibility only. Every exposed designation layer
+    // must resolve the same actual medium, independently for each layer.
+    // A contextual layer never crosses; terminal scalar types are invariant.
+    // Does not resolve a particular individual or confer any authority.
+    func TemporalTypedDomainCompatible(t_uint64 bytes,t_uint64 types,t_uint64 fromIndex,t_uint64 toIndex,t_uint64 table,t_uint64 dynamic,t_uint64 source,t_uint64 destination) -> t_uint64
+    {
+        local
+        {
+            t_uint64 fromRow 0 t_uint64 toRow 0 t_uint64 depth 0 t_uint64 i 0
+            t_uint64 fromOffset 0 t_uint64 toOffset 0 t_uint64 witness 0
+        }
+        if @source == @destination || @fromIndex >= TemporalCellGet(@types, 3) || @toIndex >= TemporalCellGet(@types, 3) || @table == 0 || TemporalCellGet(@table, 0) != 1 || @source == 0 || @destination == 0 || @source > TemporalCellGet(@table, 1) || @destination > TemporalCellGet(@table, 1);
+            return 0;
+        end;
+        if @dynamic != 0;
+            if TemporalCellGet(@dynamic, 0) != 1 || TemporalCellGet(@dynamic, 1) != @table;
+                return 0;
+            end;
+        end;
+        fromRow = TemporalTypedTypeRow(@types, @fromIndex);
+        toRow = TemporalTypedTypeRow(@types, @toIndex);
+        depth = TemporalCellGet(@fromRow, 3);
+        if @depth != TemporalCellGet(@toRow, 3) || TemporalCellGet(@fromRow, 2) != TemporalCellGet(@toRow, 2) || TemporalCellGet(@fromRow, 2) == 0;
+            return 0;
+        end;
+        fromOffset = TemporalCellGet(@fromRow, 0);
+        toOffset = TemporalCellGet(@toRow, 0);
+        while @i < @depth;
+            if TemporalAuthorityReadByte(@bytes, @fromOffset) != 2 || TemporalAuthorityReadByte(@bytes, @toOffset) != 2;
+                return 0;
+            end;
+            witness = TemporalTypedDesignationWitness(@table, @dynamic, @source, TemporalTypedWireU64(@bytes, @fromOffset + 1), TemporalTypedWireU64(@bytes, @fromOffset + 9));
+            if @witness == 0 || @witness != TemporalTypedDesignationWitness(@table, @dynamic, @destination, TemporalTypedWireU64(@bytes, @toOffset + 1), TemporalTypedWireU64(@bytes, @toOffset + 9));
+                return 0;
+            end;
+            fromOffset = @fromOffset + 17;
+            toOffset = @toOffset + 17;
+            ++i;
+        end;
+        return TemporalReadU32(@bytes, @fromOffset + 2) == TemporalReadU32(@bytes, @toOffset + 2);
+    }
+}

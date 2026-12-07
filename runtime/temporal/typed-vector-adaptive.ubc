@@ -1,0 +1,350 @@
+module (name:"temporal_typed_vector_adaptive",version:"0.1",author:"Ubytec")
+{
+    func TemporalTypedVectorBitWidth(t_uint64 value) -> t_uint64
+    {
+        t_uint64 bits = 1;
+        while @value > 1;
+            value = @value / 2;
+            ++bits;
+        end;
+        return @bits;
+    }
+
+    // ceil(span * bits / 8), without overflowing the bit product.
+    // Zero denotes an unrepresentable or empty candidate.
+    func TemporalTypedVectorPackedBytes(t_uint64 span,t_uint64 bits) -> t_uint64
+    {
+        if @span == 0 || @bits == 0 || @bits > 64;
+            return 0;
+        end;
+        t_uint64 tail = ((@span % 8) * @bits + 7) / 8;
+        if @span / 8 > (0xFFFF_FFFF_FFFF_FFFF - @tail) / @bits;
+            return 0;
+        end;
+        return (@span / 8) * @bits + @tail;
+    }
+
+    // selector 0 = size, 1 = mode + 1. Stable ties sparse/bitmap/packed.
+    // Candidates are sized without materializing a dense dimension gap.
+    func TemporalTypedVectorAdaptiveChoose(t_uint64 count,t_uint64 first,t_uint64 last,t_uint64 maximum,t_uint64 gaps,t_uint64 values,t_uint64 selector) -> t_uint64
+    {
+        t_uint64 best = 21 + TemporalTypedVectorVarSize(@count);
+        if @gaps > 0xFFFF_FFFF_FFFF_FFFF - @best || @values > 0xFFFF_FFFF_FFFF_FFFF - @best - @gaps;
+            return 0;
+        end;
+        best = @best + @gaps + @values;
+        t_uint64 mode = 1;
+        if @count != 0 && @last - @first != 0xFFFF_FFFF_FFFF_FFFF;
+            t_uint64 span = @last - @first + 1;
+            t_uint64 framing = 21 + TemporalTypedVectorVarSize(@first) + TemporalTypedVectorVarSize(@span);
+            t_uint64 payload = TemporalTypedVectorPackedBytes(@span, 1);
+            if @framing < @best && @payload < @best - @framing && @values < @best - @framing - @payload;
+                best = @framing + @payload + @values;
+                mode = 2;
+            end;
+            payload = TemporalTypedVectorPackedBytes(@span, TemporalTypedVectorBitWidth(@maximum));
+            if @payload != 0 && @framing + 1 < @best && @payload < @best - @framing - 1;
+                best = @framing + 1 + @payload;
+                mode = 3;
+            end;
+        end;
+        if @selector == 1;
+            return @mode;
+        end;
+        return @best;
+    }
+
+    func TemporalTypedVectorAdaptivePlan(t_uint64 vector,t_uint64 extent,t_uint64 count,t_uint64 selector) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 first 0 t_uint64 last 0 t_uint64 maximum 0
+            t_uint64 gaps 0 t_uint64 values 0 t_uint64 dimension 0 t_uint64 counter 0
+            t_uint64 gapSize 0 t_uint64 valueSize 0
+        }
+        if @selector > 1 || !TemporalTypedVectorValidate(@vector, @extent, @count);
+            return 0;
+        end;
+        while @i < @count;
+            dimension = TemporalCellGet(@vector, @i * 2);
+            counter = TemporalCellGet(@vector, @i * 2 + 1);
+            if @i == 0;
+                first = @dimension;
+            end;
+            gapSize = TemporalTypedVectorVarSize(@dimension - @last);
+            valueSize = TemporalTypedVectorVarSize(@counter);
+            if @gapSize > 0xFFFF_FFFF_FFFF_FFFF - @gaps || @valueSize > 0xFFFF_FFFF_FFFF_FFFF - @values;
+                return 0;
+            end;
+            gaps = @gaps + @gapSize;
+            values = @values + @valueSize;
+            last = @dimension;
+            if @counter > @maximum;
+                maximum = @counter;
+            end;
+            ++i;
+        end;
+        return TemporalTypedVectorAdaptiveChoose(@count, @first, @last, @maximum, @gaps, @values, @selector);
+    }
+
+    func TemporalTypedVectorAdaptiveEncode(t_uint64 vector,t_uint64 extent,t_uint64 count,t_uint64 sessionBytes,t_uint64 output,t_uint64 capacity) -> t_uint64
+    {
+        local
+        {
+            t_uint64 offset 21 t_uint64 previous 0 t_uint64 dimension 0 t_uint64 counter 0
+            t_uint64 first 0 t_uint64 span 0 t_uint64 bits 1 t_uint64 maximum 0
+            t_uint64 payload 0 t_uint64 payloadBytes 0 t_uint64 position 0 t_uint64 shift 0
+            t_uint64 octet 0 t_uint64 j 0
+        }
+        t_uint64 size = TemporalTypedVectorAdaptivePlan(@vector, @extent, @count, 0);
+        if @size == 0 || @size > @capacity || !TemporalTypedVectorSessionValid(@sessionBytes) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @vector, @extent * 8) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @sessionBytes, 16);
+            return 0;
+        end;
+        t_uint64 mode = TemporalTypedVectorAdaptivePlan(@vector, @extent, @count, 1) - 1;
+        call TemporalTypedVectorByteSet(@output, 0, 85);
+        call TemporalTypedVectorByteSet(@output, 1, 86);
+        call TemporalTypedVectorByteSet(@output, 2, 67);
+        call TemporalTypedVectorByteSet(@output, 3, 49);
+        t_uint64 i = 0;
+        while @i < 16;
+            call TemporalTypedVectorByteSet(@output, @i + 4, TemporalAuthorityReadByte(@sessionBytes, @i));
+            ++i;
+        end;
+        call TemporalTypedVectorByteSet(@output, 20, @mode);
+        i = 0;
+        if @mode == 0;
+            offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, @count);
+            while @i < @count;
+                dimension = TemporalCellGet(@vector, @i * 2);
+                offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, @dimension - @previous);
+                offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, TemporalCellGet(@vector, @i * 2 + 1));
+                previous = @dimension;
+                ++i;
+            end;
+            return @offset;
+        end;
+        first = TemporalCellGet(@vector, 0);
+        span = TemporalCellGet(@vector, (@count - 1) * 2) - @first + 1;
+        offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, @first);
+        offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, @span);
+        if @mode == 2;
+            while @i < @count;
+                counter = TemporalCellGet(@vector, @i * 2 + 1);
+                if @counter > @maximum;
+                    maximum = @counter;
+                end;
+                ++i;
+            end;
+            bits = TemporalTypedVectorBitWidth(@maximum);
+            call TemporalTypedVectorByteSet(@output, @offset, @bits);
+            ++offset;
+        end;
+        payload = @offset;
+        payloadBytes = TemporalTypedVectorPackedBytes(@span, @bits);
+        i = 0;
+        while @i < @payloadBytes;
+            call TemporalTypedVectorByteSet(@output, @payload + @i, 0);
+            ++i;
+        end;
+        offset = @payload + @payloadBytes;
+        i = 0;
+        while @i < @count;
+            dimension = TemporalCellGet(@vector, @i * 2) - @first;
+            counter = TemporalCellGet(@vector, @i * 2 + 1);
+            position = @payload + (@dimension / 8) * @bits + ((@dimension % 8) * @bits) / 8;
+            shift = ((@dimension % 8) * @bits) % 8;
+            if @mode == 1;
+                octet = TemporalAuthorityReadByte(@output, @position);
+                call TemporalTypedVectorByteSet(@output, @position, @octet | (1 << @shift));
+                offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, @counter);
+            else;
+                j = 0;
+                while @j < @bits;
+                    if (@counter & 1) != 0;
+                        octet = TemporalAuthorityReadByte(@output, @position);
+                        call TemporalTypedVectorByteSet(@output, @position, @octet | (1 << @shift));
+                    end;
+                    counter = @counter / 2;
+                    ++shift;
+                    if @shift == 8;
+                        shift = 0;
+                        ++position;
+                    end;
+                    ++j;
+                end;
+            end;
+            ++i;
+        end;
+        return @offset;
+    }
+
+    // Parse in two passes: collect the exact canonical sizing statistics
+    // without output, then reconstruct into a preflighted destination.
+    func TemporalTypedVectorAdaptiveReadCore(t_uint64 bytes,t_uint64 length,t_uint64 output) -> t_uint64
+    {
+        local
+        {
+            t_uint64 mode 0 t_uint64 offset 21 t_uint64 size 0 t_uint64 limit 0
+            t_uint64 first 0 t_uint64 span 0 t_uint64 bits 1 t_uint64 payload 0
+            t_uint64 payloadBytes 0 t_uint64 remainder 0
+            t_uint64 i 0 t_uint64 count 0 t_uint64 previous 0 t_uint64 start 0
+            t_uint64 dimension 0 t_uint64 counter 0 t_uint64 maximum 0
+            t_uint64 gaps 0 t_uint64 values 0 t_uint64 gapSize 0 t_uint64 valueSize 0
+            t_uint64 position 0 t_uint64 shift 0 t_uint64 j 0
+        }
+        mode = TemporalAuthorityReadByte(@bytes, 20);
+        if @mode > 2;
+            return 0;
+        end;
+        size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset);
+        if @size == 0;
+            return 0;
+        end;
+        limit = TemporalTypedVectorVarValue(@bytes, @offset, @size);
+        offset = @offset + @size;
+        if @mode == 0;
+            if @limit > (@length - @offset) / 2;
+                return 0;
+            end;
+        else;
+            first = @limit;
+            size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset);
+            if @size == 0;
+                return 0;
+            end;
+            span = TemporalTypedVectorVarValue(@bytes, @offset, @size);
+            offset = @offset + @size;
+            if @span == 0 || @span - 1 > 0xFFFF_FFFF_FFFF_FFFF - @first;
+                return 0;
+            end;
+            if @mode == 2;
+                if @offset >= @length;
+                    return 0;
+                end;
+                bits = TemporalAuthorityReadByte(@bytes, @offset);
+                ++offset;
+            end;
+            payloadBytes = TemporalTypedVectorPackedBytes(@span, @bits);
+            if @payloadBytes == 0 || @payloadBytes > @length - @offset;
+                return 0;
+            end;
+            payload = @offset;
+            offset = @offset + @payloadBytes;
+            remainder = ((@span % 8) * @bits) % 8;
+            if @remainder != 0 && (TemporalAuthorityReadByte(@bytes, @offset - 1) >> @remainder) != 0;
+                return 0;
+            end;
+            limit = @span;
+        end;
+        while @i < @limit;
+            counter = 0;
+            if @mode == 0;
+                size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset);
+                if @size == 0;
+                    return 0;
+                end;
+                dimension = TemporalTypedVectorVarValue(@bytes, @offset, @size);
+                offset = @offset + @size;
+                if (@i != 0 && @dimension == 0) || @dimension > 0xFFFF_FFFF_FFFF_FFFF - @previous;
+                    return 0;
+                end;
+                dimension = @dimension + @previous;
+                size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset);
+                if @size == 0;
+                    return 0;
+                end;
+                counter = TemporalTypedVectorVarValue(@bytes, @offset, @size);
+                offset = @offset + @size;
+                if @counter == 0;
+                    return 0;
+                end;
+            else;
+                dimension = @first + @i;
+                position = @payload + (@i / 8) * @bits + ((@i % 8) * @bits) / 8;
+                shift = ((@i % 8) * @bits) % 8;
+                if @mode == 1;
+                    if (TemporalAuthorityReadByte(@bytes, @position) & (1 << @shift)) != 0;
+                        size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset);
+                        if @size == 0;
+                            return 0;
+                        end;
+                        counter = TemporalTypedVectorVarValue(@bytes, @offset, @size);
+                        offset = @offset + @size;
+                        if @counter == 0;
+                            return 0;
+                        end;
+                    end;
+                else;
+                    j = 0;
+                    while @j < @bits;
+                        if (TemporalAuthorityReadByte(@bytes, @position) & (1 << @shift)) != 0;
+                            counter = @counter | (1 << @j);
+                        end;
+                        ++shift;
+                        if @shift == 8;
+                            shift = 0;
+                            ++position;
+                        end;
+                        ++j;
+                    end;
+                end;
+                if @counter == 0 && (@i == 0 || @i == @limit - 1);
+                    return 0;
+                end;
+            end;
+            if @counter != 0;
+                if @count == 0;
+                    start = @dimension;
+                end;
+                gapSize = TemporalTypedVectorVarSize(@dimension - @previous);
+                valueSize = TemporalTypedVectorVarSize(@counter);
+                if @gapSize > 0xFFFF_FFFF_FFFF_FFFF - @gaps || @valueSize > 0xFFFF_FFFF_FFFF_FFFF - @values || @count == 0x7FFF_FFFF_FFFF_FFFF;
+                    return 0;
+                end;
+                gaps = @gaps + @gapSize;
+                values = @values + @valueSize;
+                previous = @dimension;
+                if @counter > @maximum;
+                    maximum = @counter;
+                end;
+                if @output != 0;
+                    call TemporalCellSet(@output, @count * 2, @dimension);
+                    call TemporalCellSet(@output, @count * 2 + 1, @counter);
+                end;
+                ++count;
+            end;
+            ++i;
+        end;
+        if @offset != @length || (@mode == 2 && @bits != TemporalTypedVectorBitWidth(@maximum)) || TemporalTypedVectorAdaptiveChoose(@count, @start, @previous, @maximum, @gaps, @values, 1) != @mode + 1 || TemporalTypedVectorAdaptiveChoose(@count, @start, @previous, @maximum, @gaps, @values, 0) != @length;
+            return 0;
+        end;
+        return @count + 1;
+    }
+
+    func TemporalTypedVectorAdaptiveReadSize(t_uint64 bytes,t_uint64 length,t_uint64 sessionBytes) -> t_uint64
+    {
+        if @length < 22 || !TemporalTypedVectorByteExtent(@bytes, @length) || !TemporalTypedVectorSessionValid(@sessionBytes);
+            return 0;
+        end;
+        if TemporalAuthorityReadByte(@bytes, 0) != 85 || TemporalAuthorityReadByte(@bytes, 1) != 86 || TemporalAuthorityReadByte(@bytes, 2) != 67 || TemporalAuthorityReadByte(@bytes, 3) != 49;
+            return 0;
+        end;
+        t_uint64 i = 0;
+        while @i < 16;
+            if TemporalAuthorityReadByte(@bytes, @i + 4) != TemporalAuthorityReadByte(@sessionBytes, @i);
+                return 0;
+            end;
+            ++i;
+        end;
+        return TemporalTypedVectorAdaptiveReadCore(@bytes, @length, 0);
+    }
+
+    func TemporalTypedVectorAdaptiveDecode(t_uint64 bytes,t_uint64 length,t_uint64 sessionBytes,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        t_uint64 required = TemporalTypedVectorAdaptiveReadSize(@bytes, @length, @sessionBytes);
+        if @required == 0 || !TemporalTypedVectorExtent(@output, @extent) || @required - 1 > @extent / 2 || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @bytes, @length) || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @sessionBytes, 16);
+            return 0;
+        end;
+        return TemporalTypedVectorAdaptiveReadCore(@bytes, @length, @output);
+    }
+}

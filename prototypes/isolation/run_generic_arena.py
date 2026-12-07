@@ -29,7 +29,7 @@ def main():
             else:raise RuntimeError('Invalid contract accepted')
         for args in ('','t_int64,t_uint64','t_uint64,t_loan_ro,t_int64,t_loan_rw','t_loan_ro'):
             emit_wrappers(f'import X from m.f ({args}) -> t_uint64\nmodule (name:"x") {{}}')
-        try:generate('import X from m.f (t_loan_ro) -> t_int64\nmodule (name:"x") {func Arena_X() -> t_int64 {push 0 return}}')
+        try:generate('import X from m.f (t_loan_ro) -> t_int64\nmodule (name:"x") {func Arena_X() -> t_int64 {push 0; return;}}')
         except ValueError:rejects+=1
         else:raise RuntimeError('Collision accepted')
         report['generator_checks']={'valid':4,'rejections':rejects,'generated_fixture_equality':2,'cli':2}
@@ -47,8 +47,8 @@ def main():
             else:
                 if n in ('pair-caller','dynamic-text'):
                     template='pair-source' if n=='pair-caller' else 'dynamic-text-source'
-                    command(['dotnet',REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',ROOT/('ubytec/arena/'+template+'.ubc'),'--arena-imports','--generated-source',out/('cli-'+n+'.ubc'),'-o',asm])
-                else:command(['dotnet',REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',paths[n],'--library','-o',asm])
+                    command(['dotnet',REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',ROOT/('ubytec/arena/'+template+'.ubc'),'--arena-imports','--generated-source',out/('cli-'+n+'.ubc'),'-o',asm])
+                else:command(['dotnet',REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',paths[n],'--library','-o',asm])
             if n in ('pair-caller','dynamic-text'):
                 cli_source=out/('cli-'+n+'.ubc')
                 if a.assembly_directory:shutil.copyfile(a.assembly_directory/('cli-'+n+'.ubc'),cli_source)

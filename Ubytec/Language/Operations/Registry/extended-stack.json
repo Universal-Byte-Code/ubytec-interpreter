@@ -1,0 +1,32 @@
+{
+  "registryAuthority": "Universal-Byte-Code",
+  "registryVersion": 1,
+  "authority": "Universal-Byte-Code",
+  "namespace": "extended-stack",
+  "version": "1.0.0",
+  "groups": [
+    {
+      "escapeDepth": 1,
+      "group": 16,
+      "opcodes": [
+        {
+          "mnemonic": "PUSH16",
+          "opcode": 17
+        },
+        {
+          "mnemonic": "DROP16",
+          "opcode": 24
+        },
+        {
+          "mnemonic": "PICK16",
+          "opcode": 29
+        },
+        {
+          "mnemonic": "ROLL16",
+          "opcode": 30
+        }
+      ]
+    }
+  ],
+  "binding": "canonical"
+}

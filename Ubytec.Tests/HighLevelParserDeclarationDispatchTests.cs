@@ -14,24 +14,24 @@ module (name:"parser-entry", version:"0.1", author:"Ubytec")
 {
     func ModuleFunc()
     {
-        return
+        return;
     }
 
     action ModuleAction()
     {
-        return
+        return;
     }
 
     global
     {
         func GlobalFunc()
         {
-            return
+            return;
         }
 
         action GlobalAction()
         {
-            return
+            return;
         }
     }
 
@@ -39,12 +39,12 @@ module (name:"parser-entry", version:"0.1", author:"Ubytec")
     {
         func LocalFunc()
         {
-            return
+            return;
         }
 
         action LocalAction()
         {
-            return
+            return;
         }
     }
 
@@ -52,12 +52,12 @@ module (name:"parser-entry", version:"0.1", author:"Ubytec")
     {
         func ClassFunc()
         {
-            return
+            return;
         }
 
         action ClassAction()
         {
-            return
+            return;
         }
     }
 }
@@ -90,19 +90,19 @@ module (name:"parser-modifiers", version:"0.1", author:"Ubytec")
 {
     public func Visible()
     {
-        return
+        return;
     }
 
     private action Hidden()
     {
-        return
+        return;
     }
 
     public class Holder
     {
         protected func Member()
         {
-            return
+            return;
         }
     }
 }
@@ -134,12 +134,12 @@ module (name:"parser-record", version:"0.1", author:"Ubytec")
     {
         func Decode()
         {
-            return
+            return;
         }
 
         action Mark()
         {
-            return
+            return;
         }
     }
 }
@@ -168,7 +168,7 @@ module (name:"parser-declarations", version:"0.1", author:"Ubytec")
 
         func Touch()
         {
-            return
+            return;
         }
     }
 
@@ -184,7 +184,7 @@ module (name:"parser-declarations", version:"0.1", author:"Ubytec")
         {
             func Run()
             {
-                return
+                return;
             }
         }
     }

@@ -8,34 +8,34 @@ export Main as Main
 module (name:"block_caller",version:"0.1",author:"Ubytec") {
 func Main(t_uint64 buffer,t_uint64 length,t_uint64 foreign,t_uint64 monitor) -> t_int64 {
 local { t_int64 status 0 }
-load @buffer
-push 16
-add
-load @buffer
-load t_uint64
-load @buffer
-push 8
-add
-load t_uint64
-push 1000
-load @buffer
-load @length
-add
-push 8
-sub
-call Fold
-store @status
-if @status != 0
-load @status
-return
-end
-load @buffer
-load @length
-add
-push 8
-sub
-load t_int64
-return
+load buffer;
+push 16;
+add;
+load buffer;
+load t_uint64;
+load buffer;
+push 8;
+add;
+load t_uint64;
+push 1000;
+load buffer;
+load length;
+add;
+push 8;
+sub;
+call Fold;
+store status;
+if @status != 0;
+load status;
+return;
+end;
+load buffer;
+load length;
+add;
+push 8;
+sub;
+load t_int64;
+return;
 }
 }
 '''
@@ -104,5 +104,5 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--dotnet',default='dotnet');parser.add_argument('--compiler',type=Path)
     parser.add_argument('--native-block-reductions',action='store_true')
     parser.add_argument('--output',type=Path,default=ROOT/'build/block-loans');args=parser.parse_args()
-    run(args.dotnet,args.compiler or REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',args.output,args.native_block_reductions)
+    run(args.dotnet,args.compiler or REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',args.output,args.native_block_reductions)
 if __name__=='__main__':main()

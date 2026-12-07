@@ -27,32 +27,42 @@ def sources():
     wrappers=(ROOT/'text-benchmark.ubc').read_text(encoding='utf-8')
     native='module (name:"text_native_benchmark",version:"0.1",author:"Ubytec") {\n'+base+wrappers+'\n}\n'
     instrumented=native
-    for name,args,pushes in (('ArenaAlloc','t_uint64 arena,t_uint64 length','load @arena\nload @length\n'),('ArenaResize','t_uint64 arena,t_uint64 pointer,t_uint64 length','load @arena\nload @pointer\nload @length\n')):
+    for name,args,pushes in (('ArenaAlloc','t_uint64 arena,t_uint64 length','load arena;\nload length;\n'),('ArenaResize','t_uint64 arena,t_uint64 pointer,t_uint64 length','load arena;\nload pointer;\nload length;\n')):
         instrumented=instrumented.replace('func '+name+'(', 'func '+name+'MeasuredBody(',1)
-        wrapper='func '+name+'('+args+') -> t_uint64 {\nlocal { t_uint64 value 0 }\n'+pushes+'call '+name+'MeasuredBody\nstore @value\nload @arena\ncall BenchPeak\npop\nload @value\nreturn\n}\n'
+        wrapper=f'''func {name}({args}) -> t_uint64 {{
+local {{ t_uint64 value 0 }}
+{pushes}call {name}MeasuredBody;
+store value;
+load arena;
+call BenchPeak;
+pop;
+load value;
+return;
+}}
+'''
         instrumented=instrumented.rstrip()[:-1]+wrapper+'}\n'
     peak='''func BenchPeak(t_uint64 arena) -> t_uint64 {
-load @arena
-push 8
-add
-load t_uint64
-load @arena
-push 8
-sub
-load t_uint64
-ugt
-if
-load @arena
-push 8
-sub
-load @arena
-push 8
-add
-load t_uint64
-store t_uint64
-end
-push 1
-return
+load arena;
+push 8;
+add;
+load t_uint64;
+load arena;
+push 8;
+sub;
+load t_uint64;
+ugt;
+if;
+load arena;
+push 8;
+sub;
+load arena;
+push 8;
+add;
+load t_uint64;
+store t_uint64;
+end;
+push 1;
+return;
 }
 '''
     instrumented=instrumented.rstrip()[:-1]+peak+'}\n'
@@ -170,14 +180,14 @@ def main():
                 flags=['--host-io']
                 if name.startswith('bench-') and name!='bench-transfer':
                     for export in EXPORTS:flags+=['--host-export',export+'=ubytec_host_contract_'+export]
-                command([args.dotnet,REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll',src,*flags,'-o',asm])
+                command([args.dotnet,REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll',src,*flags,'-o',asm])
             report['assembly_sha256'][name]=sha(asm);report['composed_source_sha256'][name]=sha(src)
         if args.assembly_directory:
             proof=json.loads((args.assembly_directory/'benchmark-provenance.json').read_text(encoding='utf-8-sig'))
             for key in ('source_sha256','assembly_sha256','composed_source_sha256'):
                 if proof[key]!=report[key]:raise RuntimeError('Provenance mismatch: '+key)
             report['compiler_sha256']=proof['compiler_sha256']
-        else:report['compiler_sha256']=sha(REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll')
+        else:report['compiler_sha256']=sha(REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll')
         (out/'benchmark-provenance.json').write_text(json.dumps({k:report[k] for k in ('source_sha256','assembly_sha256','composed_source_sha256','compiler_sha256')},indent=2)+'\n',encoding='utf-8')
         if args.compile_only:return
         report['environment']={cc:command([cc,'--version']).splitlines()[0] for cc in ('gcc','clang')}

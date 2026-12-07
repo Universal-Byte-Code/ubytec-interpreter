@@ -4,18 +4,18 @@ module (name:"text_mapper", version:"0.1", author:"Ubytec")
 {
     func ft_toupper(t_int32 c) -> t_int32
     {
-        if @c < 97
-            load @c
-            return
-        end
-        if @c > 122
-            load @c
-            return
-        end
-        load @c
-        push 32
-        sub
-        return
+        if @c < 97;
+            load c;
+            return;
+        end;
+        if @c > 122;
+            load c;
+            return;
+        end;
+        load c;
+        push 32;
+        sub;
+        return;
     }
     func UpperText(t_uint64 destination,t_uint64 source,t_uint64 length) -> t_int64
     {
@@ -23,34 +23,34 @@ module (name:"text_mapper", version:"0.1", author:"Ubytec")
         {
             t_uint64 index 0
         }
-        while @index < @length
-            load @destination
-            load @index
-            add
-            load @source
-            load @index
-            add
-            load t_byte
-            call ft_toupper
-            store t_byte
-            load @index
-            inc
-            store @index
-        end
-        load @length
-        return
+        while @index < @length;
+            load destination;
+            load index;
+            add;
+            load source;
+            load index;
+            add;
+            load t_byte;
+            call ft_toupper;
+            store t_byte;
+            load index;
+            inc;
+            store index;
+        end;
+        load length;
+        return;
     }
     func EscapeState(t_uint64 destination,t_uint64 source,t_uint64 length) -> t_int64
     {
-        load @destination
-        push 255
-        store t_byte
-        load @destination
-        push 1
-        sub
-        push 255
-        store t_byte
-        push 0
-        return
+        load destination;
+        push 255;
+        store t_byte;
+        load destination;
+        push 1;
+        sub;
+        push 255;
+        store t_byte;
+        push 0;
+        return;
     }
 }

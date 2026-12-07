@@ -13,8 +13,8 @@ public sealed class PortableInstructionIdentityTests
         {
             func Main() -> t_int64
             {
-                push 1
-                return
+                push 1;
+                return;
             }
         }
         """;

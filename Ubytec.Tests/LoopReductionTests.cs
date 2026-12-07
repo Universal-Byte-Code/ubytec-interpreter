@@ -11,20 +11,20 @@ public class LoopReductionTests
         module (name:"reduction_contract",version:"0.1",author:"Ubytec") {
         func Fold(t_uint64 bytesptr,t_uint64 size) -> t_uint64 {
         local { t_uint64 cursor {{initialIndex}} t_uint64 total {{seed}} }
-        while @cursor < @size
-        load @total
-        load @bytesptr
-        load @cursor
-        add
-        load t_byte
-        add
-        store @total
-        load @cursor
-        inc
-        store @cursor
-        end
-        load @total
-        return
+        while @cursor < @size;
+        load total;
+        load bytesptr;
+        load cursor;
+        add;
+        load t_byte;
+        add;
+        store total;
+        load cursor;
+        inc;
+        store cursor;
+        end;
+        load total;
+        return;
         }
         }
         """;
@@ -119,7 +119,7 @@ public class LoopReductionTests
     [InlineData("load t_byte", "load t_uint16", 1, 511)]
     [InlineData("t_uint64 cursor 0", "t_uint32 cursor 0", 1, 255)]
     [InlineData("while @cursor < @size", "while t_int64 @cursor < @size", 1, 255)]
-    [InlineData("load @total\nreturn", "load @total\npush 1\nadd\nreturn", 1, 256)]
+    [InlineData("load total;\nreturn;", "load total;\npush 1;\nadd;\nreturn;", 1, 256)]
     public void OtherWidthsConditionsOrEffectsUseTheReferenceBackend(string original, string change, int count, long expected)
     {
         string source = Source().Replace(original, change);

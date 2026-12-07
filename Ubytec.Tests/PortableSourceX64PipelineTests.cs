@@ -11,16 +11,16 @@ public class PortableSourceX64PipelineTests
         {
             func Helper() -> t_int64
             {
-                push 5
-                return
+                push 5;
+                return;
             }
 
             func Main() -> t_int64
             {
-                call Helper
-                push 37
-                add
-                return
+                call Helper;
+                push 37;
+                add;
+                return;
             }
         }
         """;
@@ -46,6 +46,25 @@ public class PortableSourceX64PipelineTests
         Assert.Equal(42, value);
     }
 
+    [Theory]
+    [InlineData("6 | 3", 7)]
+    [InlineData("1 | 6 & 2", 3)]
+    [InlineData("(1 | 6) & 2", 2)]
+    [InlineData("1 | 2 << 3", 17)]
+    [InlineData("1 | 2 | 4", 7)]
+    public void BitwiseOrSourceCompilesAndExecutesNatively(string expression, long expected)
+    {
+        string source = "module (name:\"scalar-or\",version:\"0.1\",author:\"Ubytec\")\n{\n" +
+            "func Main() -> t_int64\n{\nreturn " + expression + ";\n}\n}";
+        PortableSourceX64Result result = PortableSourceX64Pipeline.Compile(source);
+        var binary = PortableBinaryCodec.Decode(result.ModuleBytes);
+        var entry = Assert.IsType<PortableProcessEntrypointInfo>(PortableProcessEntrypoint.Read(binary));
+        uint index = Assert.IsType<uint>(entry.FunctionIndex);
+        string label = result.NativeCompilation.GetFunctionLabel(checked((int)index));
+        Assert.Equal(expected, Assert.Single(NativeStack.Run($"call {label}\npush rax", 1,
+            result.NativeCompilation.Assembly)));
+    }
+
     [Fact]
     public void LibraryPipelineHasNoProcessSectionOrStartSymbol()
     {
@@ -64,8 +83,8 @@ public class PortableSourceX64PipelineTests
             {
                 func Helper() -> t_int64
                 {
-                    push 7
-                    return
+                    push 7;
+                    return;
                 }
             }
             """;
@@ -89,8 +108,8 @@ public class PortableSourceX64PipelineTests
             {
                 func Main(t_int64 value) -> t_int64
                 {
-                    load @value
-                    return
+                    load value;
+                    return;
                 }
             }
             """;
@@ -113,8 +132,7 @@ public class PortableSourceX64PipelineTests
     {
         PortableSourceX64Result result = PortableSourceX64Pipeline.Compile(ProcessSource);
         PortableBinaryModule binary = PortableBinaryCodec.Decode(result.ModuleBytes);
-        PortableModuleSection entry = Assert.Single(binary.ContainerSections.Where(
-            section => section.Kind == PortableProcessEntrypoint.SectionKind));
+        PortableModuleSection entry = Assert.Single(binary.ContainerSections, section => section.Kind == PortableProcessEntrypoint.SectionKind);
         byte[] payload = entry.Payload.ToArray();
         BinaryPrimitives.WriteUInt32LittleEndian(payload, 123456u);
         PortableModuleSection replacement = entry with { Payload = payload };

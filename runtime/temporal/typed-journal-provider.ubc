@@ -1,0 +1,281 @@
+module (name:"temporal_typed_journal_provider",version:"0.1",author:"Ubytec")
+{
+    // Public-only provider request v0. All buffers are private disjoint
+    // trusted-host storage. No guest can mint a publication receipt.
+    // Request/receipt: marker, first, last, extent (cells), then eight
+    // SHA-256 words in digest order. Request marker 1, durable receipt 2.
+    // The host binds both to the same admitted journal and previous root;
+    // this is content identity, not authentication or an OS flush.
+    func TemporalTypedJournalProviderRequestCells() -> t_uint64 => 12;
+
+    // Classify from trusted continuation policy, not event kind, PC,
+    // capability use or a guest-supplied label. 0 invalid, 1 public,
+    // 2 secret. Only the exact initial root batch can be public in a
+    // confidential run, and its complete metadata must be admitted by
+    // the trusted host before confidential initialization.
+    func TemporalTypedJournalProviderRoute(t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if @control == 0 || @extent != 20 || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 5;
+            return 0;
+        end;
+        t_uint64 policy = TemporalCellGet(@control, 19);
+        t_uint64 window = TemporalCellGet(@control, 17);
+        t_uint64 count = TemporalCellGet(@control, 18);
+        t_uint64 last = TemporalCellGet(@control, 1);
+        if @policy > 1 || @count == 0 || @count > 128 || @count > @last || !TemporalTypedJournalDisjoint(@control, 20, @window, @count * 39);
+            return 0;
+        end;
+        if @policy == 0;
+            return 1;
+        end;
+        if TemporalCellGet(@control, 2) != 0;
+            if @count != 1 || TemporalCellGet(@window, 0) == 0 || TemporalCellGet(@window, 4) != @last;
+                return 0;
+            end;
+            return 2;
+        end;
+        // Root status occurs only before any execution turn. Never use
+        // a row's self-reported kind to downgrade a later secret event.
+        if @count != @last || @count != TemporalCellGet(@control, 15);
+            return 0;
+        end;
+        t_uint64 i = 0;
+        t_uint64 row = 0;
+        while @i < @count;
+            row = TemporalTypedMediumEvent(@window, @i);
+            if TemporalCellGet(@row, 0) != 0 || TemporalCellGet(@row, 1) != @i + 1 || TemporalCellGet(@row, 2) != 1 || TemporalCellGet(@row, 3) != 1 || TemporalCellGet(@row, 4) != @i + 1 || TemporalCellGet(@row, 5) != 8;
+                return 0;
+            end;
+            ++i;
+        end;
+        return 1;
+    }
+
+    // Build an exact sealed, canonical little-endian segment for the
+    // scheduler's current public status-5 window. Initial root batches
+    // and singleton turns use the same path. No execution occurs here.
+    // Extent is per chunk; the SHA implementation admits <=16 MiB.
+    func TemporalTypedJournalProviderPrepare(t_uint64 control,t_uint64 controlExtent,t_uint64 segment,t_uint64 extent,t_uint64 request,t_uint64 requestExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        if TemporalTypedJournalProviderRoute(@control, @controlExtent) != 1 || @segment == 0 || @extent < 47 || @extent > 2_097_152 || @request == 0 || @requestExtent != 12 || @scratch == 0 || @scratchExtent != 352;
+            return 0;
+        end;
+        t_uint64 window = TemporalCellGet(@control, 17);
+        t_uint64 count = TemporalCellGet(@control, 18);
+        t_uint64 last = TemporalCellGet(@control, 1);
+        if @window == 0 || @count == 0 || @count > 128 || @count > @last;
+            return 0;
+        end;
+        if @extent < 6 + @count * 40 + (@count + 15) / 16;
+            return 0;
+        end;
+        if !TemporalTypedJournalDisjoint(@control, 20, @window, @count * 39) || !TemporalTypedJournalDisjoint(@segment, @extent, @window, @count * 39) || !TemporalTypedJournalDisjoint(@segment, @extent, @control, 20) || !TemporalTypedJournalDisjoint(@request, 12, @control, 20) || !TemporalTypedJournalDisjoint(@request, 12, @segment, @extent) || !TemporalTypedJournalDisjoint(@request, 12, @window, @count * 39) || !TemporalTypedJournalDisjoint(@scratch, 44, @control, 20) || !TemporalTypedJournalDisjoint(@scratch, 44, @window, @count * 39) || !TemporalTypedJournalDisjoint(@scratch, 44, @segment, @extent) || !TemporalTypedJournalDisjoint(@scratch, 44, @request, 12);
+            return 0;
+        end;
+        t_uint64 first = @last - @count + 1;
+        t_uint64 i = 0;
+        t_uint64 row = 0;
+        while @i < @count;
+            row = TemporalTypedMediumEvent(@window, @i);
+            if TemporalCellGet(@row, 4) != @first + @i || TemporalCellGet(@row, 3) == 0;
+                return 0;
+            end;
+            ++i;
+        end;
+        // Zero all unoccupied cells so reused scratch cannot change the
+        // identity or leak earlier contents in the sealed public segment.
+        i = 0;
+        while @i < @extent;
+            call TemporalCellSet(@segment, @i, 0);
+            ++i;
+        end;
+        if !TemporalTypedJournalSegmentInit(@segment, @extent, 39, @first);
+            return 0;
+        end;
+        i = 0;
+        while @i < @count;
+            if TemporalTypedJournalSegmentAppend(@segment, @extent, TemporalTypedMediumEvent(@window, @i), 39) != 1;
+                return 0;
+            end;
+            ++i;
+        end;
+        if !TemporalTypedJournalSegmentSeal(@segment, @extent) || !Sha256(@segment, @extent * 8, @scratch, @scratchExtent);
+            return 0;
+        end;
+        call TemporalCellSet(@request, 1, @first);
+        call TemporalCellSet(@request, 2, @last);
+        call TemporalCellSet(@request, 3, @extent);
+        i = 0;
+        while @i < 8;
+            call TemporalCellSet(@request, 4 + @i, ShaWordGet(@scratch, @i));
+            ++i;
+        end;
+        call TemporalCellSet(@request, 0, 1);
+        return 1;
+    }
+
+    // Validate exact publication evidence against the pending window.
+    // Rebuild canonical bytes into caller scratch and compare the digest
+    // before acknowledgement; a mutated pending window cannot advance.
+    // Receipt is admitted by trusted provider custody before this call.
+    // No implicit assumption of power-loss durability from a raw receipt.
+    func TemporalTypedJournalProviderAcknowledge(t_uint64 control,t_uint64 controlExtent,t_uint64 segment,t_uint64 extent,t_uint64 request,t_uint64 requestExtent,t_uint64 receipt,t_uint64 receiptExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        if @control == 0 || @controlExtent != 20 || TemporalCellGet(@control, 0) != 5 || @receipt == 0 || @receiptExtent != 12 || TemporalCellGet(@receipt, 0) != 2 || @request == 0 || @requestExtent != 12 || TemporalCellGet(@request, 0) != 1;
+            return 0;
+        end;
+        t_uint64 window = TemporalCellGet(@control, 17);
+        t_uint64 count = TemporalCellGet(@control, 18);
+        if @count == 0 || @count > 128 || @extent < 47 || @extent > 2_097_152 || !TemporalTypedJournalDisjoint(@receipt, 12, @control, 20) || !TemporalTypedJournalDisjoint(@receipt, 12, @window, @count * 39) || !TemporalTypedJournalDisjoint(@receipt, 12, @segment, @extent) || !TemporalTypedJournalDisjoint(@receipt, 12, @request, 12) || !TemporalTypedJournalDisjoint(@receipt, 12, @scratch, 44);
+            return 0;
+        end;
+        t_uint64 i = 1;
+        while @i < 12;
+            if TemporalCellGet(@request, @i) != TemporalCellGet(@receipt, @i);
+                return 0;
+            end;
+            ++i;
+        end;
+        // Prepare rewrites only scratch segment/request, never control or
+        // the immutable provider receipt. Compare against original receipt.
+        if !TemporalTypedJournalProviderPrepare(@control, @controlExtent, @segment, @extent, @request, @requestExtent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        i = 1;
+        while @i < 12;
+            if TemporalCellGet(@request, @i) != TemporalCellGet(@receipt, @i);
+                return 0;
+            end;
+            ++i;
+        end;
+        return TemporalTypedMediumPagedAcknowledge(@control, @controlExtent, TemporalCellGet(@receipt, 2));
+    }
+
+    // Confidential acknowledgement v0. The host supplies the exact full
+    // private row retained in its protected publication owner, only after
+    // authenticated encrypted publication. No public plaintext digest,
+    // serialized private receipt or secret-dependent segment extent.
+    // The host binds the borrow to this suspended session and route.
+    func TemporalTypedJournalProviderAcknowledgeSecret(t_uint64 control,t_uint64 controlExtent,t_uint64 publishedRow,t_uint64 rowExtent,t_uint64 ordinal) -> t_uint64
+    {
+        if TemporalTypedJournalProviderRoute(@control, @controlExtent) != 2 || @publishedRow == 0 || @rowExtent != 39 || @ordinal == 0 || TemporalCellGet(@control, 1) != @ordinal;
+            return 0;
+        end;
+        t_uint64 window = TemporalCellGet(@control, 17);
+        if !TemporalTypedJournalDisjoint(@control, 20, @window, 39) || !TemporalTypedJournalDisjoint(@publishedRow, 39, @window, 39) || !TemporalTypedJournalDisjoint(@publishedRow, 39, @control, 20);
+            return 0;
+        end;
+        if TemporalCellGet(@window, 4) != @ordinal || TemporalCellGet(@publishedRow, 4) != @ordinal || TemporalCellGet(@window, 3) == 0;
+            return 0;
+        end;
+        // Inspect every cell, without an early exit on private mismatch.
+        // This is not a hardware side-channel resistance guarantee.
+        t_uint64 i = 0;
+        t_uint64 different = 0;
+        while @i < 39;
+            if TemporalCellGet(@window, @i) != TemporalCellGet(@publishedRow, @i);
+                different = 1;
+            end;
+            ++i;
+        end;
+        if @different != 0;
+            return 0;
+        end;
+        return TemporalTypedMediumPagedAcknowledge(@control, @controlExtent, @ordinal);
+    }
+
+    // Trusted exact-row acknowledgement for the host writer path. The
+    // independent window is supplied only after authenticated publication.
+    // The sealed native segment/receipt API remains available separately.
+    func TemporalTypedJournalProviderAcknowledgePublicRows(t_uint64 control,t_uint64 extent,t_uint64 publishedRows,t_uint64 rowsExtent,t_uint64 ordinal) -> t_uint64
+    {
+        if TemporalTypedJournalProviderRoute(@control, @extent) != 1 || @ordinal != TemporalCellGet(@control, 1);
+            return 0;
+        end;
+        t_uint64 count = TemporalCellGet(@control, 18);
+        t_uint64 window = TemporalCellGet(@control, 17);
+        if @rowsExtent != @count * 39 || !TemporalTypedJournalDisjoint(@publishedRows, @rowsExtent, @window, @rowsExtent) || !TemporalTypedJournalDisjoint(@publishedRows, @rowsExtent, @control, 20);
+            return 0;
+        end;
+        t_uint64 i = 0;
+        while @i < @rowsExtent;
+            if TemporalCellGet(@publishedRows, @i) != TemporalCellGet(@window, @i);
+                return 0;
+            end;
+            ++i;
+        end;
+        return TemporalTypedMediumPagedAcknowledge(@control, @extent, @ordinal);
+    }
+    // Public virtual window: separate from the materialized/secret
+    // provider routes. Only the trusted pending continuation can supply
+    // the descriptor. A receipt is content identity, not authentication.
+    func TemporalTypedJournalProviderVirtualPending(t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if @extent != 20 || !TemporalTypedVectorExtent(@control, 20) || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 6 || TemporalCellGet(@control, 19) != 0;
+            return 0;
+        end;
+        t_uint64 descriptor = TemporalCellGet(@control, 17);
+        if !TemporalTypedJournalDisjoint(@control, 20, @descriptor, 8) || !TemporalTypedMediumVirtualValid(@descriptor, 8);
+            return 0;
+        end;
+        return TemporalCellGet(@descriptor, 2) == TemporalCellGet(@control, 18) && TemporalCellGet(@descriptor, 1) + TemporalCellGet(@descriptor, 2) == TemporalCellGet(@control, 1);
+    }
+
+    // Canonical 112-byte sealed segment, independent of logical length.
+    // Request/receipt layout and trusted durability contract are unchanged.
+    func TemporalTypedJournalProviderVirtualPrepare(t_uint64 control,t_uint64 controlExtent,t_uint64 segment,t_uint64 extent,t_uint64 request,t_uint64 requestExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        if !TemporalTypedJournalProviderVirtualPending(@control, @controlExtent) || @extent != 14 || @requestExtent != 12 || @scratchExtent != 352 || !TemporalTypedVectorExtent(@segment, 14) || !TemporalTypedVectorExtent(@request, 12) || !TemporalTypedVectorExtent(@scratch, 44);
+            return 0;
+        end;
+        t_uint64 descriptor = TemporalCellGet(@control, 17);
+        if !TemporalTypedJournalDisjoint(@segment, 14, @control, 20) || !TemporalTypedJournalDisjoint(@segment, 14, @descriptor, 8) || !TemporalTypedJournalDisjoint(@request, 12, @control, 20) || !TemporalTypedJournalDisjoint(@request, 12, @descriptor, 8) || !TemporalTypedJournalDisjoint(@request, 12, @segment, 14) || !TemporalTypedJournalDisjoint(@scratch, 44, @control, 20) || !TemporalTypedJournalDisjoint(@scratch, 44, @descriptor, 8) || !TemporalTypedJournalDisjoint(@scratch, 44, @segment, 14) || !TemporalTypedJournalDisjoint(@scratch, 44, @request, 12);
+            return 0;
+        end;
+        if !TemporalTypedJournalVirtualSegmentBuild(@descriptor, 8, @segment, 14) || !Sha256(@segment, 112, @scratch, 352);
+            return 0;
+        end;
+        call TemporalCellSet(@request, 1, TemporalCellGet(@segment, 2));
+        call TemporalCellSet(@request, 2, TemporalCellGet(@control, 1));
+        call TemporalCellSet(@request, 3, 14);
+        t_uint64 i = 0;
+        while @i < 8;
+            call TemporalCellSet(@request, 4 + @i, ShaWordGet(@scratch, @i));
+            ++i;
+        end;
+        call TemporalCellSet(@request, 0, 1);
+        return 1;
+    }
+
+    // Independently admitted durable receipt, checked against a fresh
+    // reconstruction of the pending descriptor before resuming execution.
+    func TemporalTypedJournalProviderVirtualAcknowledge(t_uint64 control,t_uint64 controlExtent,t_uint64 segment,t_uint64 extent,t_uint64 request,t_uint64 requestExtent,t_uint64 receipt,t_uint64 receiptExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        if !TemporalTypedJournalProviderVirtualPending(@control, @controlExtent) || @extent != 14 || @requestExtent != 12 || @receiptExtent != 12 || @scratchExtent != 352 || !TemporalTypedVectorExtent(@request, 12) || !TemporalTypedVectorExtent(@receipt, 12) || TemporalCellGet(@request, 0) != 1 || TemporalCellGet(@receipt, 0) != 2;
+            return 0;
+        end;
+        t_uint64 descriptor = TemporalCellGet(@control, 17);
+        if !TemporalTypedJournalDisjoint(@receipt, 12, @control, 20) || !TemporalTypedJournalDisjoint(@receipt, 12, @descriptor, 8) || !TemporalTypedJournalDisjoint(@receipt, 12, @segment, 14) || !TemporalTypedJournalDisjoint(@receipt, 12, @request, 12) || !TemporalTypedJournalDisjoint(@receipt, 12, @scratch, 44);
+            return 0;
+        end;
+        t_uint64 i = 1;
+        while @i < 12;
+            if TemporalCellGet(@request, @i) != TemporalCellGet(@receipt, @i);
+                return 0;
+            end;
+            ++i;
+        end;
+        if !TemporalTypedJournalProviderVirtualPrepare(@control, @controlExtent, @segment, @extent, @request, @requestExtent, @scratch, @scratchExtent);
+            return 0;
+        end;
+        i = 1;
+        while @i < 12;
+            if TemporalCellGet(@request, @i) != TemporalCellGet(@receipt, @i);
+                return 0;
+            end;
+            ++i;
+        end;
+        return TemporalTypedMediumVirtualAcknowledge(@control, @controlExtent, TemporalCellGet(@receipt, 2));
+    }
+
+}

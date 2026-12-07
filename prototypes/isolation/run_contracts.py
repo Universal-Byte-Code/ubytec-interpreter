@@ -18,7 +18,7 @@ def main():
     try:
         report["compilation"]={"mode":"precompiled-assembly-handoff" if args.assembly_directory else "source-compiled-in-runner"}
         if not args.assembly_directory:
-            repo=ROOT.parents[1];dll=repo/"Ubytec/bin/Release/net9.0/Ubytec.dll"
+            repo=ROOT.parents[1];dll=repo/"Ubytec/bin/Release/net10.0/Ubytec.dll"
             command(["dotnet","build",repo/"Ubytec/Ubytec.csproj","-c","Release","-p:EnableDocFxOnBuild=false",
                      "-p:GenerateDocumentationFile=false","--nologo"])
             report["compilation"]["compiler_sha256"]=digest(dll)

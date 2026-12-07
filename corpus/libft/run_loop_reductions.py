@@ -16,7 +16,7 @@ def main():
     parser.add_argument('--dotnet',default='dotnet');parser.add_argument('--compiler',type=Path)
     parser.add_argument('--output',type=Path,default=ROOT/'build/loop-reductions');a=parser.parse_args()
     out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
-    compiler=a.compiler or REPO/'Ubytec/bin/Release/net9.0/Ubytec.dll'
+    compiler=a.compiler or REPO/'Ubytec/bin/Release/net10.0/Ubytec.dll'
     files=['Ubytec/Language/Tools/Optimization/ByteReductionPlan.cs','Ubytec/Language/Tools/Optimization/FunctionValueIR.cs',
            'Ubytec/Language/Operations/FunctionEmitter.cs','Ubytec/Language/AST/SourceCompiler.cs',
            'Ubytec/Language/Syntax/Scopes/CompilationScopes.cs','Ubytec/Program.cs','Ubytec.Tests/LoopReductionTests.cs',

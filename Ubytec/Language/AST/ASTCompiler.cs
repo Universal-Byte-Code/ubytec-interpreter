@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Text;
 using Ubytec.Language.Exceptions;
 using Ubytec.Language.Operations;
+using Ubytec.Language.Operations.Extended;
 using Ubytec.Language.Operations.Interfaces;
 using Ubytec.Language.Syntax.ExpressionFragments;
 using Ubytec.Language.Syntax.Model;
@@ -22,9 +23,9 @@ namespace Ubytec.Language.AST
     /// </summary>
     /// <remarks>
     /// The <see cref="ASTCompiler"/> is split across partial definitions:
-    /// - Parsing and opcode generation (<see cref="Parse"/>).
-    /// - Syntax tree construction (<see cref="CompileSyntax"/> and <see cref="BuildSyntaxTree"/>).
-    /// - Assembly code emission (<see cref="CompileAST"/>, <see cref="CompileSentence"/>, <see cref="CompileBlockNode"/>).
+    /// - Parsing and opcode generation (<see cref="Parse(SyntaxToken[])"/>).
+    /// - Syntax tree construction (<see cref="CompileSyntax(IOpCode[], SyntaxToken[])"/>).
+    /// - Assembly code emission (<see cref="CompileAST(SyntaxTree)"/>).
     /// Errors encountered during tree construction are captured in <see cref="CompileSyntaxError"/> records.
     /// </remarks>
     public static partial class ASTCompiler
@@ -36,99 +37,9 @@ namespace Ubytec.Language.AST
         /// The keys are the string names of the operations (e.g., <c>nameof(TRAP)</c>, <c>"EQ"</c>),
         /// and the values are the byte codes used in the Ubytec instruction set.
         /// </remarks>
-        private static readonly Dictionary<string, byte> OpcodeMap = new(StringComparer.OrdinalIgnoreCase)
-        {
-            // Control Flow
-            { nameof(TRAP),    TRAP.OP },
-            { nameof(NOP),     NOP.OP },
-            { nameof(BLOCK),   BLOCK.OP },
-            { nameof(LOOP),    LOOP.OP },
-            { nameof(IF),      IF.OP },
-            { nameof(ELSE),    ELSE.OP },
-            { nameof(END),     END.OP },
-            { nameof(BREAK),   BREAK.OP },
-            { nameof(CONTINUE),CONTINUE.OP },
-            { nameof(RETURN),  RETURN.OP },
-            { nameof(BRANCH),  BRANCH.OP },
-            { nameof(SWITCH),  SWITCH.OP },
-            { nameof(WHILE),   WHILE.OP },
-            { nameof(CLEAR),   CLEAR.OP },
-            { nameof(DEFAULT), DEFAULT.OP },
-            { nameof(NULL),    NULL.OP },
-        
-            // Inline var
-            { nameof(VAR),     0x10 },
-        
-            // Stack Manipulation
-            { nameof(PUSH),    0x11 },
-            { nameof(POP),     0x12 },
-            { nameof(DUP),     0x13 },
-            { nameof(SWAP),    0x14 },
-            { nameof(ROT),     0x15 },
-            { nameof(OVER),    0x16 },
-            { nameof(NIP),     0x17 },
-            { nameof(DROP),    0x18 },
-            { nameof(TwoDUP),  0x19 },
-            { nameof(TwoSWAP), 0x1A },
-            { nameof(TwoROT),  0x1B },
-            { nameof(TwoOVER), 0x1C },
-            { nameof(PICK),    0x1D },
-            { nameof(ROLL),    0x1E },
-        
-            // Arithmetic Operations
-            { nameof(ADD),     0x20 },
-            { nameof(SUB),     0x21 },
-            { nameof(MUL),     0x22 },
-            { nameof(DIV),     0x23 },
-            { nameof(MOD),     0x24 },
-            { nameof(INC),     0x25 },
-            { nameof(DEC),     0x26 },
-            { nameof(NEG),     0x27 },
-            { nameof(ABS),     0x28 },
-        
-            // Logical Operations
-            { nameof(AND),     0x30 },
-            { nameof(OR),      0x31 },
-            { nameof(XOR),     0x32 },
-            { nameof(NOT),     0x33 },
-            { nameof(SHL),     0x34 },
-            { nameof(SHR),     0x35 },
-        
-            // Comparisons
-            { "EQ",            0x40 },
-            { "NEQ",           0x41 },
-            { "LT",            0x42 },
-            { "LE",            0x43 },
-            { "GT",            0x44 },
-            { "GE",            0x45 },
-        
-            { "UDIV", 0x29 },
-            { "UMOD", 0x2A },
-            { "LSHR", 0x36 },
-            { "ULT", 0x46 },
-            { "ULE", 0x47 },
-            { "UGT", 0x48 },
-            { "UGE", 0x49 },
-
-            // Memory Operations (Optional)
-            { "LOAD",          0x50 },
-            { "STORE",         0x51 },
-            { "PUSH16",        0xFF },
-            { "DROP16",        0xFF },
-            { "PICK16",        0xFF },
-            { "ROLL16",        0xFF },
-            { "CALL",          FunctionOperations.CALL.OP },
-            { "FNADDR",        FunctionOperations.FNADDR.OP },
-            { "CALLI",         FunctionOperations.CALLI.OP },
-            { "2DUP",          TwoDUP.OP },
-            { "2SWAP",         TwoSWAP.OP },
-            { "2ROT",          TwoROT.OP },
-            { "2OVER",         TwoOVER.OP }
-        };
-
         /// <summary>
         /// Parses a sequence of <see cref="SyntaxToken"/> instances into low-level <see cref="IOpCode"/> instructions.
-        /// <para>Tokenizes each source line, builds opcodes, and manages nested block structures
+        /// <para>Tokenizes logical statements, builds opcodes, and manages nested block structures
         /// (e.g., BLOCK, IF, ELSE, LOOP, WHILE, SWITCH) using a stack-based approach.</para>
         /// </summary>
         /// <param name="code">
@@ -138,36 +49,124 @@ namespace Ubytec.Language.AST
         /// An array of <see cref="IOpCode"/> representing the parsed instructions,
         /// with block contexts correctly nested.
         /// </returns>
-        public static IOpCode[] Parse(SyntaxToken[] code)
+        public static IOpCode[] Parse(SyntaxToken[] code) => Parse(code, null);
+
+        internal static IOpCode[] Parse(SyntaxToken[] code, Func<string, Guid>? nominalResolver)
         {
             List<IOpCode> opCodes = [];
 
             // Holds the currently 'open' blocks or conditional structures
             Stack<IBlockOpCode> blockStack = new();
 
-            for (int y = 0; y < code.Length; y++)
+            foreach (var statement in ReadStatements(code))
             {
-                var currToken = code[y];
+                if (statement.Expansion is { } expansion)
+                {
+                    opCodes.Add(expansion);
+                    continue;
+                }
+                var currLine = statement.Tokens;
+                var currToken = currLine[0];
                 IBlockOpCode? currentBlock = blockStack.Count > 0 ? blockStack.Peek() : null;
 
-                if (string.IsNullOrWhiteSpace(currToken.Source) || currToken.Scopes.DataSource.Any(s => s.StartsWith("comment.")) || currToken.Source == ";") continue;
-
-                var currLineIndex = currToken.Line;
-                var currLine = new List<SyntaxToken>();
-
-                int lineEnd = y;
-                while (lineEnd < code.Length && code[lineEnd].Line == currLineIndex)
+                // Preserve PUSH's legacy literal/byte-list syntax. Rich expressions
+                // use the same parser as IF/WHILE and retain the source fragment.
+                // Resolve the instruction head before choosing any core-only source form.
+                // A qualified spelling never falls back to an unrelated visible mnemonic.
+                string spelling = currToken.Source;
+                int separator = spelling.IndexOf("::", StringComparison.Ordinal);
+                OpcodeId opcodeId;
+                bool resolved;
+                if (separator >= 0)
                 {
-                    var token = code[lineEnd++];
-                    if (!string.IsNullOrWhiteSpace(token.Source) && token.Source != ";" &&
-                        !token.Scopes.DataSource.Any(s => s.StartsWith("comment.")))
-                        currLine.Add(token);
+                    string opcodeNamespace = spelling[..separator];
+                    string mnemonic = spelling[(separator + 2)..];
+                    resolved = OpcodeFactory.TryResolveMnemonic(opcodeNamespace, mnemonic, out opcodeId);
+                    if (!resolved)
+                        throw new SyntaxException(0xBAD08C, $"Unknown qualified instruction '{spelling}'.");
+                    if (opcodeId.IsCore)
+                    {
+                        // Core constructors consume the mnemonic, while the original
+                        // source tokens passed to CompileSyntax retain the full spelling.
+                        currToken = new SyntaxToken(mnemonic, currToken.Line, currToken.StartColumn,
+                            currToken.EndColumn, currToken.Scopes.DataSource);
+                        currLine[0] = currToken;
+                    }
                 }
-                y = lineEnd - 1;
-                // TextMate separates unary signs from decimal literals.
-                for (int i = 1; i + 1 < currLine.Count; i++)
+                else
+                    resolved = OpcodeFactory.TryResolveMnemonic(spelling, out opcodeId);
+
+                string statementKeyword = resolved && !opcodeId.IsCore
+                    ? string.Empty : currToken.Source.ToLowerInvariant();
+                var tail = currLine.Skip(1).ToArray();
+                if (statementKeyword == "surrender")
                 {
-                    if (currLine[i].Source is not ("-" or "+") || !currLine[i + 1].Scopes.Helper.IsNumericInt) continue;
+                    if (tail.Length != 1 || !System.Text.RegularExpressions.Regex.IsMatch(tail[0].Source, @"\A[A-Za-z_][A-Za-z0-9_]{0,62}\z"))
+                        throw new SyntaxException(0xBAD08C, "Expected surrender capabilityName.");
+                    opCodes.Add(new POP { Expression = new ScalarExpressionFragment("capability-surrender",
+                        tail[0].Source, []) { Tokens = [.. currLine] } });
+                    continue;
+                }
+                if (statementKeyword == "capability")
+                {
+                    if (tail.Length != 3 ||
+                        !System.Text.RegularExpressions.Regex.IsMatch(tail[0].Source, @"\A[A-Za-z_][A-Za-z0-9_]{0,62}\z") ||
+                        tail[1].Source is not ("loan" or "expose") ||
+                        !System.Text.RegularExpressions.Regex.IsMatch(tail[2].Source, @"\At_[A-Za-z0-9_]+\z"))
+                        throw new SyntaxException(0xBAD08C, "Expected capability name loan|expose t_Content.");
+                    // Source declaration marker, not a stack POP. Only the
+                    // owned nominal lowering admits this AST category.
+                    opCodes.Add(new POP { Expression = new ScalarExpressionFragment("capability-declaration",
+                        tail[0].Source, [
+                            new ScalarExpressionFragment("capability-kind", tail[1].Source, []) { Tokens = [tail[1]] },
+                            new ScalarExpressionFragment("symbol", tail[2].Source, []) { Tokens = [tail[2]] }
+                        ]) { Tokens = [.. currLine] } });
+                    continue;
+                }
+                bool richPush = statementKeyword == "push" && (ScalarExpressions.RequiresExpression(tail) ||
+                    tail.Length == 1 && (ScalarLiterals.IsBoolean(tail[0].Source) || ScalarLiterals.IsCharacter(tail[0].Source)));
+                if (richPush)
+                {
+                    opCodes.Add(new PUSH([]) { Expression = ScalarExpressions.Parse(tail) });
+                    continue;
+                }
+                if (statementKeyword == "return" && tail.Length != 0 &&
+                    !tail[0].Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
+                {
+                    opCodes.Add(new RETURN { Expression = ScalarExpressions.Parse(tail) });
+                    continue;
+                }
+                bool namedMutation = !resolved &&
+                    !currToken.Scopes.Helper.IsStorageType && !currToken.Scopes.Helper.IsModifier &&
+                    (EntityDesignation.StartsPathStatement(currLine) ||
+                     System.Text.RegularExpressions.Regex.IsMatch(
+                         string.Join(" ", currLine.Select(token => token.Source)), @"\A[A-Za-z_]\w*\s*\("));
+                if (namedMutation || !resolved && statementKeyword.StartsWith('(') || statementKeyword.StartsWith('@') || statementKeyword is "++" or "--" || statementKeyword.StartsWith("++") || statementKeyword.StartsWith("--"))
+                {
+                    var expression = ScalarExpressions.Parse([.. currLine]);
+                    if (!ScalarExpressions.IsMutation(expression) && expression.Operator is not ("method-call" or "delegate-call"))
+                        throw new SyntaxException(0xBAD08C, "Only mutations, instance calls and delegated calls may be standalone expressions.");
+                    opCodes.Add(new POP { Expression = expression });
+                    continue;
+                }
+                // TextMate separates unary signs from decimal literals.
+                int typeIndex = 0;
+                TypeModifiers declarationModifiers = TypeModifiers.None;
+                while (typeIndex < currLine.Count && currLine[typeIndex].Scopes.Helper.IsModifier)
+                    declarationModifiers |= SourceTypeSyntax.ReadModifier(currLine[typeIndex++]);
+                bool declarationLine = typeIndex < currLine.Count && currLine[typeIndex].Scopes.Helper.IsStorageType;
+                int initializerIndex = typeIndex + 2;
+                bool dynamicInitializer = declarationLine && currLine.Count > initializerIndex &&
+                    (currLine[initializerIndex].Source == "=" ||
+                     ScalarExpressions.RequiresExpression(currLine.Skip(initializerIndex)) ||
+                     currLine.Count > initializerIndex + 2 ||
+                     currLine.Count == initializerIndex + 2 && currLine[initializerIndex].Source is not ("+" or "-"));
+                bool conditionLine = statementKeyword is "if" or "while" &&
+                    ScalarExpressions.IsCondition(currLine.Skip(1));
+                bool selectorLine = statementKeyword == "switch" && SWITCH.HasSelector(tail);
+                for (int i = 1; !conditionLine && !selectorLine && !dynamicInitializer && statementKeyword != "call" && i + 1 < currLine.Count; i++)
+                {
+                    if (currLine[i].Source is not ("-" or "+") || !(currLine[i + 1].Scopes.Helper.IsNumericInt || currLine[i + 1].Scopes.Helper.IsNumericHex || currLine[i + 1].Scopes.Helper.IsNumericBinary)) continue;
                     var sign = currLine[i];
                     var number = currLine[i + 1];
                     currLine[i] = new SyntaxToken(sign.Source + number.Source, sign.Line,
@@ -175,68 +174,27 @@ namespace Ubytec.Language.AST
                     currLine.RemoveAt(i + 1);
                 }
 
-                if (currToken.Scopes.Helper.IsStorageType)
+                if (declarationLine)
                 {
-                    var labelToken = currLine[1];
-                    if (currLine.Count is < 2 or > 3)
+                    if (currLine.Count < initializerIndex || (!dynamicInitializer && currLine.Count > initializerIndex + 1))
                         throw new SyntaxException(0xBAD06A, "Variable declaration expects a type, name, and optional initializer.");
-                    var valueToken = currLine.Count == 3 ? currLine[2] : null;
+                    var labelToken = currLine[typeIndex + 1];
+                    var valueToken = !dynamicInitializer && currLine.Count == initializerIndex + 1 ? currLine[initializerIndex] : null;
+                    ScalarExpressionFragment? initializer = dynamicInitializer
+                        ? ScalarExpressions.Parse(currLine.Skip(currLine[initializerIndex].Source == "=" ? initializerIndex + 1 : initializerIndex).ToArray()) : null;
+                    if (initializer is not null && ScalarExpressions.References(initializer).Contains(labelToken.Source, StringComparer.Ordinal))
+                        throw new SyntaxException(0xBAD06A, "A binding cannot reference itself in its initializer.");
 
-                    var typeModifiers = TypeModifiers.None;
+                    var ubytecType = SourceTypeSyntax.Resolve(currLine[typeIndex], declarationModifiers, nominalResolver);
 
-                    // Determinar si es array y/o nullable según scope
-                    if (currToken.Scopes.Helper.IsArrayNullableBoth)
-                        typeModifiers |= TypeModifiers.Nullable | TypeModifiers.IsArray | TypeModifiers.NullableItems | TypeModifiers.NullableArray;
-                    else if (currToken.Scopes.Helper.IsArrayNullableArray)
-                        typeModifiers |= TypeModifiers.IsArray | TypeModifiers.NullableArray;
-                    else if (currToken.Scopes.Helper.IsArrayNullableItems)
-                        typeModifiers |= TypeModifiers.IsArray | TypeModifiers.NullableItems;
-                    else if (currToken.Scopes.Helper.IsSingleNullable)
-                        typeModifiers |= TypeModifiers.Nullable;
-                    else if (currToken.Scopes.Helper.IsArray)
-                        typeModifiers |= TypeModifiers.IsArray;
-
-                    // Determinar modificadores adicionales desde scopes
-                    foreach (var scope in currLine.SelectMany(t => t.Scopes.DataSource))
-                    {
-                        if (!scope.StartsWith("storage.modifier.")) continue;
-                        var keyword = currLine.First(t => t.Scopes.DataSource.Contains(scope)).Source.ToLowerInvariant();
-
-                        typeModifiers |= keyword switch
-                        {
-                            "public" => TypeModifiers.Public,
-                            "private" => TypeModifiers.Private,
-                            "protected" => TypeModifiers.Protected,
-                            "internal" => TypeModifiers.Internal,
-                            "const" => TypeModifiers.Const,
-                            "abstract" => TypeModifiers.Abstract,
-                            "virtual" => TypeModifiers.Virtual,
-                            "override" => TypeModifiers.Override,
-                            "sealed" => TypeModifiers.Sealed,
-                            "readonly" => TypeModifiers.ReadOnly,
-                            "local" => TypeModifiers.Local,
-                            "global" => TypeModifiers.Global,
-                            "secret" => TypeModifiers.Secret,
-                            _ => TypeModifiers.None
-                        };
-                    }
-
-                    // Obtener tipo base
-                    var targetType = Enum.Parse<PrimitiveType>(currToken.Source.Remove(0, 2), ignoreCase: true);
-
-                    var ubytecType = new UType(
-                        targetType,
-                        typeModifiers,
-                        targetType == PrimitiveType.CustomType ? Guid.NewGuid() : null,
-                        targetType == PrimitiveType.CustomType ? labelToken.Source : targetType.ToString()
-                    );
-
+                    if ((ubytecType.Modifiers & TypeModifiers.Secret) != 0)
+                        throw new SyntaxException(0xBAD06A, "Secret frame storage is not supported.");
                     var variableFragment = new VariableExpressionFragment(ubytecType, labelToken.Source, valueToken?.Source)
                     {
                         Tokens = [.. currLine]
                     };
 
-                    var varOp = new VAR(variableFragment);
+                    var varOp = new VAR(variableFragment) { Expression = initializer };
 
                     if (currentBlock is not null)
                         MergeVariables(currentBlock, varOp);
@@ -245,28 +203,17 @@ namespace Ubytec.Language.AST
                     continue;
                 }
 
-                if (!OpcodeMap.TryGetValue(currToken.Source.ToUpper(), out byte byteCode))
+                if (!resolved)
                     throw new Exception($"Unknown instruction: {currToken}");
                 else
                 {
                     var instructionAndOperands = new Queue<ValueType>();
-                    instructionAndOperands.Enqueue(byteCode);
-                    if (byteCode == 0xFF)
-                    {
-                        instructionAndOperands.Enqueue((byte)0x10);
-                        instructionAndOperands.Enqueue(currToken.Source.ToUpperInvariant() switch
-                        {
-                            "PUSH16" => (byte)0x11,
-                            "DROP16" => (byte)0x18,
-                            "PICK16" => (byte)0x1D,
-                            "ROLL16" => (byte)0x1E,
-                            _ => throw new InvalidOperationException("Unknown extended instruction.")
-                        });
-                    }
+                    // Core-specific syntax does not apply to extension IDs.
+                    byte byteCode = opcodeId.IsCore ? opcodeId.ExtendedOpCode : OpcodeId.ESCAPE;
 
                     bool namedInstruction = (byteCode == BLOCK.OP && currLine.Skip(1).Any(t =>
                         t.Source.Contains('(') || t.Source.Equals("checked", StringComparison.OrdinalIgnoreCase))) ||
-                        ((byteCode == IF.OP || byteCode == WHILE.OP) && currLine.Any(t => t.Source is "==" or "!=" or "<" or "<=" or ">" or ">=")) || byteCode == FunctionOperations.CALL.OP || byteCode == FunctionOperations.FNADDR.OP ||
+                        conditionLine || selectorLine || byteCode == FunctionOperations.CALL.OP || byteCode == FunctionOperations.FNADDR.OP ||
                         ((byteCode == MemoryOperations.LOAD.OP || byteCode == MemoryOperations.STORE.OP) &&
                             currLine.Count > 1 && !currLine[1].Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase) && !currLine[1].Scopes.DataSource.Any(s => s.StartsWith("constant.")));
 
@@ -279,7 +226,7 @@ namespace Ubytec.Language.AST
                         //if (currLineToken.Source.StartsWith("@", StringComparison.OrdinalIgnoreCase))
                         //{
                         //    var trimmed = currLineToken.Source.Remove(0, 1);
-                        //    foreach (VAR variableOp in opCodes.Where(t => t.OpCode == OpcodeMap[nameof(VAR)]).Select(v => (VAR)v))
+                        //    foreach (VAR variableOp in opCodes.Where(t => t.OpCode == 0x10).Select(v => (VAR)v))
                         //        if (variableOp.Variable.Name == trimmed)
                         //            ProcessOperand(
                         //                new SyntaxToken(variableOp.Variable.Value?.ToString() ?? string.Empty, currLineToken.Line, currLineToken.StartColumn + 1, currLineToken.EndColumn, [.. currLineToken.Scopes, "entity.name.var.reference.ubytec"]),
@@ -289,7 +236,7 @@ namespace Ubytec.Language.AST
 
                         try
                         {
-                            ProcessOperand(currLineToken, instructionAndOperands);
+                            ProcessOperand(currLineToken, instructionAndOperands, nominalResolver, opcodeId.IsCore && byteCode is BLOCK.OP or LOOP.OP);
                         }
                         catch(Exception e)
                         {
@@ -297,10 +244,7 @@ namespace Ubytec.Language.AST
                         }
                     }
 
-                    var dequedByteCode = instructionAndOperands.Dequeue();
-
-                    // Actually create the IOpCode
-                    IOpCode op = OpcodeFactory.Create(dequedByteCode, [], [.. currLine], [.. instructionAndOperands]);
+                    IOpCode op = OpcodeFactory.Create(opcodeId, [], [.. currLine], [.. instructionAndOperands]);
                     // Now handle special constructs:
                     switch (op)
                     {
@@ -379,6 +323,80 @@ namespace Ubytec.Language.AST
             return [.. opCodes];
         }
 
+        // One source statement may expand to multiple existing operations.
+        // Both Parse and CompileSyntax consume this exact expansion so that
+        // subsequent structured nodes retain their own source attribution.
+        private readonly record struct SourceStatement(List<SyntaxToken> Tokens, IOpCode? Expansion = null);
+
+        private static IEnumerable<SourceStatement> ReadStatements(SyntaxToken[] code)
+        {
+            int index = 0;
+            while (index < code.Length)
+            {
+                var statement = ReadStatement(code, ref index);
+                if (statement.Count == 0) continue;
+                if (statement.Count > 1 && TryScalarInlineOpcode(statement[0].Source, out var opcode))
+                {
+                    var operands = ScalarExpressions.ParseInlineOperands(statement.Skip(1).ToArray());
+                    int arity = RuntimeCellOperand.IsUnary(opcode.ExtendedOpCode) ? 1 : 2;
+                    if (operands.Length > arity)
+                        throw new SyntaxException(0xBAD08C, $"'{statement[0].Source}' accepts at most {arity} inline operands.");
+                    // Source sugar only. Existing stack operands precede
+                    // explicit operands; evaluate explicit expressions once,
+                    // left to right, then execute the unchanged stack opcode.
+                    // Never treat a designation as scalar bits or add wire immediates.
+                    foreach (var operand in operands)
+                        yield return new SourceStatement([.. operand.Tokens], new PUSH([]) { Expression = operand });
+                    yield return new SourceStatement([statement[0]], OpcodeFactory.Create(opcode, [], [statement[0]], []));
+                }
+                else yield return new SourceStatement(statement);
+            }
+        }
+
+        private static bool TryScalarInlineOpcode(string spelling, out OpcodeId opcode)
+        {
+            int separator = spelling.IndexOf("::", StringComparison.Ordinal);
+            bool resolved = separator < 0
+                ? OpcodeFactory.TryResolveMnemonic(spelling, out opcode)
+                : OpcodeFactory.TryResolveMnemonic(spelling[..separator], spelling[(separator + 2)..], out opcode);
+            return resolved && opcode.IsCore && RuntimeCellOperand.IsScalar(opcode.ExtendedOpCode);
+        }
+
+        internal static List<SyntaxToken> ReadStatement(SyntaxToken[] code, ref int index, bool inlineReturn = false)
+        {
+            var statement = new List<SyntaxToken>();
+            while (index < code.Length)
+            {
+                var token = code[index];
+                if (inlineReturn && token.Source == "}") break;
+                index++;
+                if (string.IsNullOrWhiteSpace(token.Source) ||
+                    token.Scopes.DataSource.Any(scope => scope.StartsWith("comment.")))
+                    continue;
+
+                bool quoted = token.Scopes.DataSource.Any(scope => scope.StartsWith("string.") ||
+                    scope.StartsWith("constant.character")) || ScalarLiterals.IsCharacter(token.Source);
+                if (!quoted)
+                {
+                    // TextMate may attach a terminator to a reference token.
+                    int separator = token.Source.IndexOf(';');
+                    if (separator >= 0)
+                    {
+                        if (!string.IsNullOrWhiteSpace(token.Source[(separator + 1)..]))
+                            throw new FormatException("Unexpected text after statement terminator.");
+                        if (separator != 0)
+                            statement.Add(new SyntaxToken(token.Source[..separator], token.Line,
+                                token.StartColumn, token.StartColumn + separator, [.. token.Scopes.DataSource]));
+                        return statement;
+                    }
+                }
+                statement.Add(token);
+            }
+            if (statement.Count != 0)
+                throw new FormatException($"Expected ';' after statement starting at line {statement[0].Line + 1}.");
+            return statement;
+        }
+
         /// <summary>
         /// Processes a single operand token, classifying it (numeric literal, type token, operator, etc.)
         /// and enqueues the corresponding value(s) into the instruction operand queue.
@@ -391,13 +409,16 @@ namespace Ubytec.Language.AST
         /// A <see cref="Queue{ValueType}"/> into which parsed operand values are enqueued
         /// for subsequent opcode creation.
         /// </param>
+        /// <param name="nominalResolver">Optional resolver for nominal type identifiers.</param>
+        /// <param name="supportsNominalType">Whether the instruction accepts nominal type operands.</param>
         /// <exception cref="IlegalTokenException">
         /// Thrown if the token is recognized as an illegal or invalid operand (e.g., unsupported symbol).
         /// </exception>
         /// <exception cref="SyntaxException">
         /// Thrown if an error occurs during parsing of a valid token scope (e.g., invalid numeric format).
         /// </exception>
-        private static void ProcessOperand(SyntaxToken token, Queue<ValueType> instructionAndOperands)
+        private static void ProcessOperand(SyntaxToken token, Queue<ValueType> instructionAndOperands,
+            Func<string, Guid>? nominalResolver, bool supportsNominalType)
         {
             if (token.Scopes.Helper.IsInvalid) throw new IlegalTokenException(0x484834053EA2B37C, $"Invalid token used as operand: {token.Source}");
             if (token.Scopes.Helper.IsComma || token.Scopes.Helper.IsArrow || token.Scopes.Helper.IsSemicolon || token.Scopes.Helper.IsParentChildSeparator || token.Scopes.Helper.IsScopeSeparator || token.Scopes.Helper.IsKeyValueSeparator) return;
@@ -427,139 +448,33 @@ namespace Ubytec.Language.AST
             }
             else if (token.Scopes.Helper.IsSingleQuotedString)
             {
-                // Comilla simple → un solo carácter.
-                string rawValue = token.Source;
-
-                if (rawValue.StartsWith('\'') && rawValue.EndsWith('\''))
-                    rawValue = rawValue[1..^1];
-
-                if (rawValue.Length != 1)
-                    throw new IlegalTokenException(0xA13C42D9FF10A93D,
-                        $"Single-quoted literal should contain exactly one character, got \"{rawValue}\"");
-
-                // Convertimos el único carácter a byte UTF-8
-                byte charByte = Encoding.UTF8.GetBytes(rawValue)[0];
-                instructionAndOperands.Enqueue(charByte);
-
-                Console.WriteLine($"Single-quoted char processed: '{rawValue}' → 0x{charByte:X2}");
+                char value = ScalarLiterals.CharacterValue(token.Source);
+                if (value <= byte.MaxValue) instructionAndOperands.Enqueue((byte)value);
+                else instructionAndOperands.Enqueue((ushort)value);
             }
             else if (token.Scopes.Helper.IsBooleanConstant)
-            {
-                byte boolByte = 0;
-
-                boolByte |= token.Source.Equals("true", StringComparison.OrdinalIgnoreCase) ? (byte)1 : (byte)0;
-
-                // Boolean literal detected (true/false)
-                instructionAndOperands.Enqueue(boolByte);
-            }
-            // Process numeric, type, comment, and operator tokens using boolean checks
-            else if (token.Scopes.Helper.IsNumericBinary)
-            {
-                // Hexadecimal literal detected (e.g. 0x1A3F)
-                var a = Convert.ToByte(token.Source, 2);
-                instructionAndOperands.Enqueue(a);
-            }
-            else if (token.Scopes.Helper.IsNumericHex)
-            {
-                // Hexadecimal literal detected (e.g. 0x1A3F)
-                var a = Convert.ToInt32(token.Source, 16);
-                instructionAndOperands.Enqueue(a);
-            }
+                instructionAndOperands.Enqueue((byte)ScalarLiterals.Cell(token.Source));
+            else if (token.Scopes.Helper.IsNumericBinary || token.Scopes.Helper.IsNumericHex ||
+                     token.Scopes.Helper.IsNumericInt)
+                instructionAndOperands.Enqueue(ScalarLiterals.Operand(token.Source));
             else if (token.Scopes.Helper.IsNumericFloat)
-            {
-                // Floating-point literal (with a decimal point) detected
-                var a = Convert.ToSingle(token.Source);
-                instructionAndOperands.Enqueue(a);
-            }
+                instructionAndOperands.Enqueue(Convert.ToSingle(token.Source, System.Globalization.CultureInfo.InvariantCulture));
             else if (token.Scopes.Helper.IsNumericDouble)
+                instructionAndOperands.Enqueue(Convert.ToDouble(token.Source, System.Globalization.CultureInfo.InvariantCulture));
+            else if (token.Scopes.Helper.IsStorageType || token.Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
             {
-                var a = Convert.ToDouble(token.Source);
-                instructionAndOperands.Enqueue(a);
-            }
-            else if (token.Scopes.Helper.IsNumericInt)
-            {
-                if (short.TryParse(token.Source, out short shortValue))
+                var (primitive, name, flags) = SourceTypeSyntax.Read(token);
+                if (primitive == PrimitiveType.CustomType)
                 {
-                    instructionAndOperands.Enqueue(shortValue);
-                }
-                else if (int.TryParse(token.Source, out int intValue))
-                {
-                    instructionAndOperands.Enqueue(intValue);
-                }
-                else if (long.TryParse(token.Source, out long longValue))
-                {
-                    instructionAndOperands.Enqueue(longValue);
-                }
-                else if (BigInteger.TryParse(token.Source, out BigInteger bigIntValue))
-                {
-                    instructionAndOperands.Enqueue(bigIntValue);
+                    if (!supportsNominalType)
+                        throw new SyntaxException(0xBAD06A, "Opcode has no nominal operand contract.");
+                    instructionAndOperands.Enqueue(SourceTypeSyntax.Resolve(token, nominalResolver: nominalResolver));
                 }
                 else
                 {
-                    throw new SyntaxException(0xD7D2BB3DFE8411EA, $"Invalid integer format: {token.Source}");
+                    instructionAndOperands.Enqueue(primitive);
+                    instructionAndOperands.Enqueue(flags);
                 }
-            }
-            else if (token.Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
-            {
-                // Removemos el prefijo "t_" para obtener el nombre del tipo.
-                string typeToken = token.Source[2..];
-
-                // Si por alguna razón el token termina con '?' (y no lo refleja el scope)
-                if (typeToken.EndsWith('?'))
-                    throw new IlegalTokenException(0x6A9283F9FB0248A1,
-                        "There was an error processing the type a '?' token was detected, and it does not correspond to a nullable. Did you misspell something?");
-
-                TypeModifiers flags = TypeModifiers.None;
-
-                // Bit 0 (0x0001): nullable simple  (int?)
-                if (token.Scopes.Helper.IsSingleNullable) flags |= TypeModifiers.Nullable;       // 00000001
-
-                // Bit 1 (0x0002) + Bit 2 (0x0004): array nullable completo ( [T]? )
-                if (token.Scopes.Helper.IsArrayNullableBoth) flags |= TypeModifiers.NullableArray | TypeModifiers.NullableItems;    // 00000010
-
-                // Bit 2 (0x0004): array nullable ( [T]? )
-                if (token.Scopes.Helper.IsArrayNullableArray) flags |= TypeModifiers.NullableArray;   // 00000100
-
-                // Bit 3 (0x0008): ítems nullables ( [T?] )
-                if (token.Scopes.Helper.IsArrayNullableItems) flags |= TypeModifiers.NullableItems;   // 00001000
-
-                // Bit 1 (0x0002) *solo* para “es array” sin nullabilidad adicional
-                if (token.Scopes.Helper.IsArray) flags |= TypeModifiers.IsArray;                // 00010000
-
-                if (token.Scopes.Helper.IsModifier)
-                {
-                    switch (token.Source.ToLowerInvariant())
-                    {
-                        // Access
-                        case "public": flags |= TypeModifiers.Public; break;
-                        case "private": flags |= TypeModifiers.Private; break; // Bit 5  (0x0020)
-                        case "protected": flags |= TypeModifiers.Protected; break; // Bit 6  (0x0040)
-                        case "internal": flags |= TypeModifiers.Internal; break; // Bit 7  (0x0080)
-                        case "secret": flags |= TypeModifiers.Secret; break; // Bit 8  (0x0100)
-
-                        // Mutabilidad
-                        case "const": flags |= TypeModifiers.Const; break; // Bit 9  (0x0200)
-                        case "readonly": flags |= TypeModifiers.ReadOnly; break; // Bit 10 (0x0400)
-
-                        // Comportamiento
-                        case "abstract": flags |= TypeModifiers.Abstract; break; // Bit 11 (0x0800)
-                        case "virtual": flags |= TypeModifiers.Virtual; break; // Bit 12 (0x1000)
-                        case "override": flags |= TypeModifiers.Override; break; // Bit 13 (0x2000)
-                        case "sealed": flags |= TypeModifiers.Sealed; break; // Bit 14 (0x4000)
-
-                        // Ámbito
-                        case "local": flags |= TypeModifiers.Local; break; // Bit 15 (0x8000)
-                        case "global": flags |= TypeModifiers.Global; break; // Bit 16 (0x10000)
-                    }
-                }
-
-                // Intentamos convertir el tipo a un enum de PrimitiveType.
-                if (Enum.TryParse(typeToken, true, out PrimitiveType parsedType))
-                    instructionAndOperands.Enqueue(parsedType);
-                else // Para tipos personalizados, convertimos cada carácter en un byte.
-                    foreach (char c in typeToken)
-                        instructionAndOperands.Enqueue(c);
-                instructionAndOperands.Enqueue(flags);
             }
             else if (token.Scopes.Helper.IsEqualityOperator || token.Scopes.Helper.IsInequalityOperator ||
                      token.Scopes.Helper.IsLessThanEqualsOperator || token.Scopes.Helper.IsGreaterThanEqualsOperator ||
@@ -633,6 +548,9 @@ namespace Ubytec.Language.AST
 
         /// <summary>Builds an ordered tree without moving statements ahead of nested blocks.</summary>
         public static (SyntaxTree tree, List<CompileSyntaxError> errors) CompileSyntax(IOpCode[] opCodes, SyntaxToken[] tokens)
+            => CompileSyntax(opCodes, tokens, singleStatement: false);
+
+        internal static (SyntaxTree tree, List<CompileSyntaxError> errors) CompileSyntax(IOpCode[] opCodes, SyntaxToken[] tokens, bool singleStatement)
         {
             var root = new SyntaxSentence();
             var container = new SyntaxNode((IOpCode?)null) { Children = [] };
@@ -642,15 +560,13 @@ namespace Ubytec.Language.AST
             active.Push(container);
             var elseSeen = new HashSet<SyntaxNode>();
             var errors = new List<CompileSyntaxError>();
-            var rows = tokens.Where(t => !string.IsNullOrWhiteSpace(t.Source) &&
-                    !t.Scopes.DataSource.Any(s => s.StartsWith("comment.")))
-                .GroupBy(t => t.Line).OrderBy(x => x.Key).ToArray();
+            var rows = singleStatement ? new[] { tokens.ToList() } : ReadStatements(tokens).Select(statement => statement.Tokens).ToArray();
 
             for (int i = 0; i < opCodes.Length; i++)
             {
                 var op = opCodes[i];
-                int row = i < rows.Length ? rows[i].Key : i + 1;
-                var node = new SyntaxNode(op) { Children = [], Tokens = i < rows.Length ? rows[i].ToList() : [] };
+                int row = i < rows.Length ? rows[i][0].Line : i + 1;
+                var node = new SyntaxNode(op) { Children = [], Tokens = i < rows.Length ? rows[i] : [] };
                 if (op is END)
                 {
                     if (active.Count == 1)
@@ -713,7 +629,7 @@ namespace Ubytec.Language.AST
                 for (int i = 0; i < nodes.Length; i++)
                 {
                     if (nodes[i].Entity is FunctionOperations.CALL call && (nodes[i].Children?.Count ?? 0) == 0 &&
-                        i + 1 < nodes.Length && nodes[i+1].Entity is RETURN ret && (nodes[i+1].Children?.Count ?? 0) == 0 &&
+                        i + 1 < nodes.Length && nodes[i+1].Entity is RETURN { Expression: null } ret && (nodes[i+1].Children?.Count ?? 0) == 0 &&
                         call.CompileTail(scopes) is string tail)
                     {
                         // Validate explicit RETURN types and mark enclosing scopes exactly as for a normal return.
