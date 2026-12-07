@@ -652,6 +652,61 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         return 0;
     }
 
+    // The independently linked conventional module has no trusted nominal
+    // catalogue, just like managed PortableTypedModuleLinker.DecodeModule.
+    // Its only self-describing executable aggregate is a fixed scalar
+    // array. Packed shape is (leaf count * 256 + scalar primitive).
+    func TemporalTypedModuleArrayShape(t_uint64 bytes,t_uint64 size) -> t_uint64
+    {
+        if @size != 16 || TemporalReadU32(@bytes, 0) != 1 || TemporalReadU32(@bytes, 8) != 0;
+            return 0;
+        end;
+        t_uint64 count = TemporalReadU32(@bytes, 4);
+        t_uint64 primitive = TemporalReadU32(@bytes, 12);
+        if @count == 0 || @count > 4096 || @primitive == 0 || @primitive > 11;
+            return 0;
+        end;
+        return @count * 256 + @primitive;
+    }
+
+    // Retrieve the exact shape of an already verified aggregate reference.
+    // Directory rows are private scratch; callers must retain immutable bytes.
+    func TemporalTypedModuleAggregateShape(t_uint64 bytes,t_uint64 types,t_uint64 index) -> t_uint64
+    {
+        local
+        {
+            t_uint64 typeCount 0 t_uint64 row 0 t_uint64 fingerprint 0
+            t_uint64 table 0 t_uint64 lo 0 t_uint64 hi 0 t_uint64 mid 0
+            t_uint64 rows 0 t_uint64 target 0
+        }
+        typeCount = TemporalCellGet(@types, 3);
+        if @index >= @typeCount;
+            return 0;
+        end;
+        row = TemporalTypedTypeRow(@types, @index);
+        if TemporalCellGet(@row, 2) != 256;
+            return 0;
+        end;
+        fingerprint = TemporalCellGet(@row, 0) + TemporalCellGet(@row, 1) - 32;
+        row = TemporalTypedTypeRow(@types, @typeCount - 1);
+        table = TemporalCellGet(@row, 0) + TemporalCellGet(@row, 1) + 4;
+        hi = TemporalReadU32(@bytes, @table);
+        rows = TemporalCellAddress(@types, 5 + @typeCount * 4 + (@typeCount + 63) / 64 + 44);
+        while @lo < @hi;
+            mid = @lo + (@hi - @lo) / 2;
+            target = TemporalCellGet(TemporalCellAddress(@rows, @mid * 2), 0);
+            if TemporalAuthorityBytesEqual(@bytes, @target, @fingerprint, 32);
+                return TemporalTypedModuleArrayShape(@bytes + @target + 36, TemporalReadU32(@bytes, @target + 32));
+            end;
+            if TemporalTypedBytesLess(@bytes, @target, 32, @fingerprint, 32);
+                lo = @mid + 1;
+            else;
+                hi = @mid;
+            end;
+        end;
+        return 0;
+    }
+
     // The scratch layout extends the type rows and existing type-use bitset:
     // 44 SHA cells, followed by (fingerprint offset, referenced) per contract.
     // SHA verification precedes all reference lookups. No copies of descriptors.
@@ -684,6 +739,9 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         end;
         offset = @start + 4;
         while @i < @count;
+            if !TemporalTypedModuleArrayShape(@bytes + @offset + 36, TemporalReadU32(@bytes, @offset + 32));
+                return 0;
+            end;
             row = TemporalCellAddress(@rows, @i * 2);
             call TemporalCellSet(@row, 0, @offset);
             call TemporalCellSet(@row, 1, 0);
@@ -766,17 +824,19 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         if !TemporalTypedIndex(@bytes, @length, @cursor, TemporalCellGet(@types, 3));
             return 0;
         end;
-        t_uint64 row = TemporalTypedTypeRow(@types, TemporalReadU32(@bytes, @cursor));
+        t_uint64 index = TemporalReadU32(@bytes, @cursor);
+        t_uint64 row = TemporalTypedTypeRow(@types, @index);
         if TemporalCellGet(@row, 2) != 256 || TemporalCellGet(@row, 3) != 0;
             return 0;
         end;
         cursor = @cursor + 4;
-        if @op == 265 || @op == 266 || @op == 268;
-            t_uint64 bound = 4096;
-            if @op == 268;
-                bound = 131072;
-            end;
-            if !TemporalTypedIndex(@bytes, @length, @cursor, @bound);
+        t_uint64 shape = TemporalTypedModuleAggregateShape(@bytes, @types, @index);
+        // Flat scalar arrays have no compound descendants.
+        if @shape == 0 || @op == 268;
+            return 0;
+        end;
+        if @op == 265 || @op == 266;
+            if !TemporalTypedIndex(@bytes, @length, @cursor, @shape / 256);
                 return 0;
             end;
             cursor = @cursor + 4;

@@ -258,6 +258,40 @@ public sealed partial class PortableSelfHostedTemporalTests
             var tampered = valid.ToArray();
             tampered[table + 4 + 4 + 32 + 4] ^= 1;
             Assert.Equal(0UL, Check(tampered));
+            // A correctly rehashed but semantically invalid descriptor
+            // must not acquire an executable structural contract.
+            byte[] InvalidShape(int field, int value)
+            {
+                var invalid = valid.ToArray();
+                int descriptor = table + 44;
+                BinaryPrimitives.WriteInt32LittleEndian(invalid.AsSpan(descriptor + field), value);
+                byte[] digest = System.Security.Cryptography.SHA256.HashData(
+                    [.. "UBYTEC-AGGREGATE-CONTENT-V0\0"u8, .. invalid.AsSpan(descriptor, 16)]);
+                digest.CopyTo(invalid, table + 8);
+                digest.CopyTo(invalid, fingerprint);
+                return invalid;
+            }
+            foreach (var invalid in new[] { InvalidShape(0, 2), InvalidShape(4, 0),
+                InvalidShape(4, 4097), InvalidShape(8, 1), InvalidShape(12, 0),
+                InvalidShape(12, 255) })
+            {
+                Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(invalid));
+                Assert.Equal(0UL, Check(invalid));
+            }
+            Assert.Equal(1UL, Check(valid));
+            int firstCode = checked((int)Marshal.ReadInt64(functions, (3 + 5) * 8));
+            // Two PUSH records (13 each), then PACK (7), then PROJECT.
+            int project = firstCode + 26 + 7;
+            Assert.Equal(new byte[] { 255, 240, 9 }, valid.AsSpan(project, 3).ToArray());
+            var invalidProject = valid.ToArray();
+            BinaryPrimitives.WriteInt32LittleEndian(invalidProject.AsSpan(project + 7), 2);
+            Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(invalidProject));
+            Assert.Equal(0UL, Check(invalidProject));
+            var invalidSubtree = valid.ToArray();
+            invalidSubtree[project + 2] = 12;
+            BinaryPrimitives.WriteInt32LittleEndian(invalidSubtree.AsSpan(project + 7), 0);
+            Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(invalidSubtree));
+            Assert.Equal(0UL, Check(invalidSubtree));
             Assert.Equal(0UL, Check(valid[..^1]));
             Assert.Equal(1UL, Check(valid));
             Assert.Equal(7654321L, Marshal.ReadInt64(types, 127 * 8));
