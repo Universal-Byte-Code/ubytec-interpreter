@@ -33,10 +33,19 @@ public sealed partial class PortableSelfHostedTemporalTests
             """);
         var environment = PortableSourceNominalContracts.Bind(module, "origin");
         var nominal = environment.ByDeclaration[module.Structs[0].ID];
+        var elementId = Guid.Parse("00112233-4455-8677-8899-aabbccddeeff");
+        var elementIdentity = new NominalTypeIdentity("test", "array", "1", elementId);
+        string digest = new('A', 64);
+        var elementCatalog = new NominalTypeCatalog([new(elementIdentity, NominalDeclarationKind.Struct, "Item", digest)]);
+        var elementType = new UType(PrimitiveType.CustomType, id: elementId, name: "Item");
+        var elementClaims = new Dictionary<Guid, NominalTypeUse>
+        {
+            [elementId] = elementCatalog.Bind(elementType, elementIdentity, digest)
+        };
+        var elementLayout = StaticStorageLayout.Aggregate(elementType,
+            [("Number", StaticStorageLayout.Scalar(new(PrimitiveType.Int32), 8))]);
         var nestedArray = PortableAggregateContract.Bind(
-            StaticStorageLayout.ArrayOf(
-                StaticStorageLayout.ArrayOf(StaticStorageLayout.Scalar(new(PrimitiveType.Int32), 8), 2), 3),
-            new NominalTypeCatalog([]), new Dictionary<Guid, NominalTypeUse>());
+            StaticStorageLayout.ArrayOf(elementLayout, 3), elementCatalog, elementClaims);
         var runtime = NativeRuntime.Value;
         ulong Invoke(string name, params ulong[] args) =>
             runtime.Image.Invoke(runtime.AuthorityEntries[name], args.AsSpan());
@@ -102,6 +111,8 @@ public sealed partial class PortableSelfHostedTemporalTests
         nint directory = Marshal.AllocHGlobal(6 * 8);
         nint output = Marshal.AllocHGlobal(7 * 8);
         nint scratch = Marshal.AllocHGlobal(6 * 8);
+        const int poolCells = 5 + 16 * 9;
+        nint pool = Marshal.AllocHGlobal((poolCells + 1) * 8);
         var pointers = new List<nint>();
         try
         {
@@ -126,6 +137,30 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(2UL, Child(2));
             Assert.Equal(2L, Marshal.ReadInt64(output, 4 * 8));
             Assert.Equal(3UL, Child(3));
+            Marshal.WriteInt64(pool, poolCells * 8, 1234567);
+            Assert.Equal(1UL, Invoke("TemporalTypedInternEmpty", Addr(pool), poolCells, 16, 0));
+            Assert.Equal(1UL, Invoke("TemporalTypedInternBindCatalogue", Addr(pool), Addr(directory), 3, 6));
+            Assert.Equal(0UL, Invoke("TemporalTypedInternBindCatalogue", Addr(pool), Addr(directory), 3, 6));
+            Assert.Equal(0UL, Invoke("TemporalTypedInternValid", Addr(pool), 1)); // anchor is not a type
+            ulong Intern(int i) => Invoke("TemporalTypedInternTrustedAggregate", Addr(pool),
+                Addr(pointers[i]), (ulong)contracts[i].EncodeDescriptor().Length);
+            ulong rootKey = Intern(0), leftKey = Intern(1), innerKey = Intern(2);
+            Assert.NotEqual(0UL, rootKey);
+            Assert.NotEqual(0UL, leftKey);
+            Assert.NotEqual(0UL, innerKey);
+            Assert.NotEqual(leftKey, innerKey);
+            Assert.Equal(leftKey, Intern(1));
+            ulong Project(ulong ordinal) => Invoke("TemporalTypedInternNominalChild", Addr(pool), rootKey,
+                ordinal, Addr(scratch), 6, Addr(output), 6);
+            Assert.Equal(leftKey, Project(0));
+            Assert.Equal(innerKey, Project(1));
+            Assert.Equal(leftKey, Project(2));
+            Assert.Equal(innerKey, Project(3));
+            ulong designation = Invoke("TemporalTypedInternDesignate", Addr(pool), innerKey, 1, 0, 0);
+            Assert.NotEqual(0UL, designation);
+            Assert.Equal(innerKey, Invoke("TemporalTypedInternEvaluate", Addr(pool), designation));
+            Assert.Equal(0UL, Invoke("TemporalTypedInternDesignate", Addr(pool), 1, 1, 0, 0));
+            Assert.Equal(1234567L, Marshal.ReadInt64(pool, poolCells * 8));
             for (int i = 0; i < 7; i++) Marshal.WriteInt64(output, i * 8, 1234567);
             Assert.Equal(0UL, Child(1, 2)); // missing child contract
             for (int i = 0; i < 7; i++) Assert.Equal(1234567L, Marshal.ReadInt64(output, i * 8));
@@ -139,6 +174,7 @@ public sealed partial class PortableSelfHostedTemporalTests
             Marshal.FreeHGlobal(directory);
             Marshal.FreeHGlobal(output);
             Marshal.FreeHGlobal(scratch);
+            Marshal.FreeHGlobal(pool);
         }
 
     }

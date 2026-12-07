@@ -797,6 +797,11 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         if TemporalCellGet(@bindings, 0) != 2 || TemporalCellGet(@mapping, 0) != 1;
             return 0;
         end;
+        // A catalogue-bound DAG is staging evidence only until the
+        // nominal semantic/authority verifier and executor are integrated.
+        if TemporalTypedInternCatalogueAnchor(TemporalCellGet(@mapping, 2)) != 0;
+            return 0;
+        end;
         count = TemporalCellGet(@mapping, 1);
         ordinal = TemporalCellGet(@selected, 0);
         target = TemporalCellGet(@selected, 1);
