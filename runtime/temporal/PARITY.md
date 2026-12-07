@@ -256,6 +256,48 @@ The atomic rows supersede broad status labels for tracking, not the normative re
 | PAR-VERIFY-01.c | Per-atom mandatory positive and adversarial CI coverage | PARTIAL / gap | — | Implement enforced coverage manifest and missing/skipped/zero-selected failure |
 | PAR-VERIFY-01.d | Full P1/P2 merge conformance including companion schema | PARTIAL / gap | — | All required atoms closed and exact reviewed code/schema green |
 
+## Second-pass runtime subcontracts and language cross-index — 2026-12-07
+
+The [language and instruction conformance inventory](LANGUAGE-PARITY.md) is a companion ledger for lexical vocabulary, grammar, type system, core/extension identities, operand forms and semantic contracts. It is intentionally not an extra count of runtime capabilities. Link source productions to the exact runtime atom(s); language-level completeness requires explicit lexer/parser/semantic/lowering and independent verifier/executor evidence, not just a successful tokenizer or assembler. In particular **OPFORM-03–10** track inline mnemonic operand forms (including mixed stack/inline, literal, designation, evaluated value, nested expressions/calls and target forms), separately from the managed inline stack storage optimization. Preserve all supported forms and investigate unknowns rather than treating raw zero-operand factories as a normative source prohibition.
+
+Cross-index: WIRE ↔ CORE/EXT/TYPED identities and encoding; EXEC ↔ LEX/GRAM/TYPE/OPFORM and scalar semantics; LINK ↔ qualified identities and function ABI; MEDIA ↔ process relations, common-domain binders and payloads; AGG/NOM ↔ array, member, subtree and construction forms; AUTH/SECRET ↔ capability, delegation and declassification; TIME/CAUSAL/TJIT/JOURNAL ↔ committed effects, fuel, and history for every admitted operation; VERIFY ↔ manifest and generated source-to-both-runtime tests.
+
+The following 31 named **subcontracts** refine existing atomic parents, without inflating the 152 top-level atom count. Every test was observed passing in the Linux job at code head `7f2724ac6fd9e7e92895208d54246f9bb469a9d7`. All are **EVIDENCE (not closed)** in this pass: the precise managed/native matching contract, runtime entry scope and adversarial completeness must be established before closing a parent. An observed native-only test is not a confirmed missing managed implementation.
+
+| Subcontract ID | Contract | Executed test (Linux cases) | Remaining evidence |
+|---|---|---|---|
+| PAR-EXEC-02.d.1 | Retire every possible local origin, including iteration re-entry | `NativeOriginRetirementRejectsSurvivingTemplatesOnExitAndIterationReentry` (1) | Kernel evidence; pair complete entry and negative history |
+| PAR-EXEC-02.d.2 | Individuation independent of storage reuse, type and lifetime | `NativeTypedIndividualsSeparateIdentityStorageTypeAndLifetime` (1) | Kernel evidence; pair allocation and retirement across profiles |
+| PAR-EXEC-03.a.1 | Reject store across distinct same-depth binders | `NativeTypedInternedFlowRejectsSameDepthDistinctBindersAtStore` (1) | Native verifier evidence; cross-profile matrix |
+| PAR-EXEC-03.a.2 | Return-origin substitution through nested calls | `NativeTypedReturnOriginsSubstituteAndPropagateAcrossCalls` (1) | Native verifier evidence; whole-module contracts |
+| PAR-EXEC-03.a.3 | Transitive effect fixed point independent of function order | `NativeTypedEffectsReachTransitiveFixedPointAcrossFunctionOrder` (1) | Native verifier evidence; exact imported/owned graph coverage |
+| PAR-WIRE-01.e.1 | Structured batch rejects contextual pipe payload and invalid flow | `NativeTypedBatchSemanticsRejectContextualPipeContentAndInvalidOperandFlow` (2) | Independent native semantic gate; paired negative matrix |
+| PAR-WIRE-01.e.2 | Medium wire exact binding projection without execution admission | `NativeTypedMediumWirePreflightProjectsExactBindingsWithoutExecutionAdmission` (1) | Structural projection only |
+| PAR-WIRE-01.e.3 | Unknown or uncommitted outcome cannot enter step projection | `NativeTypedStepProjectionRejectsUnknownOrUncommittedOutcomes` (1) | Runtime/ABI gate |
+| PAR-MEDIA-01.f.1 | Process relation preflight projects canonical graph without owned admission | `NativeTypedBatchPreflightProjectsCanonicalProcessRelationsWithoutOwnedAdmission` (1) | Raw topology only; integrate owned contract |
+| PAR-MEDIA-01.f.2 | Root authority across calls and cycles | `NativeTypedBatchRelationsFollowRootAuthorityThroughCallsAndCycles` (1) | Native verifier; paired positive and negative roots |
+| PAR-MEDIA-02.e.1 | Exact shared stack and designation signatures per opcode | `NativeTypedMediumOpcodeFlowChecksExactDesignationAndSharedStackSignatures` (1) | Independent native flow proof; all typed transport forms |
+| PAR-AUTH-01.b.1 | Exact use-site type and local ordinal enforcement | `NativeTypedAuthorityChecksExactUseSitesTypesAndLocalOrdinals` (1) | Native verifier; audit owned guest runtime |
+| PAR-AUTH-01.c.1 | Loan lineage and attenuation through owner chain | `NativeTypedLoansPreserveOwnerLineageAndAttenuation` (1) | Kernel evidence; authority lifecycle |
+| PAR-AUTH-01.d.1 | CALL/RETURN preserves borrowed identity and rejects child escape | `NativeTypedInternedCallsPreserveLoanIdentityAndRejectChildEscape` (1) | Native typed execution fixture; paired coverage all signatures |
+| PAR-TIME-01.c.1 | Causal owner rejects history and rolls back projection | `NativeMediumCausalOwnerProjectsResolvedEventsAndRollsBackRejectedHistory` (1) | Native projection fixture; full runtime semantics |
+| PAR-CAUSAL-01.d.1 | Validated seed shared across each causal edge slot | `NativeMediumProjectionBorrowsValidatedSeedAcrossEveryEdgeSlot` (1) | Native projection; pair full event histories |
+| PAR-CAUSAL-03.c.1 | Composite cardinality fusion exact finite/full-domain union | `NativeCausalCompositeCardinalityFusionPreservesExactFiniteAndFullDomainUnions` (1) | Native oracle; counterpart correspondence |
+| PAR-CAUSAL-03.c.2 | Dominance pruning only for proved lattice coverage | `NativeCausalCompositeDominancePrunesOnlyProvenCoveredLattices` (1) | Native oracle; paired symbolic proof |
+| PAR-CAUSAL-03.c.3 | Active coalescing before sealing with immutable historic roots | `NativeCausalActiveCoalescesBeforeSealingAndPreservesHistoricalRoots` (1) | Managed counter oracle; runtime integration audit |
+| PAR-CAUSAL-03.a.1 | Persistent prefix proof across carries | `NativeCausalHierarchyProvesPersistentPrefixesAcrossCarries` (1) | Native exact fixture; shared contract |
+| PAR-CAUSAL-03.h.1 | Prepared sparse intersection reusable across placements | `NativeCausalTopologyPreparedMeetReusesSparseIntersectionsAcrossPlacements` (1) | Native primitive; cache lifetime and managed API |
+| PAR-CAUSAL-03.h.2 | Adaptive meet promotes once per normalized key | `NativeCausalTopologyAdaptiveMeetPromotesOncePerNormalizedKey` (1) | Native primitive; exact managed policy correspondence |
+| PAR-CAUSAL-03.g.1 | Relative DAG branch interning across historical placements | `NativeCausalTopologyDagInternsRelativeBranchesAcrossHistoricalPlacements` (1) | Native primitive; no sharing of local values |
+| PAR-TJIT-01.f.1 | Affine certificate rejects stale tail and overflow | `NativeCertifiedAffineExtentRejectsStaleTailAndOverflow` (1) | Native evidence; pair certificate validation |
+| PAR-TJIT-01.f.2 | Periodic extent proves phase transitions without rows | `NativeCertifiedPeriodicExtentProvesPhaseTransitionsWithoutRows` (1) | Native evidence; pair periodic certification |
+| PAR-TJIT-02.c.1 | Affine regional projection at every cut; bad suffix denial | `NativeAffineRegionalProjectionPreservesEveryCutAndRejectsBadSuffix` (1) | Native projection; paired entry audit |
+| PAR-TJIT-02.c.2 | Periodic regional projection matches scalar at each cut | `NativePeriodicRegionalProjectionMatchesScalarAtEveryCut` (1) | Native projection; paired entry audit |
+| PAR-SECRET-01.c.1 | Protected projection with guarded predecessors and bounded scratch | `ProtectedNativeProjectionUsesGuardedPredecessorsAndFixedWorkspaces` (1) | Native primitive; confidential end-to-end admission |
+| PAR-STORAGE-01.b.1 | Directory descends levels and rotates without resident pointers | `NativeJournalDirectoryDescendsLevelsAndRotatesWithoutResidentPointers` (1) | Native storage primitive; durable recovery |
+| PAR-VERIFY-01.a.1 | Finite GCD program comparison at runtime entry | `FiniteGcdProgramComparison` (1) | Fixture evidence; extend finite application suite after parity |
+| PAR-VERIFY-01.a.2 | Finite paged program comparison | `FinitePagedProgramComparison` (1) | Fixture evidence; extend admitted profiles |
+
 ## Historical family-level inventory
 
 The table below is the original coarse inventory, retained for source-path context and provenance. Its old CI-pending statements and early profile descriptions are historical. The atomic ledger above is authoritative for current tracked status; all parent requirements remain open until all required descendants and final gate evidence close.
