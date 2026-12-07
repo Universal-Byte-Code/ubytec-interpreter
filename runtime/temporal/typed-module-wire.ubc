@@ -508,7 +508,8 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
 
     // The PMF AST uses a compact JSON object. These helpers validate
     // structure and decoded ordinal property ordering without materializing
-    // a tree. Canonical string escaping and confidentiality are separate.
+    // a tree. Default encoder escaping, volatile metadata and the clear
+    // modifier guard are checked during the same bounded traversal.
     func TemporalTypedJsonHex(t_uint64 byteValue) -> t_uint64
     {
         if @byteValue >= 48 && @byteValue <= 57;
@@ -517,10 +518,13 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         if @byteValue >= 65 && @byteValue <= 70;
             return @byteValue - 55;
         end;
-        if @byteValue >= 97 && @byteValue <= 102;
-            return @byteValue - 87;
-        end;
         return 16;
+    }
+
+    // Default Utf8JsonWriter/JavaScriptEncoder ASCII allowlist.
+    func TemporalTypedJsonLiteralAscii(t_uint64 c) -> t_uint64
+    {
+        return @c >= 32 && @c < 127 && @c != 34 && @c != 38 && @c != 39 && @c != 43 && @c != 60 && @c != 62 && @c != 92 && @c != 96;
     }
 
     // One decoded UTF-16 unit, next offset in upper bits. Canonical PMF
@@ -537,7 +541,7 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         c = TemporalAuthorityReadByte(@bytes, @cursor);
         ++cursor;
         if @c != 92;
-            if @c < 32 || @c >= 127 || @c == 34;
+            if !TemporalTypedJsonLiteralAscii(@c);
                 return 0;
             end;
             return @cursor * 65536 + @c;
@@ -559,9 +563,12 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
                 value = @value * 16 + @digit;
                 ++i;
             end;
+            if TemporalTypedJsonLiteralAscii(@value) || @value == 8 || @value == 9 || @value == 10 || @value == 12 || @value == 13 || @value == 92;
+                return 0;
+            end;
             return (@cursor + 4) * 65536 + @value;
         end;
-        if @c == 34 || @c == 47 || @c == 92;
+        if @c == 92;
             return @cursor * 65536 + @c;
         end;
         if @c == 98;
@@ -707,12 +714,222 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         return @cursor;
     }
 
-    func TemporalTypedJsonValueEnd(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 depth) -> t_uint64
+    // Property names are already canonical: these ASCII names have one
+    // exact encoding. 1 Metadata, 2 guid, 3 modifiers.
+    func TemporalTypedJsonPropertyKind(t_uint64 bytes,t_uint64 start,t_uint64 size) -> t_uint64
+    {
+        if @size == 8 && TemporalTypedWireU64(@bytes, @start) == 0x617461646174654D;
+            return 1;
+        end;
+        if @size == 4 && TemporalReadU32(@bytes, @start) == 0x64697567;
+            return 2;
+        end;
+        if @size == 9 && TemporalAuthorityReadByte(@bytes, @start + 8) == 115;
+            t_uint64 key = TemporalTypedWireU64(@bytes, @start);
+            if @key == 0x7265696669646F4D || @key == 0x7265696669646F6D;
+                return 3;
+            end;
+        end;
+        return 0;
+    }
+
+    // Return 0 for an unknown enum member, 1 for a known clear member,
+    // 3 for Secret. Exact ASCII case-insensitive matching, no hash aliases.
+    func TemporalTypedJsonModifierName(t_uint64 first,t_uint64 second,t_uint64 size) -> t_uint64
+    {
+        if @size == 4 && @first == 0x656E6F6E && @second == 0x0;
+            return 1;
+        end;
+        if @size == 8 && @first == 0x656C62616C6C756E && @second == 0x0;
+            return 1;
+        end;
+        if @size == 7 && @first == 0x79617272617369 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 13 && @first == 0x656C62616C6C756E && @second == 0x7961727261;
+            return 1;
+        end;
+        if @size == 13 && @first == 0x656C62616C6C756E && @second == 0x736D657469;
+            return 1;
+        end;
+        if @size == 6 && @first == 0x63696C627570 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 7 && @first == 0x65746176697270 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 9 && @first == 0x65746365746F7270 && @second == 0x64;
+            return 1;
+        end;
+        if @size == 8 && @first == 0x6C616E7265746E69 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 6 && @first == 0x746572636573 && @second == 0x0;
+            return 3;
+        end;
+        if @size == 5 && @first == 0x74736E6F63 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 8 && @first == 0x796C6E6F64616572 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 8 && @first == 0x7463617274736261 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 7 && @first == 0x6C617574726976 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 8 && @first == 0x656469727265766F && @second == 0x0;
+            return 1;
+        end;
+        if @size == 6 && @first == 0x64656C616573 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 5 && @first == 0x6C61636F6C && @second == 0x0;
+            return 1;
+        end;
+        if @size == 6 && @first == 0x6C61626F6C67 && @second == 0x0;
+            return 1;
+        end;
+        if @size == 8 && @first == 0x6465767265736572 && @second == 0x0;
+            return 1;
+        end;
+        return 0;
+    }
+
+    // Int32 flags, including a signed representation. Invalid or
+    // out-of-range numbers are ignored by managed TryGetInt32/TryParse.
+    // The string variant decodes canonical UTF-16 escapes and trims.
+    func TemporalTypedJsonSecretNumber(t_uint64 bytes,t_uint64 start,t_uint64 endOffset,t_uint64 quoted) -> t_uint64
+    {
+        local
+        {
+            t_uint64 unit 0 t_uint64 c 0 t_uint64 magnitude 0 t_uint64 negative 0
+            t_uint64 digits 0 t_uint64 sign 0 t_uint64 trailing 0 t_uint64 limit 2147483647
+        }
+        while @start < @endOffset;
+            if @quoted != 0;
+                unit = TemporalTypedJsonUnit(@bytes, @endOffset, @start);
+                if @unit == 0;
+                    return 0;
+                end;
+                c = @unit & 65535;
+                start = @unit >>> 16;
+            else;
+                c = TemporalAuthorityReadByte(@bytes, @start);
+                ++start;
+            end;
+            if @quoted != 0 && TemporalTypedModuleWhitespace(@c);
+                if @digits != 0 || @sign != 0;
+                    trailing = 1;
+                end;
+            else;
+                if @trailing != 0;
+                    return 0;
+                end;
+                if @digits == 0 && @sign == 0 && (@c == 45 || (@quoted != 0 && @c == 43));
+                    sign = 1;
+                    if @c == 45;
+                        negative = 1;
+                        limit = 2147483648;
+                    end;
+                else;
+                    if @c < 48 || @c > 57;
+                        return 0;
+                    end;
+                    if @magnitude > (@limit - (@c - 48)) / 10;
+                        return 0;
+                    end;
+                    magnitude = @magnitude * 10 + @c - 48;
+                    digits = 1;
+                end;
+            end;
+        end;
+        if @digits == 0;
+            return 0;
+        end;
+        if @negative != 0;
+            magnitude = 4294967296 - @magnitude;
+        end;
+        return (@magnitude & 256) != 0;
+    }
+
+    // Match comma-separated enum members with Unicode whitespace around
+    // each token. A malformed list is not a successful Enum.TryParse.
+    func TemporalTypedJsonSecretNames(t_uint64 bytes,t_uint64 start,t_uint64 endOffset) -> t_uint64
+    {
+        local
+        {
+            t_uint64 unit 0 t_uint64 c 0 t_uint64 first 0 t_uint64 second 0
+            t_uint64 size 0 t_uint64 trailing 0 t_uint64 member 0 t_uint64 secret 0
+        }
+        while @start < @endOffset;
+            unit = TemporalTypedJsonUnit(@bytes, @endOffset, @start);
+            if @unit == 0;
+                return 0;
+            end;
+            start = @unit >>> 16;
+            c = @unit & 65535;
+            if @c == 44;
+                member = TemporalTypedJsonModifierName(@first, @second, @size);
+                if @member == 0;
+                    return 0;
+                end;
+                secret = @secret | (@member & 2);
+                first = 0;
+                second = 0;
+                size = 0;
+                trailing = 0;
+            else;
+                if TemporalTypedModuleWhitespace(@c);
+                    if @size != 0;
+                        trailing = 1;
+                    end;
+                else;
+                    if @trailing != 0 || @size >= 16;
+                        return 0;
+                    end;
+                    if @c >= 65 && @c <= 90;
+                        c = @c + 32;
+                    end;
+                    if @c < 97 || @c > 122;
+                        return 0;
+                    end;
+                    if @size < 8;
+                        first = @first | (@c << (@size * 8));
+                    else;
+                        second = @second | (@c << ((@size - 8) * 8));
+                    end;
+                    ++size;
+                end;
+            end;
+        end;
+        member = TemporalTypedJsonModifierName(@first, @second, @size);
+        if @member == 0;
+            return 0;
+        end;
+        return (@secret | (@member & 2)) != 0;
+    }
+
+    func TemporalTypedJsonSecretValue(t_uint64 bytes,t_uint64 start,t_uint64 endOffset) -> t_uint64
+    {
+        t_uint64 c = TemporalAuthorityReadByte(@bytes, @start);
+        if @c == 34;
+            return TemporalTypedJsonSecretNumber(@bytes, @start + 1, @endOffset - 1, 1) || TemporalTypedJsonSecretNames(@bytes, @start + 1, @endOffset - 1);
+        end;
+        if @c == 45 || (@c >= 48 && @c <= 57);
+            return TemporalTypedJsonSecretNumber(@bytes, @start, @endOffset, 0);
+        end;
+        return 0;
+    }
+
+    func TemporalTypedJsonValueEnd(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 depth,t_uint64 metadata) -> t_uint64
     {
         local
         {
             t_uint64 c 0 t_uint64 close 0 t_uint64 keyStart 0 t_uint64 keyEnd 0
             t_uint64 priorStart 0 t_uint64 priorEnd 0
+            t_uint64 property 0 t_uint64 valueStart 0
         }
         if @cursor >= @length;
             return 0;
@@ -755,10 +972,18 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
                 end;
                 priorStart = @keyStart;
                 priorEnd = @keyEnd - 1;
+                property = TemporalTypedJsonPropertyKind(@bytes, @keyStart, @keyEnd - @keyStart - 1);
+                if @metadata != 0 && @property == 2;
+                    return 0;
+                end;
                 cursor = @keyEnd + 1;
             end;
-            cursor = TemporalTypedJsonValueEnd(@bytes, @length, @cursor, @depth + 1);
+            valueStart = @cursor;
+            cursor = TemporalTypedJsonValueEnd(@bytes, @length, @cursor, @depth + 1, @property == 1);
             if @cursor == 0 || @cursor >= @length;
+                return 0;
+            end;
+            if @property == 3 && TemporalTypedJsonSecretValue(@bytes, @valueStart, @cursor);
                 return 0;
             end;
             c = TemporalAuthorityReadByte(@bytes, @cursor);
@@ -778,7 +1003,7 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         if @bytes == 0 || @length < 2 || @length > 67_108_864 || TemporalAuthorityReadByte(@bytes, 0) != 123;
             return 0;
         end;
-        return TemporalTypedJsonValueEnd(@bytes, @length, 0, 0) == @length;
+        return TemporalTypedJsonValueEnd(@bytes, @length, 0, 0, 0) == @length;
     }
 
     // Structural framing for the canonical two-section unowned module

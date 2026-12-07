@@ -345,6 +345,20 @@ public sealed partial class PortableSelfHostedTemporalTests
         Check("{}", true);
         Check("""{"a":[true,false,null,-12,1.25,1e+2],"b":{"c":"hello"}}""", true);
         Check("""{"\uD83D\uDE00":0,"\uE000":1}""", true);
+        Check(System.Text.Json.JsonSerializer.Serialize(new { a = new string(Enumerable.Range(0, 128).Select(x => (char)x).ToArray()) }), true);
+        Check("""{"Metadata":{"other":1},"guid":0,"modifiers":"Public, ReadOnly"}""", true);
+        Check("""{"Modifiers":"Secret, Unknown"}""", true);
+        Check("""{"Modifiers":2147483648}""", true);
+        Check("""{"Modifiers":256.0}""", true);
+        foreach (string secret in new[] { """{"Modifiers":256}""", """{"modifiers":-1}""",
+            """{"Modifiers":"sEcReT"}""", """{"Modifiers":"Public, Secret, Const"}""",
+            """{"Modifiers":"256"}""", """{"Modifiers":"\u002B256"}""",
+            """{"a":[{"modifiers":"\u00A0Secret\u00A0"}]}""" })
+            Check(secret, false);
+        foreach (string noncanonical in new[] { """{"Metadata":{"guid":"x"}}""",
+            """{"a":"\u0041"}""", """{"a":"\u00e9"}""", """{"a":"\u000A"}""",
+            """{"a":"\""}""", """{"a":"\/"}""", """{"a":"+"}""", """{"a":"<"}""" })
+            Check(noncanonical, false);
         foreach (string invalid in new[] { "[]", "{", "{} ", "{ }", """{"b":0,"a":1}""",
             """{"a":0,"a":1}""", """{"a":01}""", """{"a":1.}""", """{"a":1e}""",
             """{"a":[1,]}""", """{"a":1,}""", """{"a":tru}""",

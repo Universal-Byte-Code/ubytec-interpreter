@@ -88,3 +88,7 @@ The conventional module linker has no external trusted aggregate catalogue in .N
 ## PAR-LINK-01 PMF JSON structural increment
 
 The conventional UBCM locator now validates compact object-root JSON, balanced objects/arrays, bounded nesting, strict number and literal grammar, string escape/surrogate validity and strict decoded UTF-16 ordinal property order (including duplicates). It scans directly from immutable bytes without materializing the AST. Differential envelope tests exercise canonical objects and malformed/truncated/nonordinal JSON. Exact System.Text.Json escaping rules, volatile Metadata.guid rejection and ConfidentialityGuard-equivalent AST checks remain outstanding; the locator is still a structural view, not an admission receipt. CI pending.
+
+## PAR-LINK-01 canonical AST and clear modifier guard
+
+The conventional envelope now checks default Utf8JsonWriter ASCII/Unicode escaping, uppercase hexadecimal, short control escapes, decoded ordinal property ordering, direct Metadata.guid exclusion and numeric/string secret modifiers (signed Int32 and comma-separated recognized enum names). Differential tests compare all ASCII characters serialized by the managed default writer, noncanonical escapes, volatile metadata, numeric/enum confidentiality and valid unknown modifier text. Exact edge behavior of Unicode ordinal-ignore-case and numeric Enum.TryParse remains subject to differential validation. The native locator is still a structural/clear-AST gate, not a flow or execution receipt. CI pending.
