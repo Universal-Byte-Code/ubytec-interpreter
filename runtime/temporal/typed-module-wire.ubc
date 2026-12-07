@@ -176,6 +176,149 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         return @cursor + @size;
     }
 
+
+    // Mark references in a private bitset after the type rows, while
+    // accounting for recursive descriptor depth. Zero is rejection;
+    // a one-based remaining budget can represent exact exhaustion.
+    func TemporalTypedModuleChargeType(t_uint64 types,t_uint64 used,t_uint64 index,t_uint64 remaining) -> t_uint64
+    {
+        if @index >= TemporalCellGet(@types, 3);
+            return 0;
+        end;
+        t_uint64 depth = TemporalCellGet(TemporalTypedTypeRow(@types, @index), 3);
+        if @depth >= @remaining;
+            return 0;
+        end;
+        t_uint64 word = @index / 64;
+        t_uint64 bit = 1 << (@index % 64);
+        t_uint64 previous = TemporalCellGet(@used, @word);
+        call TemporalCellSet(@used, @word, @previous + @bit - (@previous & @bit));
+        return @remaining - @depth;
+    }
+
+    // Repeat the independent managed raw evidence accounting for the
+    // conventional scalar/designation subset. No semantic allocations.
+    // Requires ceil(typeCount/64) extra cells after the type directory.
+    func TemporalTypedModuleEvidence(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 count,t_uint64 contracts,t_uint64 importCount,t_uint64 exportCount) -> t_uint64
+    {
+        local
+        {
+            t_uint64 cells 1000001 t_uint64 edges 1000000 t_uint64 typeCount 0 t_uint64 baseIndex 0
+            t_uint64 words 0 t_uint64 used 0 t_uint64 i 0 t_uint64 fn 0 t_uint64 row 0
+            t_uint64 cursor 0 t_uint64 pc 0 t_uint64 codeCount 0 t_uint64 bindings 0 t_uint64 arguments 0
+            t_uint64 charge 0 t_uint64 op 0 t_uint64 lexical 0 t_uint64 index 0
+        }
+        typeCount = TemporalCellGet(@types, 3);
+        baseIndex = 5 + @typeCount * 4;
+        words = (@typeCount + 63) / 64;
+        if @baseIndex > @typeExtent || @words > @typeExtent - @baseIndex;
+            return 0;
+        end;
+        used = TemporalCellAddress(@types, @baseIndex);
+        while @i < @words;
+            call TemporalCellSet(@used, @i, 0);
+            ++i;
+        end;
+        i = 0;
+        while @i < @typeCount;
+            charge = TemporalCellGet(TemporalTypedTypeRow(@types, @i), 3) + 1;
+            if @charge >= @cells;
+                return 0;
+            end;
+            cells = @cells - @charge;
+            ++i;
+        end;
+        while @fn < @count;
+            row = TemporalTypedFunctionRow(@functions, @fn);
+            bindings = TemporalCellGet(@row, 1);
+            arguments = TemporalCellGet(@row, 0);
+            codeCount = TemporalCellGet(@row, 4);
+            charge = @bindings + 1;
+            if @charge >= @cells;
+                return 0;
+            end;
+            cells = TemporalTypedModuleChargeType(@types, @used, TemporalCellGet(@row, 2), @cells - @charge);
+            if @cells == 0;
+                return 0;
+            end;
+            i = 0;
+            while @i < @bindings;
+                index = TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + @i * 4);
+                cells = TemporalTypedModuleChargeType(@types, @used, @index, @cells);
+                if @cells == 0;
+                    return 0;
+                end;
+                ++i;
+            end;
+            pc = 0;
+            cursor = TemporalCellGet(@row, 5);
+            while @pc < @codeCount;
+                op = TemporalTypedIdentity(@bytes, @length, @cursor, 20);
+                if @op == 17;
+                    cells = TemporalTypedModuleChargeType(@types, @used, TemporalReadU32(@bytes, @cursor + 1), @cells);
+                    if @cells == 0;
+                        return 0;
+                    end;
+                end;
+                if @op == 2;
+                    charge = TemporalReadU32(@bytes, @cursor + 1);
+                    if @charge != 4294967295;
+                        if @charge >= @cells;
+                            return 0;
+                        end;
+                        cells = @cells - @charge;
+                    end;
+                end;
+                if @op == 11;
+                    charge = TemporalReadU32(@bytes, @cursor + 5) + 1;
+                    if @charge > @edges;
+                        return 0;
+                    end;
+                    edges = @edges - @charge;
+                end;
+                cursor = TemporalTypedInstructionEnd(@bytes, @length, @cursor, @types, @bindings, @arguments, @codeCount, @pc);
+                if @cursor == 0;
+                    return 0;
+                end;
+                ++pc;
+            end;
+            lexical = TemporalCellGet(@row, 6) + @bindings * 4;
+            lexical = @lexical + 4 + TemporalReadU32(@bytes, @lexical) * 4;
+            pc = 0;
+            while @pc < @codeCount;
+                charge = TemporalAuthorityReadByte(@bytes, @lexical);
+                if @charge + 1 >= @cells;
+                    return 0;
+                end;
+                cells = @cells - @charge - 1;
+                lexical = @lexical + 1 + @charge * 4;
+                ++pc;
+            end;
+            ++fn;
+        end;
+        i = 0;
+        while @i < @importCount;
+            row = TemporalTypedModuleImportRow(@contracts, @i);
+            charge = TemporalCellGet(TemporalTypedFunctionRow(@functions, TemporalCellGet(@row, 0)), 0) + 1 + TemporalReadU32(@bytes, TemporalCellGet(@row, 6));
+            if @charge >= @cells;
+                return 0;
+            end;
+            cells = @cells - @charge;
+            ++i;
+        end;
+        if @exportCount >= @cells;
+            return 0;
+        end;
+        i = 0;
+        while @i < @typeCount;
+            if (TemporalCellGet(@used, @i / 64) & (1 << (@i % 64))) == 0;
+                return 0;
+            end;
+            ++i;
+        end;
+        return 1;
+    }
+
     func TemporalTypedReadModuleContracts(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 contracts,t_uint64 contractExtent,t_uint64 trustedBinding,t_uint64 bindingSize) -> t_uint64
     {
         local
@@ -196,7 +339,8 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         end;
         call TemporalCellSet(@functions, 0, 0);
         // Profile 3 is conventional unowned v20 (entry or library).
-        // Function parsing uses existing restricted domain invocation ABI.
+        // Function profile 3 reads recursive scalar/designation signatures
+        // independently of the current native dispatch ABI.
         if !TemporalTypedReadPrefixCore(@bytes, @length, @types, @typeExtent, 3);
             return 0;
         end;
@@ -207,7 +351,7 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         cursor = TemporalCellGet(@types, 4);
         while @i < @count;
             row = TemporalTypedFunctionRow(@functions, @i);
-            cursor = TemporalTypedReadFunctionCore(@bytes, @length, @cursor, @types, @i, @row, @budget, 2);
+            cursor = TemporalTypedReadFunctionCore(@bytes, @length, @cursor, @types, @i, @row, @budget, 3);
             if @cursor == 0;
                 return 0;
             end;
@@ -347,6 +491,9 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
                 return 0;
             end;
             ++i;
+        end;
+        if !TemporalTypedModuleEvidence(@bytes, @length, @types, @typeExtent, @functions, @count, @contracts, @importCount, @exportCount);
+            return 0;
         end;
         call TemporalCellSet(@functions, 1, 100000 - @budget);
         call TemporalCellSet(@functions, 2, @cursor);

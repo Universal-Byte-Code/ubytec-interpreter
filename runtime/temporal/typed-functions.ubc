@@ -242,7 +242,7 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
             t_uint64 count 0 t_uint64 prior 0 t_uint64 depth 0 t_uint64 j 0
             t_uint64 bindingOffset 0 t_uint64 codeOffset 0 t_uint64 lexicalOffset 0
         }
-        if @cursor > @length || @length - @cursor < 12 || @profile > 2;
+        if @cursor > @length || @length - @cursor < 12 || @profile > 3;
             return 0;
         end;
         arguments = TemporalReadU32(@bytes, @cursor);
@@ -252,8 +252,8 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
         if @bindings > 4096 || @arguments > @bindings || @resultIndex >= TemporalCellGet(@directory, 3);
             return 0;
         end;
-        // Match the exact invocation contract of the native dispatcher.
-        // Common-domain and nested contextual values remain local types.
+        // Profile 2 matches the current native dispatcher; profile 3 is
+        // conventional module structural projection, not invocation admission.
         typeRow = TemporalTypedTypeRow(@directory, @resultIndex);
         if @profile == 2 && !TemporalTypedMediumInvocationType(@typeRow, 1);
             return 0;
@@ -302,7 +302,7 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
         while @i < @codeCount;
             if @profile != 2;
                 typeIndex = TemporalTypedIdentity(@bytes, @length, @cursor, TemporalCellGet(@directory, 0));
-                if @typeIndex >= 515 && @typeIndex <= 523;
+                if (@profile == 3 && @typeIndex >= 512) || (@profile != 3 && @typeIndex >= 515 && @typeIndex <= 523);
                     return 0;
                 end;
             end;

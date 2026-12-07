@@ -32,7 +32,11 @@ public sealed partial class PortableSelfHostedTemporalTests
             Exports = [new("\uE000", 0), new("😀", 0), new("bibliothèque α", 0),
                 new(new string('x', 1024), 0)]
         };
-        foreach (var plan in new[] { consumer, provider, unicodeProvider })
+        var nestedProvider = provider with
+        {
+            Functions = [new([I(2)], 1, I(2), [new(Op.Trap)])]
+        };
+        foreach (var plan in new[] { consumer, provider, unicodeProvider, nestedProvider })
         {
             byte[] bytes = PortableTypedBinary.EncodePayload(plan);
             var decoded = PortableTypedBinary.DecodePayload(bytes);

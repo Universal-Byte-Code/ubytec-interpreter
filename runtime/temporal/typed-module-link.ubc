@@ -258,6 +258,33 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         end;
         while @m < @count;
             caller = TemporalTypedModuleLinkRow(@modules, @m);
+            // The legacy proof algebra encodes contextual types only.
+            // Reading richer signatures is not permission to prove or run them.
+            t_uint64 types = TemporalCellGet(@caller, 4);
+            i = 0;
+            while @i < TemporalCellGet(@types, 3);
+                row = TemporalTypedTypeRow(@types, @i);
+                if TemporalCellGet(@row, 1) != TemporalCellGet(@row, 3) + 6;
+                    return 0;
+                end;
+                ++i;
+            end;
+            functions = TemporalCellGet(@caller, 6);
+            fn = 0;
+            while @fn < TemporalCellGet(@functions, 0);
+                row = TemporalTypedFunctionRow(@functions, @fn);
+                if !TemporalTypedMediumInvocationType(TemporalTypedTypeRow(@types, TemporalCellGet(@row, 2)), 1);
+                    return 0;
+                end;
+                i = 0;
+                while @i < TemporalCellGet(@row, 0);
+                    if !TemporalTypedMediumInvocationType(TemporalTypedTypeRow(@types, TemporalReadU32(TemporalCellGet(@caller, 2), TemporalCellGet(@row, 3) + @i * 4)), 0);
+                        return 0;
+                    end;
+                    ++i;
+                end;
+                ++fn;
+            end;
             proofRow = TemporalTypedModuleProofRow(@proofs, @m);
             sites = TemporalCellGet(@proofRow, 0);
             effects = TemporalCellGet(@proofRow, 2);
