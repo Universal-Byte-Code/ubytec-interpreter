@@ -861,7 +861,7 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         local
         {
             t_uint64 unit 0 t_uint64 c 0 t_uint64 first 0 t_uint64 second 0
-            t_uint64 size 0 t_uint64 trailing 0 t_uint64 member 0 t_uint64 secret 0
+            t_uint64 size 0 t_uint64 trailing 0 t_uint64 member 0 t_uint64 secretMask 0
         }
         while @start < @endOffset;
             unit = TemporalTypedJsonUnit(@bytes, @endOffset, @start);
@@ -875,7 +875,7 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
                 if @member == 0;
                     return 0;
                 end;
-                secret = @secret | (@member & 2);
+                secretMask = @secretMask | (@member & 2);
                 first = 0;
                 second = 0;
                 size = 0;
@@ -908,7 +908,7 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         if @member == 0;
             return 0;
         end;
-        return (@secret | (@member & 2)) != 0;
+        return (@secretMask | (@member & 2)) != 0;
     }
 
     func TemporalTypedJsonSecretValue(t_uint64 bytes,t_uint64 start,t_uint64 endOffset) -> t_uint64
