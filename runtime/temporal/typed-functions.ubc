@@ -300,9 +300,9 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
         codeOffset = @cursor;
         i = 0;
         while @i < @codeCount;
-            if @profile != 2;
+            if @profile < 2;
                 typeIndex = TemporalTypedIdentity(@bytes, @length, @cursor, TemporalCellGet(@directory, 0));
-                if (@profile == 3 && @typeIndex >= 512) || (@profile != 3 && @typeIndex >= 515 && @typeIndex <= 523);
+                if @typeIndex >= 515 && @typeIndex <= 523;
                     return 0;
                 end;
             end;
