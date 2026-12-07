@@ -812,6 +812,62 @@ module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
         return 1;
     }
 
+    // Private diagnostic projection of a successful type/lexical proof.
+    // The structural directories and optional intern pool must already
+    // belong to the same immutable input. Work and output are disjoint
+    // trusted buffers. This is NOT provenance, authority or admission.
+    // Five cells: maximum reachable evaluation height (excluding header),
+    // maximum reachable non-root lexical depth, maximum lexical depth over
+    // all structurally verified PCs, declared bindings, reachable PCs.
+    // Zero-height and root-only functions are valid. No output is published
+    // on proof failure. These bounds describe instruction boundaries,
+    // not temporary implementation storage, recursion or live individuals.
+    func TemporalTypedFlowGeometry(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 fn,t_uint64 work,t_uint64 extent,t_uint64 pool,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if @output == 0 || @outputExtent < 5 || @work == 0 || @functions == 0 || @sites == 0 || @types == 0 || @bytes == 0;
+            return 0;
+        end;
+        if @fn >= TemporalCellGet(@functions, 0) || TemporalCellGet(@functions, 0) != TemporalCellGet(@sites, 0);
+            return 0;
+        end;
+        if !TemporalTypedFlowFunctionCore(@bytes, @length, @types, @functions, @sites, @fn, @work, @extent, @pool);
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedFunctionRow(@functions, @fn);
+        t_uint64 count = TemporalCellGet(@row, 4);
+        t_uint64 lexical = TemporalCellAddress(@work, @count * 66 + 65);
+        t_uint64 pc = 0;
+        t_uint64 height = 0;
+        t_uint64 depth = 0;
+        t_uint64 maxHeight = 0;
+        t_uint64 maxReachableDepth = 0;
+        t_uint64 maxDepth = 0;
+        t_uint64 reachable = 0;
+        while @pc < @count;
+            depth = TemporalAuthorityReadByte(@bytes, TemporalCellGet(TemporalTypedLexicalRow(@lexical, @pc), 0));
+            height = TemporalCellGet(TemporalTypedFlowRow(@work, @pc), 0);
+            if @depth > @maxDepth;
+                maxDepth = @depth;
+            end;
+            if @height != 0;
+                ++reachable;
+                if @height - 1 > @maxHeight;
+                    maxHeight = @height - 1;
+                end;
+                if @depth > @maxReachableDepth;
+                    maxReachableDepth = @depth;
+                end;
+            end;
+            ++pc;
+        end;
+        call TemporalCellSet(@output, 0, @maxHeight);
+        call TemporalCellSet(@output, 1, @maxReachableDepth);
+        call TemporalCellSet(@output, 2, @maxDepth);
+        call TemporalCellSet(@output, 3, TemporalCellGet(@row, 1));
+        call TemporalCellSet(@output, 4, @reachable);
+        return 1;
+    }
+
     func TemporalTypedVerifyFlow(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 work,t_uint64 extent) -> t_uint64
     {
         t_uint64 fn = 0;

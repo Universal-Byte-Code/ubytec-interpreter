@@ -1,7 +1,7 @@
 # Current engineering state
 
 Snapshot: 2026-12-07, parent revision
-[165b989](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/165b989124cd900f2b6b955f4c5d34f950df7b6a).
+[cc1d729](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/cc1d72915ff2cb1c3d631704c9d0bc524472a208).
 This file records checkpoints, not current live CI or a completion percentage.
 Re-read exact branch, PR and test evidence before continuing.
 
@@ -38,12 +38,20 @@ Re-read exact branch, PR and test evidence before continuing.
   for job IDs, measured memory, scope and caveats. Full integration remains open.
   Worker fetch authorization still excludes the integration branch.
 
+- Native type-flow geometry now projects reachable operand height,
+  reachable and structural non-root lexical depth, binding count and
+  reachable instruction count from a successful existing proof.
+  Six managed/native differential cases passed (including unreachable code,
+  protected blocks, branching, loops and the 64-cell limit). Uncached worker
+  job 1b08e571fb504dd299d27dd418cedc08 passed 3,746 tests and exact TRX
+  conformance in 199.496 s (peak 1,090,789,376 B). This is type/lexical
+  evidence, not admission, provenance or a certificate of dynamic resources.
+
 ## Next checkpoint
 
-Begin certified activation geometry (ROADMAP item 2): extract per-function
-evaluation height and lexical depth from successful static verification,
-without altering runtime layout or resource semantics. Verify independent
-bounds and measure the potential storage reduction before introducing a
-variable-sized activation layout. Keep complete parity and existing
-resource/failure contracts intact. No alternate cell size or activation
-layout has been introduced yet.
+Implement and validate capacity-parameterized physical frame/scope
+addressing with checked extents and exact legacy-layout equivalence.
+Then bind immutable geometry to successful full admission and use it in
+a variable-sized activation arena, preserving call/return, dynamic
+scope identity, retirement, quotas and resource failure semantics.
+No runtime layout or virtual cell size has changed yet.
