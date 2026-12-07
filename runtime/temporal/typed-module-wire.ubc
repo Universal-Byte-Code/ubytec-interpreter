@@ -805,7 +805,7 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         local
         {
             t_uint64 unit 0 t_uint64 c 0 t_uint64 magnitude 0 t_uint64 negative 0
-            t_uint64 digits 0 t_uint64 sign 0 t_uint64 trailing 0 t_uint64 limit 2147483647
+            t_uint64 digits 0 t_uint64 signSeen 0 t_uint64 trailing 0 t_uint64 limit 2147483647
         }
         while @start < @endOffset;
             if @quoted != 0;
@@ -820,15 +820,15 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
                 ++start;
             end;
             if @quoted != 0 && TemporalTypedModuleWhitespace(@c);
-                if @digits != 0 || @sign != 0;
+                if @digits != 0 || @signSeen != 0;
                     trailing = 1;
                 end;
             else;
                 if @trailing != 0;
                     return 0;
                 end;
-                if @digits == 0 && @sign == 0 && (@c == 45 || (@quoted != 0 && @c == 43));
-                    sign = 1;
+                if @digits == 0 && @signSeen == 0 && (@c == 45 || (@quoted != 0 && @c == 43));
+                    signSeen = 1;
                     if @c == 45;
                         negative = 1;
                         limit = 2147483648;
