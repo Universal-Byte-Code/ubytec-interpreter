@@ -11,6 +11,93 @@ namespace Ubytec.Tests;
 public sealed partial class PortableSelfHostedTemporalTests
 {
     [Fact]
+    public void NativeTrustedAggregateSubtreeGeometryMatchesManagedPreorder()
+    {
+        var module = Ubytec.Language.AST.SourceCompiler.ParseReferenceDeclarations("""
+            module (name:"subtree",version:"1",author:"Ubytec")
+            {
+                struct Root
+                {
+                    field t_Wrapper Left
+                    field t_Wrapper Right
+                }
+                struct Wrapper
+                {
+                    field t_Inner Value
+                }
+                struct Inner
+                {
+                    field t_int64 Number
+                }
+            }
+            """);
+        var environment = PortableSourceNominalContracts.Bind(module, "origin");
+        var nominal = environment.ByDeclaration[module.Structs[0].ID];
+        var nestedArray = PortableAggregateContract.Bind(
+            StaticStorageLayout.ArrayOf(
+                StaticStorageLayout.ArrayOf(StaticStorageLayout.Scalar(new(PrimitiveType.Int32), 8), 2), 3),
+            new NominalTypeCatalog([]), new Dictionary<Guid, NominalTypeUse>());
+        var runtime = NativeRuntime.Value;
+        ulong Invoke(string name, params ulong[] args) =>
+            runtime.Image.Invoke(runtime.AuthorityEntries[name], args.AsSpan());
+        ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+        void Case(PortableAggregateContract root, int count)
+        {
+            byte[] descriptor = root.EncodeDescriptor();
+            nint input = Marshal.AllocHGlobal(descriptor.Length);
+            nint trusted = Marshal.AllocHGlobal(descriptor.Length);
+            nint output = Marshal.AllocHGlobal(7 * 8);
+            try
+            {
+                Marshal.Copy(descriptor, 0, input, descriptor.Length);
+                Marshal.Copy(descriptor, 0, trusted, descriptor.Length);
+                ulong Get(int index) => unchecked((ulong)Marshal.ReadInt64(output, index * 8));
+                void Reset()
+                {
+                    for (int i = 0; i < 7; i++) Marshal.WriteInt64(output, i * 8, 1234567);
+                }
+                ulong Select(ulong ordinal, ulong size, ulong extent = 6) =>
+                    Invoke("TemporalTypedTrustedAggregateSubtree", Addr(input), size, Addr(trusted),
+                        (ulong)descriptor.Length, ordinal, Addr(output), extent);
+                var rows = new (ulong Ordinal, ulong Count)[count];
+                for (int i = 0; i < count; i++)
+                {
+                    Reset();
+                    var expected = root.SelectSubtree(i);
+                    Assert.Equal(1UL, Select((ulong)i, (ulong)descriptor.Length));
+                    Assert.Equal((ulong)expected.Offset, Get(0));
+                    Assert.Equal((ulong)expected.CellCount, Get(1));
+                    Assert.Equal(expected.Contract!.EncodeDescriptor(),
+                        descriptor.AsSpan(checked((int)Get(2)), checked((int)Get(3))).ToArray());
+                    Assert.Equal((ulong)i, Get(4));
+                    rows[i] = (Get(4), Get(5));
+                    Assert.Equal(1234567UL, Get(6));
+                }
+                for (int i = 0; i < count; i++)
+                    for (int j = 0; j < count; j++)
+                        Assert.Equal(root.SelectSubtree(i).Contains(root.SelectSubtree(j)) ? 1UL : 0UL,
+                            Invoke("TemporalTypedAggregateSubtreeContains", rows[i].Ordinal, rows[i].Count,
+                                rows[j].Ordinal, rows[j].Count));
+                Reset();
+                Assert.Equal(0UL, Select((ulong)count, (ulong)descriptor.Length));
+                Assert.Equal(0UL, Select(0, (ulong)descriptor.Length, 5));
+                Assert.Equal(0UL, Select(0, (ulong)descriptor.Length - 1));
+                Marshal.WriteByte(input, descriptor.Length - 1, (byte)(descriptor[^1] ^ 1));
+                Assert.Equal(0UL, Select(0, (ulong)descriptor.Length));
+                for (int i = 0; i < 7; i++) Assert.Equal(1234567UL, Get(i));
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(input);
+                Marshal.FreeHGlobal(trusted);
+                Marshal.FreeHGlobal(output);
+            }
+        }
+        Case(nominal, 4);
+        Case(nestedArray, 3);
+    }
+
+    [Fact]
     public void NativeModuleSymbolBindingsPreserveLocalIndicesAndExactTypes()
     {
         PortableEntityTypeEntry I(int depth = 0) => new(PrimitiveType.Int64, TypeModifiers.None, depth);

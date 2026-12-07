@@ -1171,6 +1171,222 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         return 0;
     }
 
+    // Geometry of independently trusted canonical aggregate descriptors.
+    // These functions never admit nominal authority, create a type key or
+    // grant a loan. The caller must independently resolve the nominal
+    // contract and member permissions before using this evidence.
+    func TemporalTypedAggregateTextEnd(t_uint64 bytes,t_uint64 size,t_uint64 cursor) -> t_uint64
+    {
+        if @cursor > @size || @size - @cursor < 4;
+            return 0;
+        end;
+        t_uint64 length = TemporalReadU32(@bytes, @cursor);
+        if @length == 0 || @length > 256 || @length > @size - @cursor - 4;
+            return 0;
+        end;
+        return @cursor + 4 + @length;
+    }
+
+    // Nominal header: three length-prefixed UTF-8 identities, UUID,
+    // definition digest and member count. Text semantics come from the
+    // trusted canonical contract, never from an untrusted guest claim.
+    func TemporalTypedAggregateFields(t_uint64 bytes,t_uint64 size,t_uint64 cursor) -> t_uint64
+    {
+        t_uint64 next = @cursor + 4;
+        t_uint64 i = 0;
+        while @i < 3;
+            next = TemporalTypedAggregateTextEnd(@bytes, @size, @next);
+            if @next == 0;
+                return 0;
+            end;
+            ++i;
+        end;
+        if @size - @next < 52;
+            return 0;
+        end;
+        return @next + 48;
+    }
+
+    // Packed private result: end offset (23 bits), leaf count (13 bits),
+    // expanded compound count (18 bits). Arrays are measured once, not
+    // expanded. Depth/extent/leaves bound recursion and all arithmetic.
+    func TemporalTypedAggregateMeasure(t_uint64 bytes,t_uint64 size,t_uint64 cursor,t_uint64 depth) -> t_uint64
+    {
+        if @bytes == 0 || @size > 4194304 || @depth > 32 || @cursor > @size || @size - @cursor < 8;
+            return 0;
+        end;
+        local
+        {
+            t_uint64 tag 0 t_uint64 count 0 t_uint64 next 0 t_uint64 child 0
+            t_uint64 leaves 0 t_uint64 compounds 0 t_uint64 i 0
+        }
+        tag = TemporalReadU32(@bytes, @cursor);
+        if @tag == 0;
+            count = TemporalReadU32(@bytes, @cursor + 4);
+            if @count == 0 || @count > 11;
+                return 0;
+            end;
+            return @cursor + 8 + 8388608;
+        end;
+        if @tag == 1;
+            count = TemporalReadU32(@bytes, @cursor + 4);
+            if @count == 0 || @count > 4096;
+                return 0;
+            end;
+            child = TemporalTypedAggregateMeasure(@bytes, @size, @cursor + 8, @depth + 1);
+            if @child == 0;
+                return 0;
+            end;
+            next = @child & 8388607;
+            leaves = ((@child >>> 23) & 8191) * @count;
+            compounds = 1 + (@child >>> 36) * @count;
+        else;
+            if @tag < 2 || @tag > 5;
+                return 0;
+            end;
+            next = TemporalTypedAggregateFields(@bytes, @size, @cursor);
+            if @next == 0;
+                return 0;
+            end;
+            count = TemporalReadU32(@bytes, @next);
+            next = @next + 4;
+            if @count == 0 || @count > 4096;
+                return 0;
+            end;
+            compounds = 1;
+            while @i < @count;
+                next = TemporalTypedAggregateTextEnd(@bytes, @size, @next);
+                if @next == 0;
+                    return 0;
+                end;
+                child = TemporalTypedAggregateMeasure(@bytes, @size, @next, @depth + 1);
+                if @child == 0;
+                    return 0;
+                end;
+                next = @child & 8388607;
+                leaves = @leaves + ((@child >>> 23) & 8191);
+                compounds = @compounds + (@child >>> 36);
+                if @leaves > 4096 || @compounds > 131073;
+                    return 0;
+                end;
+                ++i;
+            end;
+        end;
+        if @leaves == 0 || @leaves > 4096 || @compounds > 131073;
+            return 0;
+        end;
+        return @next + @leaves * 8388608 + @compounds * 68719476736UL;
+    }
+
+    // Exact match against an independently supplied, admitted canonical
+    // descriptor is mandatory. The geometry result consists of:
+    // leaf offset/count, descriptor offset/length, compound ordinal/count.
+    // Compound ordinal is preorder excluding root, matching managed
+    // SelectSubtree. Unlike flattened storage, it distinguishes wrappers
+    // with identical cell intervals. Output is untouched on rejection.
+    func TemporalTypedTrustedAggregateSubtree(t_uint64 bytes,t_uint64 size,t_uint64 trusted,t_uint64 trustedSize,t_uint64 ordinal,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        if @bytes == 0 || @trusted == 0 || @output == 0 || @extent < 6 || @size == 0 || @size > 4194304 || @size != @trustedSize;
+            return 0;
+        end;
+        local
+        {
+            t_uint64 i 0 t_uint64 cursor 0 t_uint64 remaining 0 t_uint64 leafOffset 0
+            t_uint64 measure 0 t_uint64 tag 0 t_uint64 childStart 0 t_uint64 child 0
+            t_uint64 count 0 t_uint64 childCompounds 0 t_uint64 childLeaves 0
+            t_uint64 index 0 t_uint64 found 0 t_uint64 depth 0
+        }
+        while @i < @size;
+            if TemporalAuthorityReadByte(@bytes, @i) != TemporalAuthorityReadByte(@trusted, @i);
+                return 0;
+            end;
+            ++i;
+        end;
+        measure = TemporalTypedAggregateMeasure(@trusted, @size, 0, 0);
+        if @measure == 0 || (@measure & 8388607) != @size || (@measure >>> 36) <= 1 || @ordinal >= (@measure >>> 36) - 1;
+            return 0;
+        end;
+        remaining = @ordinal + 1;
+        while @remaining != 0;
+            if @depth >= 32;
+                return 0;
+            end;
+            --remaining;
+            tag = TemporalReadU32(@trusted, @cursor);
+            if @tag == 1;
+                count = TemporalReadU32(@trusted, @cursor + 4);
+                childStart = @cursor + 8;
+                child = TemporalTypedAggregateMeasure(@trusted, @size, @childStart, @depth + 1);
+                childCompounds = @child >>> 36;
+                if @childCompounds == 0;
+                    return 0;
+                end;
+                index = @remaining / @childCompounds;
+                if @index >= @count;
+                    return 0;
+                end;
+                leafOffset = @leafOffset + @index * ((@child >>> 23) & 8191);
+                remaining = @remaining % @childCompounds;
+                cursor = @childStart;
+            else;
+                if @tag < 2 || @tag > 5;
+                    return 0;
+                end;
+                childStart = TemporalTypedAggregateFields(@trusted, @size, @cursor);
+                if @childStart == 0;
+                    return 0;
+                end;
+                count = TemporalReadU32(@trusted, @childStart);
+                childStart = @childStart + 4;
+                i = 0;
+                found = 0;
+                while @i < @count && @found == 0;
+                    childStart = TemporalTypedAggregateTextEnd(@trusted, @size, @childStart);
+                    if @childStart == 0;
+                        return 0;
+                    end;
+                    child = TemporalTypedAggregateMeasure(@trusted, @size, @childStart, @depth + 1);
+                    if @child == 0;
+                        return 0;
+                    end;
+                    childCompounds = @child >>> 36;
+                    childLeaves = (@child >>> 23) & 8191;
+                    if @remaining < @childCompounds;
+                        cursor = @childStart;
+                        found = 1;
+                    else;
+                        remaining = @remaining - @childCompounds;
+                        leafOffset = @leafOffset + @childLeaves;
+                        childStart = @child & 8388607;
+                    end;
+                    ++i;
+                end;
+                if @found == 0;
+                    return 0;
+                end;
+            end;
+            measure = @child;
+            ++depth;
+        end;
+        call TemporalCellSet(@output, 0, @leafOffset);
+        call TemporalCellSet(@output, 1, (@measure >>> 23) & 8191);
+        call TemporalCellSet(@output, 2, @cursor);
+        call TemporalCellSet(@output, 3, (@measure & 8388607) - @cursor);
+        call TemporalCellSet(@output, 4, @ordinal);
+        call TemporalCellSet(@output, 5, @measure >>> 36);
+        return 1;
+    }
+
+    // A strict preorder interval is structural containment only; callers
+    // must independently match the root contract and live parent identity.
+    func TemporalTypedAggregateSubtreeContains(t_uint64 outer,t_uint64 outerCount,t_uint64 inner,t_uint64 innerCount) -> t_uint64
+    {
+        if @outer > 131072 || @inner > 131072 || @outerCount == 0 || @innerCount == 0 || @outerCount > 131073 - @outer || @innerCount > 131073 - @inner || @inner < @outer;
+            return 0;
+        end;
+        return @inner + @innerCount <= @outer + @outerCount;
+    }
+
     // The independently linked conventional module has no trusted nominal
     // catalogue, just like managed PortableTypedModuleLinker.DecodeModule.
     // Its only self-describing executable aggregate is a fixed scalar
