@@ -241,6 +241,7 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
             t_uint64 typeIndex 0 t_uint64 typeRow 0 t_uint64 codeCount 0 t_uint64 owner 0
             t_uint64 count 0 t_uint64 prior 0 t_uint64 depth 0 t_uint64 j 0
             t_uint64 bindingOffset 0 t_uint64 codeOffset 0 t_uint64 lexicalOffset 0
+            t_uint64 previousPath 0 t_uint64 previousDepth 0 t_uint64 pathStart 0
         }
         if @cursor > @length || @length - @cursor < 12 || @profile > 3;
             return 0;
@@ -353,6 +354,7 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
             end;
             depth = TemporalAuthorityReadByte(@bytes, @cursor);
             ++cursor;
+            pathStart = @cursor;
             if @depth >= 128 || (@i == 0 && @depth != 0) || @depth * 4 > @length - @cursor;
                 return 0;
             end;
@@ -363,10 +365,17 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
                 if @owner <= @prior || @owner > @i || (@owner == @i && @j + 1 != @depth);
                     return 0;
                 end;
+                if @profile == 3 && @owner != @i;
+                    if @j >= @previousDepth || TemporalReadU32(@bytes, @previousPath + @j * 4) != @owner;
+                        return 0;
+                    end;
+                end;
                 prior = @owner;
                 cursor = @cursor + 4;
                 ++j;
             end;
+            previousPath = @pathStart;
+            previousDepth = @depth;
             ++i;
         end;
         call TemporalCellSet(@row, 0, @arguments);

@@ -365,4 +365,49 @@ public sealed partial class PortableSelfHostedTemporalTests
             """{"a":"\uD800"}""", """{"a":"\x41"}""", """{"\uE000":0,"\uD83D\uDE00":1}""" })
             Check(invalid, false);
     }
+
+    [Fact]
+    public void NativeConventionalWireUsesManagedFunctionBound()
+    {
+        var scalar = new PortableEntityTypeEntry(PrimitiveType.Int32, TypeModifiers.None, 0);
+        var library = new PortableTypedFunction([], 0, scalar, [new(Op.Trap)]);
+        var plan = new PortableTypedBinaryPlan(PortableTypedBinary.NoEntry,
+            Enumerable.Repeat(library, 4097).ToArray(), Exports: [new("last", 4096)]);
+        byte[] payload = PortableTypedBinary.EncodePayload(plan);
+        Assert.Equal(4097, PortableTypedBinary.DecodePayload(payload).Functions.Count);
+        byte[] registry = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        int entry = runtime.AuthorityEntries["TemporalTypedReadModuleContracts"];
+        var allocations = new List<nint>();
+        nint Allocate(int bytes)
+        {
+            nint p = Marshal.AllocHGlobal(bytes);
+            allocations.Add(p);
+            return p;
+        }
+        try
+        {
+            const int functionCells = 3 + 4097 * 8;
+            nint wire = Allocate(payload.Length), types = Allocate(64 * 8),
+                functions = Allocate((functionCells + 1) * 8), contracts = Allocate(64 * 8),
+                binding = Allocate(registry.Length);
+            Marshal.Copy(payload, 0, wire, payload.Length);
+            Marshal.Copy(registry, 0, binding, registry.Length);
+            Marshal.WriteInt64(functions, functionCells * 8, 7654321);
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Check(ulong extent)
+            {
+                ulong[] args = [Addr(wire), (ulong)payload.Length, Addr(types), 64,
+                    Addr(functions), extent, Addr(contracts), 64, Addr(binding), (ulong)registry.Length];
+                return runtime.Image.Invoke(entry, args.AsSpan());
+            }
+            Assert.Equal(1UL, Check(functionCells));
+            Assert.Equal(4097L, Marshal.ReadInt64(functions));
+            Assert.Equal(4097L, Marshal.ReadInt64(functions, 8));
+            Assert.Equal(0UL, Check(functionCells - 1));
+            Assert.Equal(0L, Marshal.ReadInt64(contracts));
+            Assert.Equal(7654321L, Marshal.ReadInt64(functions, functionCells * 8));
+        }
+        finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }
+    }
 }

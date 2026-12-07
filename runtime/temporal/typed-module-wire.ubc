@@ -1313,6 +1313,27 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         if @op >= 512;
             return 0;
         end;
+        if @op == 11;
+            // Conventional SWITCH uses the wire-wide instruction bound.
+            // Aggregate edge evidence is charged in the module scan.
+            if @length - @cursor < 9 || !TemporalTypedIndex(@bytes, @length, @cursor + 1, @codeCount);
+                return 0;
+            end;
+            t_uint64 cases = TemporalReadU32(@bytes, @cursor + 5);
+            cursor = @cursor + 9;
+            if @cases > 100000 || @cases * 12 > @length - @cursor;
+                return 0;
+            end;
+            t_uint64 i = 0;
+            while @i < @cases;
+                if !TemporalTypedIndex(@bytes, @length, @cursor + 8, @codeCount);
+                    return 0;
+                end;
+                cursor = @cursor + 12;
+                ++i;
+            end;
+            return @cursor;
+        end;
         if @op < 264 || @op > 268;
             if @op == 17;
                 if @length - @cursor < 13 || !TemporalTypedIndex(@bytes, @length, @cursor + 1, TemporalCellGet(@types, 3));
