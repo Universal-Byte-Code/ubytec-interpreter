@@ -134,4 +134,208 @@ public sealed partial class PortableSelfHostedTemporalTests
     [Fact]
     public void GeneratedScalarStack_UGE() =>
         GeneratedScalarStack("push -1;\npush -1;\nuge;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_ADD_Full() =>
+        GeneratedScalarStack("add 20, 22;\nreturn;", 42L);
+
+    [Fact]
+    public void GeneratedScalarInline_ADD_Mixed() =>
+        GeneratedScalarStack("push 20;\nadd 22;\nreturn;", 42L);
+
+    [Fact]
+    public void GeneratedScalarInline_SUB_Full() =>
+        GeneratedScalarStack("sub 50, 8;\nreturn;", 42L);
+
+    [Fact]
+    public void GeneratedScalarInline_SUB_Mixed() =>
+        GeneratedScalarStack("push 50;\nsub 8;\nreturn;", 42L);
+
+    [Fact]
+    public void GeneratedScalarInline_MUL_Full() =>
+        GeneratedScalarStack("mul 6, 7;\nreturn;", 42L);
+
+    [Fact]
+    public void GeneratedScalarInline_MUL_Mixed() =>
+        GeneratedScalarStack("push 6;\nmul 7;\nreturn;", 42L);
+
+    [Fact]
+    public void GeneratedScalarInline_DIV_Full() =>
+        GeneratedScalarStack("div -84, -2;\nreturn;", 42L);
+
+    [Fact]
+    public void GeneratedScalarInline_DIV_Mixed() =>
+        GeneratedScalarStack("push -84;\ndiv -2;\nreturn;", 42L);
+
+    [Fact]
+    public void GeneratedScalarInline_MOD_Full() =>
+        GeneratedScalarStack("mod 45, 4;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_MOD_Mixed() =>
+        GeneratedScalarStack("push 45;\nmod 4;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_INC_Full() =>
+        GeneratedScalarStack("inc 41;\nreturn;", 42L);
+
+    [Fact]
+    public void GeneratedScalarInline_DEC_Full() =>
+        GeneratedScalarStack("dec 43;\nreturn;", 42L);
+
+    [Fact]
+    public void GeneratedScalarInline_NEG_Full() =>
+        GeneratedScalarStack("neg -42;\nreturn;", 42L);
+
+    [Fact]
+    public void GeneratedScalarInline_ABS_Full() =>
+        GeneratedScalarStack("abs -42;\nreturn;", 42L);
+
+    [Fact]
+    public void GeneratedScalarInline_UDIV_Full() =>
+        GeneratedScalarStack("udiv -1, 3;\nreturn;", 6148914691236517205L);
+
+    [Fact]
+    public void GeneratedScalarInline_UDIV_Mixed() =>
+        GeneratedScalarStack("push -1;\nudiv 3;\nreturn;", 6148914691236517205L);
+
+    [Fact]
+    public void GeneratedScalarInline_UMOD_Full() =>
+        GeneratedScalarStack("umod -1, 4;\nreturn;", 3L);
+
+    [Fact]
+    public void GeneratedScalarInline_UMOD_Mixed() =>
+        GeneratedScalarStack("push -1;\numod 4;\nreturn;", 3L);
+
+    [Fact]
+    public void GeneratedScalarInline_AND_Full() =>
+        GeneratedScalarStack("and 6, 3;\nreturn;", 2L);
+
+    [Fact]
+    public void GeneratedScalarInline_AND_Mixed() =>
+        GeneratedScalarStack("push 6;\nand 3;\nreturn;", 2L);
+
+    [Fact]
+    public void GeneratedScalarInline_OR_Full() =>
+        GeneratedScalarStack("or 6, 3;\nreturn;", 7L);
+
+    [Fact]
+    public void GeneratedScalarInline_OR_Mixed() =>
+        GeneratedScalarStack("push 6;\nor 3;\nreturn;", 7L);
+
+    [Fact]
+    public void GeneratedScalarInline_XOR_Full() =>
+        GeneratedScalarStack("xor 6, 3;\nreturn;", 5L);
+
+    [Fact]
+    public void GeneratedScalarInline_XOR_Mixed() =>
+        GeneratedScalarStack("push 6;\nxor 3;\nreturn;", 5L);
+
+    [Fact]
+    public void GeneratedScalarInline_NOT_Full() =>
+        GeneratedScalarStack("not 0;\nreturn;", -1L);
+
+    [Fact]
+    public void GeneratedScalarInline_SHL_Full() =>
+        GeneratedScalarStack("shl 3, 2;\nreturn;", 12L);
+
+    [Fact]
+    public void GeneratedScalarInline_SHL_Mixed() =>
+        GeneratedScalarStack("push 3;\nshl 2;\nreturn;", 12L);
+
+    [Fact]
+    public void GeneratedScalarInline_SHR_Full() =>
+        GeneratedScalarStack("shr -8, 2;\nreturn;", -2L);
+
+    [Fact]
+    public void GeneratedScalarInline_SHR_Mixed() =>
+        GeneratedScalarStack("push -8;\nshr 2;\nreturn;", -2L);
+
+    [Fact]
+    public void GeneratedScalarInline_LSHR_Full() =>
+        GeneratedScalarStack("lshr -1, 63;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_LSHR_Mixed() =>
+        GeneratedScalarStack("push -1;\nlshr 63;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_EQ_Full() =>
+        GeneratedScalarStack("eq 4, 4;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_EQ_Mixed() =>
+        GeneratedScalarStack("push 4;\neq 4;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_NEQ_Full() =>
+        GeneratedScalarStack("neq 4, 5;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_NEQ_Mixed() =>
+        GeneratedScalarStack("push 4;\nneq 5;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_LT_Full() =>
+        GeneratedScalarStack("lt -1, 1;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_LT_Mixed() =>
+        GeneratedScalarStack("push -1;\nlt 1;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_LE_Full() =>
+        GeneratedScalarStack("le 4, 4;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_LE_Mixed() =>
+        GeneratedScalarStack("push 4;\nle 4;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_GT_Full() =>
+        GeneratedScalarStack("gt 4, 3;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_GT_Mixed() =>
+        GeneratedScalarStack("push 4;\ngt 3;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_GE_Full() =>
+        GeneratedScalarStack("ge 4, 4;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_GE_Mixed() =>
+        GeneratedScalarStack("push 4;\nge 4;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_ULT_Full() =>
+        GeneratedScalarStack("ult 1, -1;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_ULT_Mixed() =>
+        GeneratedScalarStack("push 1;\nult -1;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_ULE_Full() =>
+        GeneratedScalarStack("ule 4, 4;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_ULE_Mixed() =>
+        GeneratedScalarStack("push 4;\nule 4;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_UGT_Full() =>
+        GeneratedScalarStack("ugt -1, 1;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_UGT_Mixed() =>
+        GeneratedScalarStack("push -1;\nugt 1;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_UGE_Full() =>
+        GeneratedScalarStack("uge -1, -1;\nreturn;", 1L);
+
+    [Fact]
+    public void GeneratedScalarInline_UGE_Mixed() =>
+        GeneratedScalarStack("push -1;\nuge -1;\nreturn;", 1L);
 }

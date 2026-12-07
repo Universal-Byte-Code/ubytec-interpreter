@@ -587,6 +587,20 @@ Rows below deliberately enumerate each of the 28 scalar core opcodes rather than
 | SEM-CORE-48 | UGT | 2 | audit | canonical bool, signed/unsigned ordering; identity equality distinct; type mismatch, underflow, protected prefix, fuel and effects |
 | SEM-CORE-49 | UGE | 2 | audit | canonical bool, signed/unsigned ordering; identity equality distinct; type mismatch, underflow, protected prefix, fuel and effects |
 
+### D2. Scalar mnemonic inline source contract — implementation increment
+
+For scalar core opcodes, the explicit source syntax is now:
+
+- Zero explicit operands: unchanged stack instruction.
+- Unary: one inline expression.
+- Binary: one inline expression is the right operand, with the left already on the stack; two inline expressions are separated by a comma.
+- Explicit expressions are evaluated once, left to right, using the existing scalar expression grammar, followed by the original stack opcode. No new immediate wire encoding or implicit destination mutation.
+- Bare designations are not implicitly converted to scalar values; typed operand admission requires explicit evaluation. Operand lists with excess arity, missing operands, missing commas or malformed expressions reject.
+
+Examples: `add 20, 22;`, `push 50; sub 8;`, `neg -42;`, `add @x, (@y * 2);`. Raw opcode constructors continue to reject surplus wire operands. AST source rows expand consistently with operations to avoid shifting later statement attribution.
+
+The manifest generates 51 individually named literal and mixed cases for the indexed DirectOnly int64 profile, plus explicit nested-expression, mutation-order, malformed operand, fault and typed designation fixtures. This increment is pending exact-head CI; OPFORM-03–10 remain audit candidates until each scoped contract is verified. Nested calls, nominal authority, other typed widths and actual typed-resident/temporal differential paths remain separate work. See [CONFORMANCE.md](CONFORMANCE.md).
+
 ## E. Required cross-product and anti-regression gate
 
 1. Build a machine-readable manifest from grammar, source factory, parser productions, registry, typed catalogue, raw verifier and both runtime dispatch tables. Fail CI on an unclassified token, opcode, operand signature, type/profile combination or changed semantic form. Keep explicit reserved and out-of-scope dispositions separate; require spec ownership for each.
@@ -600,7 +614,7 @@ Rows below deliberately enumerate each of the 28 scalar core opcodes rather than
 - Highlighted-but-reserved words and operators are now enumerated individually; decide future normative disposition rather than silently implementing them or treating them as supported.
 - The grammar highlights floating-point literal forms and the type enum defines 128-bit and floating types; the inspected typed scalar arithmetic contract is integer-focused. Audit exactly which profiles admit each type/literal; do not call these missing by default until the shared required scope is established.
 - The lexical coverage tests currently establish source factory resolution and semantic compilation for highlighted operators, not source-to-both-runtime conformance for every operand form.
-- Raw arithmetic factories are operandless. **OPFORM-03–10** are priority investigations for inline mnemonic syntax, with an explicit row per scalar operation. The audit has not yet established which inline forms are implemented or which need a normative grammar change; do not label them complete or automatically reject them.
+- Raw arithmetic factories remain operandless; the source-only inline lowering increment above implements a shared scalar operand-list grammar. Exact-head test evidence and the remaining per-type/profile/signature matrix are still required; do not mark OPFORM-03–10 generally complete.
 - Explicit source syntax for authority, recursive designations and aggregate nominal types can exist without executable admission in a profile. Maintain independent axes.
 - Native runtime-only and managed-only mechanisms must be inventoried in both directions. No feature is removed or deemed optional by this document.
 

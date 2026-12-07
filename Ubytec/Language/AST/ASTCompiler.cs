@@ -58,8 +58,14 @@ namespace Ubytec.Language.AST
             // Holds the currently 'open' blocks or conditional structures
             Stack<IBlockOpCode> blockStack = new();
 
-            foreach (var currLine in ReadStatements(code))
+            foreach (var statement in ReadStatements(code))
             {
+                if (statement.Expansion is { } expansion)
+                {
+                    opCodes.Add(expansion);
+                    continue;
+                }
+                var currLine = statement.Tokens;
                 var currToken = currLine[0];
                 IBlockOpCode? currentBlock = blockStack.Count > 0 ? blockStack.Peek() : null;
 
@@ -317,15 +323,43 @@ namespace Ubytec.Language.AST
             return [.. opCodes];
         }
 
-        // Parsing and AST source attribution share semicolon-delimited statements.
-        private static IEnumerable<List<SyntaxToken>> ReadStatements(SyntaxToken[] code)
+        // One source statement may expand to multiple existing operations.
+        // Both Parse and CompileSyntax consume this exact expansion so that
+        // subsequent structured nodes retain their own source attribution.
+        private readonly record struct SourceStatement(List<SyntaxToken> Tokens, IOpCode? Expansion = null);
+
+        private static IEnumerable<SourceStatement> ReadStatements(SyntaxToken[] code)
         {
             int index = 0;
             while (index < code.Length)
             {
                 var statement = ReadStatement(code, ref index);
-                if (statement.Count != 0) yield return statement;
+                if (statement.Count == 0) continue;
+                if (statement.Count > 1 && TryScalarInlineOpcode(statement[0].Source, out var opcode))
+                {
+                    var operands = ScalarExpressions.ParseInlineOperands(statement.Skip(1).ToArray());
+                    int arity = RuntimeCellOperand.IsUnary(opcode.ExtendedOpCode) ? 1 : 2;
+                    if (operands.Length > arity)
+                        throw new SyntaxException(0xBAD08C, $"'{statement[0].Source}' accepts at most {arity} inline operands.");
+                    // Source sugar only. Existing stack operands precede
+                    // explicit operands; evaluate explicit expressions once,
+                    // left to right, then execute the unchanged stack opcode.
+                    // Never treat a designation as scalar bits or add wire immediates.
+                    foreach (var operand in operands)
+                        yield return new SourceStatement([.. operand.Tokens], new PUSH([]) { Expression = operand });
+                    yield return new SourceStatement([statement[0]], OpcodeFactory.Create(opcode, [], [statement[0]], []));
+                }
+                else yield return new SourceStatement(statement);
             }
+        }
+
+        private static bool TryScalarInlineOpcode(string spelling, out OpcodeId opcode)
+        {
+            int separator = spelling.IndexOf("::", StringComparison.Ordinal);
+            bool resolved = separator < 0
+                ? OpcodeFactory.TryResolveMnemonic(spelling, out opcode)
+                : OpcodeFactory.TryResolveMnemonic(spelling[..separator], spelling[(separator + 2)..], out opcode);
+            return resolved && opcode.IsCore && RuntimeCellOperand.IsScalar(opcode.ExtendedOpCode);
         }
 
         internal static List<SyntaxToken> ReadStatement(SyntaxToken[] code, ref int index, bool inlineReturn = false)
@@ -526,7 +560,7 @@ namespace Ubytec.Language.AST
             active.Push(container);
             var elseSeen = new HashSet<SyntaxNode>();
             var errors = new List<CompileSyntaxError>();
-            var rows = singleStatement ? new[] { tokens.ToList() } : ReadStatements(tokens).ToArray();
+            var rows = singleStatement ? new[] { tokens.ToList() } : ReadStatements(tokens).Select(statement => statement.Tokens).ToArray();
 
             for (int i = 0; i < opCodes.Length; i++)
             {

@@ -87,7 +87,24 @@ def projection(existing):
     ]
     return dict(schema_version=1, runtime=runtime, language=language,
                 operand_candidates=candidates, scalar_cases=existing["scalar_cases"],
-                decisions=existing["decisions"])
+                decisions=existing["decisions"], inline_cases=inline_fixtures(existing["scalar_cases"]))
+
+
+def inline_fixtures(scalar_cases):
+    """Literal source sugar cases derived from the reviewed stack oracle."""
+    fixtures = []
+    for row in scalar_cases:
+        values = [part[5:-1] for part in row["body"].splitlines()[:-2]]
+        mnemonic = row["mnemonic"].lower()
+        forms = [("OPFORM-03" if len(values) == 1 else "OPFORM-04",
+                  f"{mnemonic} {', '.join(values)};\nreturn;", "Full")]
+        if len(values) == 2:
+            forms.append(("OPFORM-05", f"push {values[0]};\n{mnemonic} {values[1]};\nreturn;", "Mixed"))
+        for form, body, suffix in forms:
+            fixtures.append(dict(id=f"{row['id']}/{form}", operation=row["id"], form=form,
+                                 body=body, expected=row["expected"], profile=row["profile"],
+                                 test=f"Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_{row['mnemonic']}_{suffix}"))
+    return fixtures
 
 
 def check_unique(rows_, label):
@@ -189,7 +206,7 @@ public sealed partial class PortableSelfHostedTemporalTests
 """
     body = "\n\n".join("    [Fact]\n    public void " + r["test"].split(".")[-1] +
         "() =>\n        GeneratedScalarStack(" + json.dumps(r["body"]) + ", " + r["expected"] + "L);"
-        for r in m["scalar_cases"])
+        for r in m["scalar_cases"] + m["inline_cases"])
     return head + body + "\n}\n"
 
 
@@ -215,8 +232,17 @@ def required_tests(m):
         if minimum < 1:
             raise ValueError(f"zero-case evidence: {row['id']}")
         requirements[name] = max(minimum, requirements.get(name, 0))
-    for row in m["scalar_cases"]:
+    for row in m["scalar_cases"] + m["inline_cases"]:
         requirements[row["test"]] = max(1, requirements.get(row["test"], 0))
+    # Mandatory non-generated expression and denial coverage, not normative
+    # closure of all operand/type/profile combinations.
+    for name, minimum in {
+        "ScalarInlineExpressionsPreserveEvaluationOrder": 4,
+        "ScalarInlineMalformedOperandsReject": 6,
+        "ScalarInlineArithmeticFaultMatchesLedger": 1,
+        "ScalarInlineTypedOracleRetainsDesignationSemantics": 1,
+    }.items():
+        requirements["Ubytec.Tests.PortableSelfHostedTemporalTests." + name] = minimum
     valid_ids = {row["id"] for row in m["language"] + m["operand_candidates"]}
     for ident, decision in m["decisions"].items():
         if ident not in valid_ids or decision["disposition"] not in {"complete", "reserved", "out_of_scope", "not_applicable"} or not decision.get("reason", "").strip():
@@ -307,7 +333,7 @@ def main():
         self_test()
     existing = load(MANIFEST)
     m = projection(existing)
-    for key in ("runtime", "language", "operand_candidates", "scalar_cases"):
+    for key in ("runtime", "language", "operand_candidates", "scalar_cases", "inline_cases"):
         check_unique(m[key], key)
     check_catalog(m)
     requirements = required_tests(m)
@@ -334,7 +360,8 @@ def main():
         errors.append(f"strict closure refused: {len(runtime_open)} runtime rows and {len(undecided)} language/form dispositions remain open")
     report = dict(runtime_status=dict(Counter(r["status"] for r in m["runtime"])),
                   language_rows=len(m["language"]), operand_candidates=len(m["operand_candidates"]),
-                  generated_scalar_cases=len(m["scalar_cases"]), required_test_methods=len(requirements),
+                  generated_scalar_cases=len(m["scalar_cases"]), generated_inline_cases=len(m["inline_cases"]),
+                  required_test_methods=len(requirements),
                   evidence_checked=bool(args.trx_dir), open_runtime=runtime_open,
                   undecided_language=undecided, errors=errors,
                   test_results={name: dict(Counter(outcomes.get(name, []))) for name in sorted(requirements)})
@@ -343,6 +370,7 @@ def main():
         lines = ["# Ubytec conformance report", "", f"Runtime rows: {len(m['runtime'])}",
                  f"Language rows: {len(m['language'])}", f"Inline candidates: {len(m['operand_candidates'])}",
                  f"Generated scalar stack cases: {len(m['scalar_cases'])}",
+                 f"Generated scalar inline cases: {len(m['inline_cases'])}",
                  f"Exact required test methods: {len(requirements)}", f"TRX evidence checked: {bool(args.trx_dir)}", "",
                  "| Runtime status | Rows |", "|---|---:|"]
         lines.extend(f"| {k} | {v} |" for k,v in sorted(report["runtime_status"].items()))

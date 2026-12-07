@@ -7226,5 +7226,466 @@
       "profile": "indexed-direct-only-int64"
     }
   ],
-  "decisions": {}
+  "decisions": {},
+  "inline_cases": [
+    {
+      "id": "SEM-CORE-20/OPFORM-04",
+      "operation": "SEM-CORE-20",
+      "form": "OPFORM-04",
+      "body": "add 20, 22;\nreturn;",
+      "expected": "42",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_ADD_Full"
+    },
+    {
+      "id": "SEM-CORE-20/OPFORM-05",
+      "operation": "SEM-CORE-20",
+      "form": "OPFORM-05",
+      "body": "push 20;\nadd 22;\nreturn;",
+      "expected": "42",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_ADD_Mixed"
+    },
+    {
+      "id": "SEM-CORE-21/OPFORM-04",
+      "operation": "SEM-CORE-21",
+      "form": "OPFORM-04",
+      "body": "sub 50, 8;\nreturn;",
+      "expected": "42",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_SUB_Full"
+    },
+    {
+      "id": "SEM-CORE-21/OPFORM-05",
+      "operation": "SEM-CORE-21",
+      "form": "OPFORM-05",
+      "body": "push 50;\nsub 8;\nreturn;",
+      "expected": "42",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_SUB_Mixed"
+    },
+    {
+      "id": "SEM-CORE-22/OPFORM-04",
+      "operation": "SEM-CORE-22",
+      "form": "OPFORM-04",
+      "body": "mul 6, 7;\nreturn;",
+      "expected": "42",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_MUL_Full"
+    },
+    {
+      "id": "SEM-CORE-22/OPFORM-05",
+      "operation": "SEM-CORE-22",
+      "form": "OPFORM-05",
+      "body": "push 6;\nmul 7;\nreturn;",
+      "expected": "42",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_MUL_Mixed"
+    },
+    {
+      "id": "SEM-CORE-23/OPFORM-04",
+      "operation": "SEM-CORE-23",
+      "form": "OPFORM-04",
+      "body": "div -84, -2;\nreturn;",
+      "expected": "42",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_DIV_Full"
+    },
+    {
+      "id": "SEM-CORE-23/OPFORM-05",
+      "operation": "SEM-CORE-23",
+      "form": "OPFORM-05",
+      "body": "push -84;\ndiv -2;\nreturn;",
+      "expected": "42",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_DIV_Mixed"
+    },
+    {
+      "id": "SEM-CORE-24/OPFORM-04",
+      "operation": "SEM-CORE-24",
+      "form": "OPFORM-04",
+      "body": "mod 45, 4;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_MOD_Full"
+    },
+    {
+      "id": "SEM-CORE-24/OPFORM-05",
+      "operation": "SEM-CORE-24",
+      "form": "OPFORM-05",
+      "body": "push 45;\nmod 4;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_MOD_Mixed"
+    },
+    {
+      "id": "SEM-CORE-25/OPFORM-03",
+      "operation": "SEM-CORE-25",
+      "form": "OPFORM-03",
+      "body": "inc 41;\nreturn;",
+      "expected": "42",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_INC_Full"
+    },
+    {
+      "id": "SEM-CORE-26/OPFORM-03",
+      "operation": "SEM-CORE-26",
+      "form": "OPFORM-03",
+      "body": "dec 43;\nreturn;",
+      "expected": "42",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_DEC_Full"
+    },
+    {
+      "id": "SEM-CORE-27/OPFORM-03",
+      "operation": "SEM-CORE-27",
+      "form": "OPFORM-03",
+      "body": "neg -42;\nreturn;",
+      "expected": "42",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_NEG_Full"
+    },
+    {
+      "id": "SEM-CORE-28/OPFORM-03",
+      "operation": "SEM-CORE-28",
+      "form": "OPFORM-03",
+      "body": "abs -42;\nreturn;",
+      "expected": "42",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_ABS_Full"
+    },
+    {
+      "id": "SEM-CORE-29/OPFORM-04",
+      "operation": "SEM-CORE-29",
+      "form": "OPFORM-04",
+      "body": "udiv -1, 3;\nreturn;",
+      "expected": "6148914691236517205",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_UDIV_Full"
+    },
+    {
+      "id": "SEM-CORE-29/OPFORM-05",
+      "operation": "SEM-CORE-29",
+      "form": "OPFORM-05",
+      "body": "push -1;\nudiv 3;\nreturn;",
+      "expected": "6148914691236517205",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_UDIV_Mixed"
+    },
+    {
+      "id": "SEM-CORE-2A/OPFORM-04",
+      "operation": "SEM-CORE-2A",
+      "form": "OPFORM-04",
+      "body": "umod -1, 4;\nreturn;",
+      "expected": "3",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_UMOD_Full"
+    },
+    {
+      "id": "SEM-CORE-2A/OPFORM-05",
+      "operation": "SEM-CORE-2A",
+      "form": "OPFORM-05",
+      "body": "push -1;\numod 4;\nreturn;",
+      "expected": "3",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_UMOD_Mixed"
+    },
+    {
+      "id": "SEM-CORE-30/OPFORM-04",
+      "operation": "SEM-CORE-30",
+      "form": "OPFORM-04",
+      "body": "and 6, 3;\nreturn;",
+      "expected": "2",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_AND_Full"
+    },
+    {
+      "id": "SEM-CORE-30/OPFORM-05",
+      "operation": "SEM-CORE-30",
+      "form": "OPFORM-05",
+      "body": "push 6;\nand 3;\nreturn;",
+      "expected": "2",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_AND_Mixed"
+    },
+    {
+      "id": "SEM-CORE-31/OPFORM-04",
+      "operation": "SEM-CORE-31",
+      "form": "OPFORM-04",
+      "body": "or 6, 3;\nreturn;",
+      "expected": "7",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_OR_Full"
+    },
+    {
+      "id": "SEM-CORE-31/OPFORM-05",
+      "operation": "SEM-CORE-31",
+      "form": "OPFORM-05",
+      "body": "push 6;\nor 3;\nreturn;",
+      "expected": "7",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_OR_Mixed"
+    },
+    {
+      "id": "SEM-CORE-32/OPFORM-04",
+      "operation": "SEM-CORE-32",
+      "form": "OPFORM-04",
+      "body": "xor 6, 3;\nreturn;",
+      "expected": "5",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_XOR_Full"
+    },
+    {
+      "id": "SEM-CORE-32/OPFORM-05",
+      "operation": "SEM-CORE-32",
+      "form": "OPFORM-05",
+      "body": "push 6;\nxor 3;\nreturn;",
+      "expected": "5",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_XOR_Mixed"
+    },
+    {
+      "id": "SEM-CORE-33/OPFORM-03",
+      "operation": "SEM-CORE-33",
+      "form": "OPFORM-03",
+      "body": "not 0;\nreturn;",
+      "expected": "-1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_NOT_Full"
+    },
+    {
+      "id": "SEM-CORE-34/OPFORM-04",
+      "operation": "SEM-CORE-34",
+      "form": "OPFORM-04",
+      "body": "shl 3, 2;\nreturn;",
+      "expected": "12",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_SHL_Full"
+    },
+    {
+      "id": "SEM-CORE-34/OPFORM-05",
+      "operation": "SEM-CORE-34",
+      "form": "OPFORM-05",
+      "body": "push 3;\nshl 2;\nreturn;",
+      "expected": "12",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_SHL_Mixed"
+    },
+    {
+      "id": "SEM-CORE-35/OPFORM-04",
+      "operation": "SEM-CORE-35",
+      "form": "OPFORM-04",
+      "body": "shr -8, 2;\nreturn;",
+      "expected": "-2",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_SHR_Full"
+    },
+    {
+      "id": "SEM-CORE-35/OPFORM-05",
+      "operation": "SEM-CORE-35",
+      "form": "OPFORM-05",
+      "body": "push -8;\nshr 2;\nreturn;",
+      "expected": "-2",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_SHR_Mixed"
+    },
+    {
+      "id": "SEM-CORE-36/OPFORM-04",
+      "operation": "SEM-CORE-36",
+      "form": "OPFORM-04",
+      "body": "lshr -1, 63;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_LSHR_Full"
+    },
+    {
+      "id": "SEM-CORE-36/OPFORM-05",
+      "operation": "SEM-CORE-36",
+      "form": "OPFORM-05",
+      "body": "push -1;\nlshr 63;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_LSHR_Mixed"
+    },
+    {
+      "id": "SEM-CORE-40/OPFORM-04",
+      "operation": "SEM-CORE-40",
+      "form": "OPFORM-04",
+      "body": "eq 4, 4;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_EQ_Full"
+    },
+    {
+      "id": "SEM-CORE-40/OPFORM-05",
+      "operation": "SEM-CORE-40",
+      "form": "OPFORM-05",
+      "body": "push 4;\neq 4;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_EQ_Mixed"
+    },
+    {
+      "id": "SEM-CORE-41/OPFORM-04",
+      "operation": "SEM-CORE-41",
+      "form": "OPFORM-04",
+      "body": "neq 4, 5;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_NEQ_Full"
+    },
+    {
+      "id": "SEM-CORE-41/OPFORM-05",
+      "operation": "SEM-CORE-41",
+      "form": "OPFORM-05",
+      "body": "push 4;\nneq 5;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_NEQ_Mixed"
+    },
+    {
+      "id": "SEM-CORE-42/OPFORM-04",
+      "operation": "SEM-CORE-42",
+      "form": "OPFORM-04",
+      "body": "lt -1, 1;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_LT_Full"
+    },
+    {
+      "id": "SEM-CORE-42/OPFORM-05",
+      "operation": "SEM-CORE-42",
+      "form": "OPFORM-05",
+      "body": "push -1;\nlt 1;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_LT_Mixed"
+    },
+    {
+      "id": "SEM-CORE-43/OPFORM-04",
+      "operation": "SEM-CORE-43",
+      "form": "OPFORM-04",
+      "body": "le 4, 4;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_LE_Full"
+    },
+    {
+      "id": "SEM-CORE-43/OPFORM-05",
+      "operation": "SEM-CORE-43",
+      "form": "OPFORM-05",
+      "body": "push 4;\nle 4;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_LE_Mixed"
+    },
+    {
+      "id": "SEM-CORE-44/OPFORM-04",
+      "operation": "SEM-CORE-44",
+      "form": "OPFORM-04",
+      "body": "gt 4, 3;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_GT_Full"
+    },
+    {
+      "id": "SEM-CORE-44/OPFORM-05",
+      "operation": "SEM-CORE-44",
+      "form": "OPFORM-05",
+      "body": "push 4;\ngt 3;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_GT_Mixed"
+    },
+    {
+      "id": "SEM-CORE-45/OPFORM-04",
+      "operation": "SEM-CORE-45",
+      "form": "OPFORM-04",
+      "body": "ge 4, 4;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_GE_Full"
+    },
+    {
+      "id": "SEM-CORE-45/OPFORM-05",
+      "operation": "SEM-CORE-45",
+      "form": "OPFORM-05",
+      "body": "push 4;\nge 4;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_GE_Mixed"
+    },
+    {
+      "id": "SEM-CORE-46/OPFORM-04",
+      "operation": "SEM-CORE-46",
+      "form": "OPFORM-04",
+      "body": "ult 1, -1;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_ULT_Full"
+    },
+    {
+      "id": "SEM-CORE-46/OPFORM-05",
+      "operation": "SEM-CORE-46",
+      "form": "OPFORM-05",
+      "body": "push 1;\nult -1;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_ULT_Mixed"
+    },
+    {
+      "id": "SEM-CORE-47/OPFORM-04",
+      "operation": "SEM-CORE-47",
+      "form": "OPFORM-04",
+      "body": "ule 4, 4;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_ULE_Full"
+    },
+    {
+      "id": "SEM-CORE-47/OPFORM-05",
+      "operation": "SEM-CORE-47",
+      "form": "OPFORM-05",
+      "body": "push 4;\nule 4;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_ULE_Mixed"
+    },
+    {
+      "id": "SEM-CORE-48/OPFORM-04",
+      "operation": "SEM-CORE-48",
+      "form": "OPFORM-04",
+      "body": "ugt -1, 1;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_UGT_Full"
+    },
+    {
+      "id": "SEM-CORE-48/OPFORM-05",
+      "operation": "SEM-CORE-48",
+      "form": "OPFORM-05",
+      "body": "push -1;\nugt 1;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_UGT_Mixed"
+    },
+    {
+      "id": "SEM-CORE-49/OPFORM-04",
+      "operation": "SEM-CORE-49",
+      "form": "OPFORM-04",
+      "body": "uge -1, -1;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_UGE_Full"
+    },
+    {
+      "id": "SEM-CORE-49/OPFORM-05",
+      "operation": "SEM-CORE-49",
+      "form": "OPFORM-05",
+      "body": "push -1;\nuge -1;\nreturn;",
+      "expected": "1",
+      "profile": "indexed-direct-only-int64",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_UGE_Mixed"
+    }
+  ]
 }

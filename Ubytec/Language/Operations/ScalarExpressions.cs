@@ -77,7 +77,15 @@ internal static class ScalarExpressions
         return [.. result];
     }
 
-    internal static ScalarExpressionFragment Parse(SyntaxToken[] tokens)
+    internal static ScalarExpressionFragment Parse(SyntaxToken[] tokens) =>
+        ParseOperands(tokens, allowList: false)[0];
+
+    // The expression parser itself owns comma boundaries, including commas
+    // inside calls, index expressions and named authority delegation suffixes.
+    internal static ScalarExpressionFragment[] ParseInlineOperands(SyntaxToken[] tokens) =>
+        ParseOperands(tokens, allowList: true);
+
+    private static ScalarExpressionFragment[] ParseOperands(SyntaxToken[] tokens, bool allowList)
     {
         if (tokens.Length == 0) throw Invalid("Empty scalar expression.");
         var source = new StringBuilder();
@@ -345,7 +353,12 @@ internal static class ScalarExpressions
             return left;
         }
 
-        var root = Read(0, 0);
+        var roots = new List<ScalarExpressionFragment> { Read(0, 0) };
+        while (allowList && Peek() == ",")
+        {
+            cursor++;
+            roots.Add(Read(0, 0));
+        }
         if (cursor != parts.Count) throw Invalid($"Unexpected scalar operator '{Peek()}'.");
         void ValidateLiterals(ScalarExpressionFragment node)
         {
@@ -353,8 +366,8 @@ internal static class ScalarExpressions
                 _ = ScalarLiterals.Cell(value);
             foreach (var child in node.Operands) ValidateLiterals(child);
         }
-        ValidateLiterals(root);
-        return root;
+        foreach (var root in roots) ValidateLiterals(root);
+        return [.. roots];
     }
 
     // Bitwise OR is eager and binds below AND, but above logical AND.
