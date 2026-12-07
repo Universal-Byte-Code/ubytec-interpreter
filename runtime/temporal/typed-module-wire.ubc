@@ -929,7 +929,7 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         {
             t_uint64 c 0 t_uint64 close 0 t_uint64 keyStart 0 t_uint64 keyEnd 0
             t_uint64 priorStart 0 t_uint64 priorEnd 0
-            t_uint64 property 0 t_uint64 valueStart 0
+            t_uint64 propertyKind 0 t_uint64 valueStart 0
         }
         if @cursor >= @length;
             return 0;
@@ -972,18 +972,18 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
                 end;
                 priorStart = @keyStart;
                 priorEnd = @keyEnd - 1;
-                property = TemporalTypedJsonPropertyKind(@bytes, @keyStart, @keyEnd - @keyStart - 1);
-                if @metadata != 0 && @property == 2;
+                propertyKind = TemporalTypedJsonPropertyKind(@bytes, @keyStart, @keyEnd - @keyStart - 1);
+                if @metadata != 0 && @propertyKind == 2;
                     return 0;
                 end;
                 cursor = @keyEnd + 1;
             end;
             valueStart = @cursor;
-            cursor = TemporalTypedJsonValueEnd(@bytes, @length, @cursor, @depth + 1, @property == 1);
+            cursor = TemporalTypedJsonValueEnd(@bytes, @length, @cursor, @depth + 1, @propertyKind == 1);
             if @cursor == 0 || @cursor >= @length;
                 return 0;
             end;
-            if @property == 3 && TemporalTypedJsonSecretValue(@bytes, @valueStart, @cursor);
+            if @propertyKind == 3 && TemporalTypedJsonSecretValue(@bytes, @valueStart, @cursor);
                 return 0;
             end;
             c = TemporalAuthorityReadByte(@bytes, @cursor);
