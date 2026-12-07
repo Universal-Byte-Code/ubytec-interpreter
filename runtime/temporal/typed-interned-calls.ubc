@@ -350,7 +350,16 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
         end;
         if @content != 0;
             if TemporalCellGet(@run, 0) == 2 && TemporalTypedComponentTagged(@bits);
-                if @parent == 0 || TemporalTypedResidentComponentLoanSelect(@run, @context, @child, @bits, @content, 0) == 0 || TemporalTypedResidentComponentHandleStatus(@run, @context, @caller, @bits, @content, 0) != 1;
+                if @parent == 0 || TemporalTypedResidentComponentHandleStatus(@run, @context, @caller, @bits, @content, 0) != 1;
+                    return 0;
+                end;
+                // A returned path must descend from an incoming loan,
+                // never an individual owned by the returning activation.
+                t_uint64 returnedComponent = TemporalTypedComponentRow(TemporalTypedResidentComponentTable(@run, @context), @bits);
+                if @returnedComponent == 0;
+                    return 0;
+                end;
+                if TemporalTypedResidentComponentLoanSelect(@run, @context, @child, @bits, @content, 0) == 0 && TemporalTypedLoanSelectCore(@arena, @ledger, @context, @child, TemporalCellGet(@returnedComponent, 0), TemporalCellGet(@returnedComponent, 1), 0, @pool) == 0;
                     return 0;
                 end;
             else;

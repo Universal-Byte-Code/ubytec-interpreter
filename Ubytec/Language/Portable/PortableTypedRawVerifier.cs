@@ -206,7 +206,8 @@ internal static class PortableTypedRawVerifier
             for (int o = 0; o < origins; o++)
             {
                 int origin = scan.I32();
-                if (origin <= previousOrigin || origin >= access)
+                int argument = origin & ~PortableTypedModuleLinker.DerivedOriginFlag;
+                if (origin <= previousOrigin || (uint)argument >= (uint)access)
                     throw Invalid("Invalid typed return origin.");
                 previousOrigin = origin;
             }

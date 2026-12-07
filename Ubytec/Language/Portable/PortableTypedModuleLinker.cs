@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Ubytec.Language.Syntax.TypeSystem;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using Op = Ubytec.Language.Portable.PortableTypedOperation;
 
@@ -23,6 +24,8 @@ internal sealed record PortableTypedLinkResult(PortableTypedBinaryPlan Plan,
 
 internal static class PortableTypedModuleLinker
 {
+    internal const int DerivedOriginFlag = 1 << 30;
+
     private sealed record Input(string Name, string Digest, PortableTypedBinaryPlan Plan,
         PortableTypedImport[] Imports, PortableTypedExport[] Exports);
     private sealed record BoundImport(int CallerModule, int Stub, int Provider, PortableLoanSummary Limit);
@@ -157,7 +160,7 @@ internal static class PortableTypedModuleLinker
                 throw new InvalidDataException("Typed import must be a canonical signature-only trap stub.");
             RequireConventionalBoundary(stub);
             RequireLimit(stub, import.Limit);
-            budget -= 1L + import.Limit.Access.Count + import.Limit.ReturnArguments.Count;
+            budget -= 1L + import.Limit.Access.Count + import.Limit.ReturnArguments.Count + import.Limit.DerivedReturns.Count;
             if (budget < 0) throw new InvalidDataException("Typed contract evidence limit.");
         }
         var symbols = new HashSet<string>(StringComparer.Ordinal);
@@ -190,9 +193,10 @@ internal static class PortableTypedModuleLinker
 
     private static void RequireLimit(PortableTypedFunction signature, PortableLoanSummary limit)
     {
-        if (limit.Access.Count != signature.ArgumentCount || limit.DerivedReturns.Count != 0 ||
-            limit.ReturnArguments.Count > 64 ||
-            limit.ReturnArguments.Distinct().Count() != limit.ReturnArguments.Count)
+        if (limit.Access.Count != signature.ArgumentCount ||
+            (long)limit.ReturnArguments.Count + limit.DerivedReturns.Count > 64 ||
+            limit.ReturnArguments.Distinct().Count() != limit.ReturnArguments.Count ||
+            limit.DerivedReturns.Distinct().Count() != limit.DerivedReturns.Count)
             throw new InvalidDataException("Invalid typed boundary effect contract.");
         for (int i = 0; i < limit.Access.Count; i++)
             if ((limit.Access[i] & ~(PortableLoanAccess.Read | PortableLoanAccess.Write)) != 0 ||
@@ -203,6 +207,13 @@ internal static class PortableTypedModuleLinker
                 !signature.Bindings[i].IsDesignation ||
                 signature.Bindings[i].ToEntityType() != signature.Result.ToEntityType())
                 throw new InvalidDataException("Invalid typed boundary return provenance contract.");
+        foreach (int i in limit.DerivedReturns)
+            if ((uint)i >= (uint)signature.ArgumentCount ||
+                signature.Bindings[i].ToEntityType() is not EntityType.Designation
+                    { Domain: EntityDomain.Contextual, Content: EntityType.Aggregate } ||
+                signature.Result.ToEntityType() is not EntityType.Designation
+                    { Domain: EntityDomain.Contextual, Content: not EntityType.Designation })
+                throw new InvalidDataException("Invalid typed boundary derived return provenance contract.");
     }
 
     private static void RequireWithin(PortableLoanSummary actual, PortableLoanSummary limit)
@@ -210,7 +221,8 @@ internal static class PortableTypedModuleLinker
         for (int i = 0; i < actual.Access.Count; i++)
             if ((actual.Access[i] & ~limit.Access[i]) != 0)
                 throw new InvalidDataException("Typed provider exceeds declared loan access.");
-        if (actual.DerivedReturns.Count != 0 || actual.ReturnArguments.Any(i => !limit.ReturnArguments.Contains(i)))
+        if (actual.DerivedReturns.Any(i => !limit.DerivedReturns.Contains(i)) ||
+            actual.ReturnArguments.Any(i => !limit.ReturnArguments.Contains(i)))
             throw new InvalidDataException("Typed provider exceeds declared return origins.");
     }
 }

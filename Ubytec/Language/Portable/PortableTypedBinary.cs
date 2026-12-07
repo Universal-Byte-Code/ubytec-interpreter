@@ -107,8 +107,6 @@ internal static class PortableTypedBinary
             throw new InvalidDataException("Typed entry must be a scalar/void zero-argument function.");
         var assumptions = PortableTypedModuleLinker.ValidateContracts(plan);
         var summaries = PortableDesignationProvenance.InferModule(plan.Functions, importAssumptions: assumptions);
-        if ((plan.Exports ?? []).Any(e => summaries[e.Function].DerivedReturns.Count != 0))
-            throw new InvalidDataException("Derived designation return is not admitted across module boundaries.");
         PortableTypedProcessTopology.Verify(plan);
         return summaries;
     }
@@ -248,8 +246,12 @@ internal static class PortableTypedBinary
             Name(import.Symbol);
             writer.Write(import.Limit.Access.Count);
             foreach (var access in import.Limit.Access) writer.Write((byte)access);
-            writer.Write(import.Limit.ReturnArguments.Count);
+            // Existing origin indices remain byte-identical. Bit 30 tags
+            // an explicitly declared descendant of the formal argument.
+            writer.Write(import.Limit.ReturnArguments.Count + import.Limit.DerivedReturns.Count);
             foreach (int origin in import.Limit.ReturnArguments.OrderBy(i => i)) writer.Write(origin);
+            foreach (int origin in import.Limit.DerivedReturns.OrderBy(i => i))
+                writer.Write(origin | PortableTypedModuleLinker.DerivedOriginFlag);
             Check();
         }
         var exports = (plan.Exports ?? []).OrderBy(e => e.Symbol, StringComparer.Ordinal).ToArray();
@@ -536,7 +538,11 @@ internal static class PortableTypedBinary
                 if (o > 0 && origins[o] <= origins[o - 1])
                     throw new InvalidDataException("Noncanonical typed return origins.");
             }
-            imports[i] = new(stub, module, symbol, new(Array.AsReadOnly(access), Array.AsReadOnly(origins)));
+            int[] direct = origins.Where(o => (o & PortableTypedModuleLinker.DerivedOriginFlag) == 0).ToArray();
+            int[] derived = origins.Where(o => (o & PortableTypedModuleLinker.DerivedOriginFlag) != 0)
+                .Select(o => o & ~PortableTypedModuleLinker.DerivedOriginFlag).ToArray();
+            imports[i] = new(stub, module, symbol,
+                new(Array.AsReadOnly(access), Array.AsReadOnly(direct), Array.AsReadOnly(derived)));
         }
         var exports = new PortableTypedExport[read.Count(Max, 9)];
         for (int i = 0; i < exports.Length; i++)

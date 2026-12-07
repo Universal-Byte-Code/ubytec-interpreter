@@ -331,6 +331,7 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
             t_uint64 size 0 t_uint64 start 0 t_uint64 flag 0 t_uint64 target 0
             t_uint64 typeRow 0 t_uint64 resultIndex 0 t_uint64 originCount 0
             t_uint64 previousOffset 0 t_uint64 previousSize 0
+            t_uint64 originArgument 0 t_uint64 originType 0 t_uint64 originRow 0 t_uint64 resultRow 0
         }
         if @contracts == 0 || @contractExtent == 0;
             return 0;
@@ -433,12 +434,26 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
             target = 0;
             while @j < @originCount;
                 flag = TemporalReadU32(@bytes, @cursor);
-                if @flag >= @arity || (@j != 0 && @flag <= @target);
+                originArgument = @flag & 0xBFFF_FFFF;
+                if @originArgument >= @arity || (@j != 0 && @flag <= @target);
                     return 0;
                 end;
-                // Exact contextual scalar descriptor for this restricted ABI.
-                if TemporalReadU32(@bytes, TemporalCellGet(@fn, 3) + @flag * 4) != @resultIndex;
-                    return 0;
+                originType = TemporalReadU32(@bytes, TemporalCellGet(@fn, 3) + @originArgument * 4);
+                if (@flag & 0x4000_0000) != 0;
+                    originRow = TemporalTypedTypeRow(@types, @originType);
+                    resultRow = TemporalTypedTypeRow(@types, @resultIndex);
+                    // Independent fixed-array parent and exact scalar leaf.
+                    // This is a declared may-origin, never a dynamic grant.
+                    if TemporalCellGet(@originRow, 2) != 256 || TemporalCellGet(@originRow, 3) != 1 || TemporalCellGet(@originRow, 1) != 34 || TemporalCellGet(@resultRow, 3) != 1 || TemporalCellGet(@resultRow, 1) != 7;
+                        return 0;
+                    end;
+                    if TemporalTypedModuleAggregateShape(@bytes, @types, @originType) % 256 != TemporalCellGet(@resultRow, 2) || TemporalReadU32(@bytes, TemporalCellGet(@resultRow, 0) + 3) != 0;
+                        return 0;
+                    end;
+                else;
+                    if @originType != @resultIndex;
+                        return 0;
+                    end;
                 end;
                 target = @flag;
                 cursor = @cursor + 4;

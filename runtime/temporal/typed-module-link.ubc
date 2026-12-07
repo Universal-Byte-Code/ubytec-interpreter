@@ -219,7 +219,7 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
     func TemporalTypedModuleProofRow(t_uint64 proofs,t_uint64 index) -> t_uint64 => TemporalCellAddress(@proofs, @index * 4);
 
     // Wire access bits 1/2 correspond to native effect bits 1/2.
-    // Return-origin membership is independently represented by bit 4.
+    // Direct and derived return membership use bits 4 and 8.
     func TemporalTypedModuleLimitMask(t_uint64 bytes,t_uint64 contract,t_uint64 argumentIndex) -> t_uint64
     {
         t_uint64 mask = TemporalAuthorityReadByte(@bytes, TemporalCellGet(@contract, 5) + @argumentIndex);
@@ -227,7 +227,10 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         t_uint64 i = 0;
         while @i < TemporalReadU32(@bytes, @offset);
             if TemporalReadU32(@bytes, @offset + 4 + @i * 4) == @argumentIndex;
-                return @mask + 4;
+                mask = @mask | 4;
+            end;
+            if TemporalReadU32(@bytes, @offset + 4 + @i * 4) == (@argumentIndex | 0x4000_0000);
+                mask = @mask | 8;
             end;
             ++i;
         end;
