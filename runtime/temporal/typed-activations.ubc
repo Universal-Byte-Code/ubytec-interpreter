@@ -30,6 +30,175 @@ module (name:"temporal_typed_activations",version:"0.1",author:"Ubytec")
         return 1;
     }
 
+    // Private experimental variable-frame arena, separate from the
+    // activation stack and guest identities. Header: initialized, logical
+    // frame capacity, depth, live payload cells, payload capacity, last
+    // activation ordinal. Five-cell rows: activation, function, offset,
+    // height bound, lexical bound. Payload follows the full row directory.
+    // All buffers/geometry belong to the trusted caller. This is not
+    // admission; future integration must bind bounds to an immutable proof.
+    func TemporalTypedFrameArenaCells(t_uint64 capacity,t_uint64 payloadCells) -> t_uint64
+    {
+        if @capacity == 0 || @capacity > 128 || @payloadCells < @capacity * 5 || @payloadCells > @capacity * 514;
+            return 0;
+        end;
+        return 6 + @capacity * 5 + @payloadCells;
+    }
+
+    func TemporalTypedFrameArenaValid(t_uint64 storage,t_uint64 extent) -> t_uint64
+    {
+        if @storage == 0 || @extent < 6 || @storage % 8 != 0 || @extent > (0xFFFF_FFFF_FFFF_FFFFUL - @storage) / 8;
+            return 0;
+        end;
+        if TemporalCellGet(@storage, 0) != 1;
+            return 0;
+        end;
+        t_uint64 capacity = TemporalCellGet(@storage, 1);
+        t_uint64 depth = TemporalCellGet(@storage, 2);
+        t_uint64 used = TemporalCellGet(@storage, 3);
+        t_uint64 payloadCells = TemporalCellGet(@storage, 4);
+        t_uint64 needed = TemporalTypedFrameArenaCells(@capacity, @payloadCells);
+        return @needed != 0 && @needed <= @extent && @depth <= @capacity && @used <= @payloadCells && (@depth != 0 || @used == 0);
+    }
+
+    func TemporalTypedFrameArenaInit(t_uint64 storage,t_uint64 extent,t_uint64 capacity,t_uint64 payloadCells) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedFrameArenaCells(@capacity, @payloadCells);
+        if @storage == 0 || @storage % 8 != 0 || @needed == 0 || @needed > @extent || @extent > (0xFFFF_FFFF_FFFF_FFFFUL - @storage) / 8;
+            return 0;
+        end;
+        t_uint64 i = 0;
+        // Vacant payload is never resolved. Push initializes every cell
+        // before publication; pop erases the retired payload.
+        while @i < 6 + @capacity * 5;
+            call TemporalCellSet(@storage, @i, 0);
+            ++i;
+        end;
+        call TemporalCellSet(@storage, 1, @capacity);
+        call TemporalCellSet(@storage, 4, @payloadCells);
+        call TemporalCellSet(@storage, 0, 1);
+        return 1;
+    }
+
+    func TemporalTypedFrameArenaRow(t_uint64 storage,t_uint64 index) -> t_uint64 => TemporalCellAddress(@storage, 6 + @index * 5);
+
+    func TemporalTypedFrameArenaPayload(t_uint64 storage,t_uint64 offset) -> t_uint64 => TemporalCellAddress(@storage, 6 + TemporalCellGet(@storage, 1) * 5 + @offset);
+
+    // Check an active row before resolving any address. The directory
+    // is private state, not an externally supplied checkpoint.
+    func TemporalTypedFrameArenaResolve(t_uint64 storage,t_uint64 extent,t_uint64 level,t_uint64 activation,t_uint64 fn) -> t_uint64
+    {
+        if !TemporalTypedFrameArenaValid(@storage, @extent) || @level == 0 || @level > TemporalCellGet(@storage, 2) || @activation == 0;
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedFrameArenaRow(@storage, @level - 1);
+        if TemporalCellGet(@row, 0) != @activation || TemporalCellGet(@row, 1) != @fn;
+            return 0;
+        end;
+        t_uint64 offset = TemporalCellGet(@row, 2);
+        t_uint64 height = TemporalCellGet(@row, 3);
+        t_uint64 lexical = TemporalCellGet(@row, 4);
+        t_uint64 cells = TemporalTypedFrameCellsSized(@height, @lexical);
+        t_uint64 used = TemporalCellGet(@storage, 3);
+        if @cells == 0 || @offset > @used || @cells > @used - @offset;
+            return 0;
+        end;
+        t_uint64 payload = TemporalTypedFrameArenaPayload(@storage, @offset);
+        if TemporalCellGet(@payload, 2 * (@height + 1)) != @activation;
+            return 0;
+        end;
+        return @payload;
+    }
+
+    // 0 invalid, 1 available, 2 existing logical frame quota, 3 host
+    // physical storage shortage. Neither preflight nor a failed push
+    // consumes an identity. Status 3 must never become a guest trap:
+    // execution integration must provision/grow backing storage or prove
+    // sufficient capacity for every admitted call under the existing quota.
+    func TemporalTypedFrameArenaPreflight(t_uint64 storage,t_uint64 extent,t_uint64 activation,t_uint64 height,t_uint64 lexical) -> t_uint64
+    {
+        if !TemporalTypedFrameArenaValid(@storage, @extent) || @activation == 0 || @activation <= TemporalCellGet(@storage, 5);
+            return 0;
+        end;
+        t_uint64 cells = TemporalTypedFrameCellsSized(@height, @lexical);
+        if @cells == 0;
+            return 0;
+        end;
+        t_uint64 depth = TemporalCellGet(@storage, 2);
+        if @depth != 0;
+            t_uint64 top = TemporalTypedFrameArenaRow(@storage, @depth - 1);
+            if TemporalTypedFrameArenaResolve(@storage, @extent, @depth, TemporalCellGet(@top, 0), TemporalCellGet(@top, 1)) == 0 || TemporalCellGet(@top, 2) + TemporalTypedFrameCellsSized(TemporalCellGet(@top, 3), TemporalCellGet(@top, 4)) != TemporalCellGet(@storage, 3);
+                return 0;
+            end;
+        end;
+        if @depth == TemporalCellGet(@storage, 1);
+            return 2;
+        end;
+        if @cells > TemporalCellGet(@storage, 4) - TemporalCellGet(@storage, 3);
+            return 3;
+        end;
+        return 1;
+    }
+
+    // Caller serializes preflight and publication with the logical CALL.
+    func TemporalTypedFrameArenaPush(t_uint64 storage,t_uint64 extent,t_uint64 activation,t_uint64 fn,t_uint64 height,t_uint64 lexical) -> t_uint64
+    {
+        t_uint64 status = TemporalTypedFrameArenaPreflight(@storage, @extent, @activation, @height, @lexical);
+        if @status != 1;
+            return @status;
+        end;
+        t_uint64 used = TemporalCellGet(@storage, 3);
+        t_uint64 depth = TemporalCellGet(@storage, 2);
+        t_uint64 cells = TemporalTypedFrameCellsSized(@height, @lexical);
+        if !TemporalTypedFrameInitSized(TemporalTypedFrameArenaPayload(@storage, @used), @cells, @height, @lexical, @activation);
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedFrameArenaRow(@storage, @depth);
+        call TemporalCellSet(@row, 0, @activation);
+        call TemporalCellSet(@row, 1, @fn);
+        call TemporalCellSet(@row, 2, @used);
+        call TemporalCellSet(@row, 3, @height);
+        call TemporalCellSet(@row, 4, @lexical);
+        call TemporalCellSet(@storage, 3, @used + @cells);
+        call TemporalCellSet(@storage, 5, @activation);
+        call TemporalCellSet(@storage, 2, @depth + 1);
+        return 1;
+    }
+
+    // Only the top frame can retire. Caller must already have completed
+    // the semantic loan/individual/authority retirement. Physical reuse
+    // never resets the last issued activation ordinal.
+    func TemporalTypedFrameArenaPop(t_uint64 storage,t_uint64 extent,t_uint64 activation,t_uint64 fn) -> t_uint64
+    {
+        if !TemporalTypedFrameArenaValid(@storage, @extent);
+            return 0;
+        end;
+        t_uint64 depth = TemporalCellGet(@storage, 2);
+        t_uint64 payload = TemporalTypedFrameArenaResolve(@storage, @extent, @depth, @activation, @fn);
+        if @payload == 0;
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedFrameArenaRow(@storage, @depth - 1);
+        t_uint64 offset = TemporalCellGet(@row, 2);
+        t_uint64 cells = TemporalTypedFrameCellsSized(TemporalCellGet(@row, 3), TemporalCellGet(@row, 4));
+        if @offset + @cells != TemporalCellGet(@storage, 3);
+            return 0;
+        end;
+        t_uint64 i = 0;
+        while @i < @cells;
+            call TemporalCellSet(@payload, @i, 0);
+            ++i;
+        end;
+        i = 0;
+        while @i < 5;
+            call TemporalCellSet(@row, @i, 0);
+            ++i;
+        end;
+        call TemporalCellSet(@storage, 3, @offset);
+        call TemporalCellSet(@storage, 2, @depth - 1);
+        return 1;
+    }
+
     func TemporalTypedActivationTop(t_uint64 frames) -> t_uint64
     {
         t_uint64 depth = TemporalCellGet(@frames, 3);

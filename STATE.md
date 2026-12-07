@@ -1,7 +1,7 @@
 # Current engineering state
 
 Snapshot: 2026-12-07, parent revision
-[fecb3f7](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/fecb3f75fbf4fe5e70af0b836c563da80cacece9).
+[35a16aa](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/35a16aade4524034ed6776328d87d07d162535f7).
 This file records checkpoints, not current live CI or a completion percentage.
 Re-read exact branch, PR and test evidence before continuing.
 
@@ -56,12 +56,22 @@ Re-read exact branch, PR and test evidence before continuing.
   (193.132 s, 1,140,592,640 B peak, no OOM). Execution still uses fixed
   capacity wrappers; no checkpoint wire change or measured runtime savings.
 
+- Private variable-frame LIFO arena implemented and verified independently.
+  Checked payload extents, exact layout, monotonic activation ordinals,
+  top-only retirement and zeroization, and distinct logical quota versus
+  host storage shortage. Both geometry extremes support all 128 existing
+  logical frames. Focused geometry/frame/scope/arena suite: 16 passed.
+  Uncached worker job f815b77d61a94f97ac6bb35444ad807c passed 3,756 tests
+  and TRX conformance (190.858 s, 1,083,527,168 B peak, no OOM).
+  This is not yet a switched execution path or a runtime memory benchmark.
+
 ## Next checkpoint
 
-Introduce a private variable-frame LIFO arena with checked extents,
-non-reused activation identities and transactional preflight. Bind
-immutable geometry to full admission before switching execution;
-preserve existing logical frame quotas and distinguish host physical
-storage exhaustion. Keep checkpoint representation stable via explicit
-projection/reconstruction; do not use physical addresses as identities.
-No runtime execution layout or virtual cell size has changed yet.
+Bind per-function geometry to the immutable fully admitted medium v20
+receipt, reusing exact interned type proof in private scratch. Derive a
+conservative payload budget equal to maximum certified frame cells times
+the existing logical depth quota, so any call sequence fits. Integrate
+arena access in dispatch, call/return, preparation, effects and
+checkpoint projection/reconstruction before enabling compact execution.
+Keep other profiles unchanged until independently verified. No virtual
+cell size or checkpoint wire format has changed.
