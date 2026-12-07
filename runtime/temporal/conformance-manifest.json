@@ -4139,6 +4139,14 @@
       ]
     },
     {
+      "id": "GRAM-058",
+      "columns": [
+        "Contextual mnemonic resolution independent of entity identifiers",
+        "—",
+        "Normative design decision; audit declarations, references, assignment, call, qualified mnemonic, core/extension conflicts and extension-import stability"
+      ]
+    },
+    {
       "id": "CORE-00",
       "columns": [
         "TRAP",
@@ -7226,7 +7234,48 @@
       "profile": "indexed-direct-only-int64"
     }
   ],
-  "decisions": {},
+  "decisions": {
+    "SEM-CORE-25/OPFORM-04": {
+      "disposition": "not_applicable",
+      "reason": "Unary scalar stack signature consumes exactly one operand; two explicit operands or a mixed consumed stack+inline pair is outside this instruction's arity. A pre-existing protected prefix is not an operand."
+    },
+    "SEM-CORE-25/OPFORM-05": {
+      "disposition": "not_applicable",
+      "reason": "Unary scalar stack signature consumes exactly one operand; two explicit operands or a mixed consumed stack+inline pair is outside this instruction's arity. A pre-existing protected prefix is not an operand."
+    },
+    "SEM-CORE-26/OPFORM-04": {
+      "disposition": "not_applicable",
+      "reason": "Unary scalar stack signature consumes exactly one operand; two explicit operands or a mixed consumed stack+inline pair is outside this instruction's arity. A pre-existing protected prefix is not an operand."
+    },
+    "SEM-CORE-26/OPFORM-05": {
+      "disposition": "not_applicable",
+      "reason": "Unary scalar stack signature consumes exactly one operand; two explicit operands or a mixed consumed stack+inline pair is outside this instruction's arity. A pre-existing protected prefix is not an operand."
+    },
+    "SEM-CORE-27/OPFORM-04": {
+      "disposition": "not_applicable",
+      "reason": "Unary scalar stack signature consumes exactly one operand; two explicit operands or a mixed consumed stack+inline pair is outside this instruction's arity. A pre-existing protected prefix is not an operand."
+    },
+    "SEM-CORE-27/OPFORM-05": {
+      "disposition": "not_applicable",
+      "reason": "Unary scalar stack signature consumes exactly one operand; two explicit operands or a mixed consumed stack+inline pair is outside this instruction's arity. A pre-existing protected prefix is not an operand."
+    },
+    "SEM-CORE-28/OPFORM-04": {
+      "disposition": "not_applicable",
+      "reason": "Unary scalar stack signature consumes exactly one operand; two explicit operands or a mixed consumed stack+inline pair is outside this instruction's arity. A pre-existing protected prefix is not an operand."
+    },
+    "SEM-CORE-28/OPFORM-05": {
+      "disposition": "not_applicable",
+      "reason": "Unary scalar stack signature consumes exactly one operand; two explicit operands or a mixed consumed stack+inline pair is outside this instruction's arity. A pre-existing protected prefix is not an operand."
+    },
+    "SEM-CORE-33/OPFORM-04": {
+      "disposition": "not_applicable",
+      "reason": "Unary scalar stack signature consumes exactly one operand; two explicit operands or a mixed consumed stack+inline pair is outside this instruction's arity. A pre-existing protected prefix is not an operand."
+    },
+    "SEM-CORE-33/OPFORM-05": {
+      "disposition": "not_applicable",
+      "reason": "Unary scalar stack signature consumes exactly one operand; two explicit operands or a mixed consumed stack+inline pair is outside this instruction's arity. A pre-existing protected prefix is not an operand."
+    }
+  },
   "inline_cases": [
     {
       "id": "SEM-CORE-20/OPFORM-04",
@@ -7686,6 +7735,2264 @@
       "expected": "1",
       "profile": "indexed-direct-only-int64",
       "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_UGE_Mixed"
+    }
+  ],
+  "typed_scalar_cases": [
+    {
+      "id": "SEM-CORE-20/Char8/evaluated",
+      "mnemonic": "ADD",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 2,
+      "expected_bits": "9"
+    },
+    {
+      "id": "SEM-CORE-21/Char8/evaluated",
+      "mnemonic": "SUB",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 2,
+      "expected_bits": "3"
+    },
+    {
+      "id": "SEM-CORE-22/Char8/evaluated",
+      "mnemonic": "MUL",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 2,
+      "expected_bits": "18"
+    },
+    {
+      "id": "SEM-CORE-23/Char8/evaluated",
+      "mnemonic": "DIV",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-24/Char8/evaluated",
+      "mnemonic": "MOD",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-25/Char8/evaluated",
+      "mnemonic": "INC",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 1,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-26/Char8/evaluated",
+      "mnemonic": "DEC",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 1,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-27/Char8/evaluated",
+      "mnemonic": "NEG",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 1,
+      "expected_bits": "250"
+    },
+    {
+      "id": "SEM-CORE-28/Char8/evaluated",
+      "mnemonic": "ABS",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 1,
+      "expected_bits": "6"
+    },
+    {
+      "id": "SEM-CORE-29/Char8/evaluated",
+      "mnemonic": "UDIV",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-2A/Char8/evaluated",
+      "mnemonic": "UMOD",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-30/Char8/evaluated",
+      "mnemonic": "AND",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-31/Char8/evaluated",
+      "mnemonic": "OR",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 2,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-32/Char8/evaluated",
+      "mnemonic": "XOR",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 2,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-33/Char8/evaluated",
+      "mnemonic": "NOT",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 1,
+      "expected_bits": "249"
+    },
+    {
+      "id": "SEM-CORE-34/Char8/evaluated",
+      "mnemonic": "SHL",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 2,
+      "expected_bits": "48"
+    },
+    {
+      "id": "SEM-CORE-35/Char8/evaluated",
+      "mnemonic": "SHR",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-36/Char8/evaluated",
+      "mnemonic": "LSHR",
+      "type": "Char8",
+      "result_type": "Char8",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-40/Char8/evaluated",
+      "mnemonic": "EQ",
+      "type": "Char8",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-41/Char8/evaluated",
+      "mnemonic": "NEQ",
+      "type": "Char8",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-42/Char8/evaluated",
+      "mnemonic": "LT",
+      "type": "Char8",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-43/Char8/evaluated",
+      "mnemonic": "LE",
+      "type": "Char8",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-44/Char8/evaluated",
+      "mnemonic": "GT",
+      "type": "Char8",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-45/Char8/evaluated",
+      "mnemonic": "GE",
+      "type": "Char8",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-46/Char8/evaluated",
+      "mnemonic": "ULT",
+      "type": "Char8",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-47/Char8/evaluated",
+      "mnemonic": "ULE",
+      "type": "Char8",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-48/Char8/evaluated",
+      "mnemonic": "UGT",
+      "type": "Char8",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-49/Char8/evaluated",
+      "mnemonic": "UGE",
+      "type": "Char8",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-20/Char16/evaluated",
+      "mnemonic": "ADD",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 2,
+      "expected_bits": "9"
+    },
+    {
+      "id": "SEM-CORE-21/Char16/evaluated",
+      "mnemonic": "SUB",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 2,
+      "expected_bits": "3"
+    },
+    {
+      "id": "SEM-CORE-22/Char16/evaluated",
+      "mnemonic": "MUL",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 2,
+      "expected_bits": "18"
+    },
+    {
+      "id": "SEM-CORE-23/Char16/evaluated",
+      "mnemonic": "DIV",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-24/Char16/evaluated",
+      "mnemonic": "MOD",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-25/Char16/evaluated",
+      "mnemonic": "INC",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 1,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-26/Char16/evaluated",
+      "mnemonic": "DEC",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 1,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-27/Char16/evaluated",
+      "mnemonic": "NEG",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 1,
+      "expected_bits": "65530"
+    },
+    {
+      "id": "SEM-CORE-28/Char16/evaluated",
+      "mnemonic": "ABS",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 1,
+      "expected_bits": "6"
+    },
+    {
+      "id": "SEM-CORE-29/Char16/evaluated",
+      "mnemonic": "UDIV",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-2A/Char16/evaluated",
+      "mnemonic": "UMOD",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-30/Char16/evaluated",
+      "mnemonic": "AND",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-31/Char16/evaluated",
+      "mnemonic": "OR",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 2,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-32/Char16/evaluated",
+      "mnemonic": "XOR",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 2,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-33/Char16/evaluated",
+      "mnemonic": "NOT",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 1,
+      "expected_bits": "65529"
+    },
+    {
+      "id": "SEM-CORE-34/Char16/evaluated",
+      "mnemonic": "SHL",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 2,
+      "expected_bits": "48"
+    },
+    {
+      "id": "SEM-CORE-35/Char16/evaluated",
+      "mnemonic": "SHR",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-36/Char16/evaluated",
+      "mnemonic": "LSHR",
+      "type": "Char16",
+      "result_type": "Char16",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-40/Char16/evaluated",
+      "mnemonic": "EQ",
+      "type": "Char16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-41/Char16/evaluated",
+      "mnemonic": "NEQ",
+      "type": "Char16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-42/Char16/evaluated",
+      "mnemonic": "LT",
+      "type": "Char16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-43/Char16/evaluated",
+      "mnemonic": "LE",
+      "type": "Char16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-44/Char16/evaluated",
+      "mnemonic": "GT",
+      "type": "Char16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-45/Char16/evaluated",
+      "mnemonic": "GE",
+      "type": "Char16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-46/Char16/evaluated",
+      "mnemonic": "ULT",
+      "type": "Char16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-47/Char16/evaluated",
+      "mnemonic": "ULE",
+      "type": "Char16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-48/Char16/evaluated",
+      "mnemonic": "UGT",
+      "type": "Char16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-49/Char16/evaluated",
+      "mnemonic": "UGE",
+      "type": "Char16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-20/Byte/evaluated",
+      "mnemonic": "ADD",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 2,
+      "expected_bits": "9"
+    },
+    {
+      "id": "SEM-CORE-21/Byte/evaluated",
+      "mnemonic": "SUB",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 2,
+      "expected_bits": "3"
+    },
+    {
+      "id": "SEM-CORE-22/Byte/evaluated",
+      "mnemonic": "MUL",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 2,
+      "expected_bits": "18"
+    },
+    {
+      "id": "SEM-CORE-23/Byte/evaluated",
+      "mnemonic": "DIV",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-24/Byte/evaluated",
+      "mnemonic": "MOD",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-25/Byte/evaluated",
+      "mnemonic": "INC",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 1,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-26/Byte/evaluated",
+      "mnemonic": "DEC",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 1,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-27/Byte/evaluated",
+      "mnemonic": "NEG",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 1,
+      "expected_bits": "250"
+    },
+    {
+      "id": "SEM-CORE-28/Byte/evaluated",
+      "mnemonic": "ABS",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 1,
+      "expected_bits": "6"
+    },
+    {
+      "id": "SEM-CORE-29/Byte/evaluated",
+      "mnemonic": "UDIV",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-2A/Byte/evaluated",
+      "mnemonic": "UMOD",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-30/Byte/evaluated",
+      "mnemonic": "AND",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-31/Byte/evaluated",
+      "mnemonic": "OR",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 2,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-32/Byte/evaluated",
+      "mnemonic": "XOR",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 2,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-33/Byte/evaluated",
+      "mnemonic": "NOT",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 1,
+      "expected_bits": "249"
+    },
+    {
+      "id": "SEM-CORE-34/Byte/evaluated",
+      "mnemonic": "SHL",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 2,
+      "expected_bits": "48"
+    },
+    {
+      "id": "SEM-CORE-35/Byte/evaluated",
+      "mnemonic": "SHR",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-36/Byte/evaluated",
+      "mnemonic": "LSHR",
+      "type": "Byte",
+      "result_type": "Byte",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-40/Byte/evaluated",
+      "mnemonic": "EQ",
+      "type": "Byte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-41/Byte/evaluated",
+      "mnemonic": "NEQ",
+      "type": "Byte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-42/Byte/evaluated",
+      "mnemonic": "LT",
+      "type": "Byte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-43/Byte/evaluated",
+      "mnemonic": "LE",
+      "type": "Byte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-44/Byte/evaluated",
+      "mnemonic": "GT",
+      "type": "Byte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-45/Byte/evaluated",
+      "mnemonic": "GE",
+      "type": "Byte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-46/Byte/evaluated",
+      "mnemonic": "ULT",
+      "type": "Byte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-47/Byte/evaluated",
+      "mnemonic": "ULE",
+      "type": "Byte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-48/Byte/evaluated",
+      "mnemonic": "UGT",
+      "type": "Byte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-49/Byte/evaluated",
+      "mnemonic": "UGE",
+      "type": "Byte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-20/SByte/evaluated",
+      "mnemonic": "ADD",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 2,
+      "expected_bits": "9"
+    },
+    {
+      "id": "SEM-CORE-21/SByte/evaluated",
+      "mnemonic": "SUB",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 2,
+      "expected_bits": "3"
+    },
+    {
+      "id": "SEM-CORE-22/SByte/evaluated",
+      "mnemonic": "MUL",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 2,
+      "expected_bits": "18"
+    },
+    {
+      "id": "SEM-CORE-23/SByte/evaluated",
+      "mnemonic": "DIV",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-24/SByte/evaluated",
+      "mnemonic": "MOD",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-25/SByte/evaluated",
+      "mnemonic": "INC",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 1,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-26/SByte/evaluated",
+      "mnemonic": "DEC",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 1,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-27/SByte/evaluated",
+      "mnemonic": "NEG",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 1,
+      "expected_bits": "18446744073709551610"
+    },
+    {
+      "id": "SEM-CORE-28/SByte/evaluated",
+      "mnemonic": "ABS",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 1,
+      "expected_bits": "6"
+    },
+    {
+      "id": "SEM-CORE-29/SByte/evaluated",
+      "mnemonic": "UDIV",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-2A/SByte/evaluated",
+      "mnemonic": "UMOD",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-30/SByte/evaluated",
+      "mnemonic": "AND",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-31/SByte/evaluated",
+      "mnemonic": "OR",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 2,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-32/SByte/evaluated",
+      "mnemonic": "XOR",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 2,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-33/SByte/evaluated",
+      "mnemonic": "NOT",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 1,
+      "expected_bits": "18446744073709551609"
+    },
+    {
+      "id": "SEM-CORE-34/SByte/evaluated",
+      "mnemonic": "SHL",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 2,
+      "expected_bits": "48"
+    },
+    {
+      "id": "SEM-CORE-35/SByte/evaluated",
+      "mnemonic": "SHR",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-36/SByte/evaluated",
+      "mnemonic": "LSHR",
+      "type": "SByte",
+      "result_type": "SByte",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-40/SByte/evaluated",
+      "mnemonic": "EQ",
+      "type": "SByte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-41/SByte/evaluated",
+      "mnemonic": "NEQ",
+      "type": "SByte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-42/SByte/evaluated",
+      "mnemonic": "LT",
+      "type": "SByte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-43/SByte/evaluated",
+      "mnemonic": "LE",
+      "type": "SByte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-44/SByte/evaluated",
+      "mnemonic": "GT",
+      "type": "SByte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-45/SByte/evaluated",
+      "mnemonic": "GE",
+      "type": "SByte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-46/SByte/evaluated",
+      "mnemonic": "ULT",
+      "type": "SByte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-47/SByte/evaluated",
+      "mnemonic": "ULE",
+      "type": "SByte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-48/SByte/evaluated",
+      "mnemonic": "UGT",
+      "type": "SByte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-49/SByte/evaluated",
+      "mnemonic": "UGE",
+      "type": "SByte",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-20/UInt16/evaluated",
+      "mnemonic": "ADD",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 2,
+      "expected_bits": "9"
+    },
+    {
+      "id": "SEM-CORE-21/UInt16/evaluated",
+      "mnemonic": "SUB",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 2,
+      "expected_bits": "3"
+    },
+    {
+      "id": "SEM-CORE-22/UInt16/evaluated",
+      "mnemonic": "MUL",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 2,
+      "expected_bits": "18"
+    },
+    {
+      "id": "SEM-CORE-23/UInt16/evaluated",
+      "mnemonic": "DIV",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-24/UInt16/evaluated",
+      "mnemonic": "MOD",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-25/UInt16/evaluated",
+      "mnemonic": "INC",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 1,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-26/UInt16/evaluated",
+      "mnemonic": "DEC",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 1,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-27/UInt16/evaluated",
+      "mnemonic": "NEG",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 1,
+      "expected_bits": "65530"
+    },
+    {
+      "id": "SEM-CORE-28/UInt16/evaluated",
+      "mnemonic": "ABS",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 1,
+      "expected_bits": "6"
+    },
+    {
+      "id": "SEM-CORE-29/UInt16/evaluated",
+      "mnemonic": "UDIV",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-2A/UInt16/evaluated",
+      "mnemonic": "UMOD",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-30/UInt16/evaluated",
+      "mnemonic": "AND",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-31/UInt16/evaluated",
+      "mnemonic": "OR",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 2,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-32/UInt16/evaluated",
+      "mnemonic": "XOR",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 2,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-33/UInt16/evaluated",
+      "mnemonic": "NOT",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 1,
+      "expected_bits": "65529"
+    },
+    {
+      "id": "SEM-CORE-34/UInt16/evaluated",
+      "mnemonic": "SHL",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 2,
+      "expected_bits": "48"
+    },
+    {
+      "id": "SEM-CORE-35/UInt16/evaluated",
+      "mnemonic": "SHR",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-36/UInt16/evaluated",
+      "mnemonic": "LSHR",
+      "type": "UInt16",
+      "result_type": "UInt16",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-40/UInt16/evaluated",
+      "mnemonic": "EQ",
+      "type": "UInt16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-41/UInt16/evaluated",
+      "mnemonic": "NEQ",
+      "type": "UInt16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-42/UInt16/evaluated",
+      "mnemonic": "LT",
+      "type": "UInt16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-43/UInt16/evaluated",
+      "mnemonic": "LE",
+      "type": "UInt16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-44/UInt16/evaluated",
+      "mnemonic": "GT",
+      "type": "UInt16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-45/UInt16/evaluated",
+      "mnemonic": "GE",
+      "type": "UInt16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-46/UInt16/evaluated",
+      "mnemonic": "ULT",
+      "type": "UInt16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-47/UInt16/evaluated",
+      "mnemonic": "ULE",
+      "type": "UInt16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-48/UInt16/evaluated",
+      "mnemonic": "UGT",
+      "type": "UInt16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-49/UInt16/evaluated",
+      "mnemonic": "UGE",
+      "type": "UInt16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-20/Int16/evaluated",
+      "mnemonic": "ADD",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 2,
+      "expected_bits": "9"
+    },
+    {
+      "id": "SEM-CORE-21/Int16/evaluated",
+      "mnemonic": "SUB",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 2,
+      "expected_bits": "3"
+    },
+    {
+      "id": "SEM-CORE-22/Int16/evaluated",
+      "mnemonic": "MUL",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 2,
+      "expected_bits": "18"
+    },
+    {
+      "id": "SEM-CORE-23/Int16/evaluated",
+      "mnemonic": "DIV",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-24/Int16/evaluated",
+      "mnemonic": "MOD",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-25/Int16/evaluated",
+      "mnemonic": "INC",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 1,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-26/Int16/evaluated",
+      "mnemonic": "DEC",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 1,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-27/Int16/evaluated",
+      "mnemonic": "NEG",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 1,
+      "expected_bits": "18446744073709551610"
+    },
+    {
+      "id": "SEM-CORE-28/Int16/evaluated",
+      "mnemonic": "ABS",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 1,
+      "expected_bits": "6"
+    },
+    {
+      "id": "SEM-CORE-29/Int16/evaluated",
+      "mnemonic": "UDIV",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-2A/Int16/evaluated",
+      "mnemonic": "UMOD",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-30/Int16/evaluated",
+      "mnemonic": "AND",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-31/Int16/evaluated",
+      "mnemonic": "OR",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 2,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-32/Int16/evaluated",
+      "mnemonic": "XOR",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 2,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-33/Int16/evaluated",
+      "mnemonic": "NOT",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 1,
+      "expected_bits": "18446744073709551609"
+    },
+    {
+      "id": "SEM-CORE-34/Int16/evaluated",
+      "mnemonic": "SHL",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 2,
+      "expected_bits": "48"
+    },
+    {
+      "id": "SEM-CORE-35/Int16/evaluated",
+      "mnemonic": "SHR",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-36/Int16/evaluated",
+      "mnemonic": "LSHR",
+      "type": "Int16",
+      "result_type": "Int16",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-40/Int16/evaluated",
+      "mnemonic": "EQ",
+      "type": "Int16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-41/Int16/evaluated",
+      "mnemonic": "NEQ",
+      "type": "Int16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-42/Int16/evaluated",
+      "mnemonic": "LT",
+      "type": "Int16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-43/Int16/evaluated",
+      "mnemonic": "LE",
+      "type": "Int16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-44/Int16/evaluated",
+      "mnemonic": "GT",
+      "type": "Int16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-45/Int16/evaluated",
+      "mnemonic": "GE",
+      "type": "Int16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-46/Int16/evaluated",
+      "mnemonic": "ULT",
+      "type": "Int16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-47/Int16/evaluated",
+      "mnemonic": "ULE",
+      "type": "Int16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-48/Int16/evaluated",
+      "mnemonic": "UGT",
+      "type": "Int16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-49/Int16/evaluated",
+      "mnemonic": "UGE",
+      "type": "Int16",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-20/UInt32/evaluated",
+      "mnemonic": "ADD",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 2,
+      "expected_bits": "9"
+    },
+    {
+      "id": "SEM-CORE-21/UInt32/evaluated",
+      "mnemonic": "SUB",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 2,
+      "expected_bits": "3"
+    },
+    {
+      "id": "SEM-CORE-22/UInt32/evaluated",
+      "mnemonic": "MUL",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 2,
+      "expected_bits": "18"
+    },
+    {
+      "id": "SEM-CORE-23/UInt32/evaluated",
+      "mnemonic": "DIV",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-24/UInt32/evaluated",
+      "mnemonic": "MOD",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-25/UInt32/evaluated",
+      "mnemonic": "INC",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 1,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-26/UInt32/evaluated",
+      "mnemonic": "DEC",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 1,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-27/UInt32/evaluated",
+      "mnemonic": "NEG",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 1,
+      "expected_bits": "4294967290"
+    },
+    {
+      "id": "SEM-CORE-28/UInt32/evaluated",
+      "mnemonic": "ABS",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 1,
+      "expected_bits": "6"
+    },
+    {
+      "id": "SEM-CORE-29/UInt32/evaluated",
+      "mnemonic": "UDIV",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-2A/UInt32/evaluated",
+      "mnemonic": "UMOD",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-30/UInt32/evaluated",
+      "mnemonic": "AND",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-31/UInt32/evaluated",
+      "mnemonic": "OR",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 2,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-32/UInt32/evaluated",
+      "mnemonic": "XOR",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 2,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-33/UInt32/evaluated",
+      "mnemonic": "NOT",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 1,
+      "expected_bits": "4294967289"
+    },
+    {
+      "id": "SEM-CORE-34/UInt32/evaluated",
+      "mnemonic": "SHL",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 2,
+      "expected_bits": "48"
+    },
+    {
+      "id": "SEM-CORE-35/UInt32/evaluated",
+      "mnemonic": "SHR",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-36/UInt32/evaluated",
+      "mnemonic": "LSHR",
+      "type": "UInt32",
+      "result_type": "UInt32",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-40/UInt32/evaluated",
+      "mnemonic": "EQ",
+      "type": "UInt32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-41/UInt32/evaluated",
+      "mnemonic": "NEQ",
+      "type": "UInt32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-42/UInt32/evaluated",
+      "mnemonic": "LT",
+      "type": "UInt32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-43/UInt32/evaluated",
+      "mnemonic": "LE",
+      "type": "UInt32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-44/UInt32/evaluated",
+      "mnemonic": "GT",
+      "type": "UInt32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-45/UInt32/evaluated",
+      "mnemonic": "GE",
+      "type": "UInt32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-46/UInt32/evaluated",
+      "mnemonic": "ULT",
+      "type": "UInt32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-47/UInt32/evaluated",
+      "mnemonic": "ULE",
+      "type": "UInt32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-48/UInt32/evaluated",
+      "mnemonic": "UGT",
+      "type": "UInt32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-49/UInt32/evaluated",
+      "mnemonic": "UGE",
+      "type": "UInt32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-20/Int32/evaluated",
+      "mnemonic": "ADD",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 2,
+      "expected_bits": "9"
+    },
+    {
+      "id": "SEM-CORE-21/Int32/evaluated",
+      "mnemonic": "SUB",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 2,
+      "expected_bits": "3"
+    },
+    {
+      "id": "SEM-CORE-22/Int32/evaluated",
+      "mnemonic": "MUL",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 2,
+      "expected_bits": "18"
+    },
+    {
+      "id": "SEM-CORE-23/Int32/evaluated",
+      "mnemonic": "DIV",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-24/Int32/evaluated",
+      "mnemonic": "MOD",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-25/Int32/evaluated",
+      "mnemonic": "INC",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 1,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-26/Int32/evaluated",
+      "mnemonic": "DEC",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 1,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-27/Int32/evaluated",
+      "mnemonic": "NEG",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 1,
+      "expected_bits": "18446744073709551610"
+    },
+    {
+      "id": "SEM-CORE-28/Int32/evaluated",
+      "mnemonic": "ABS",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 1,
+      "expected_bits": "6"
+    },
+    {
+      "id": "SEM-CORE-29/Int32/evaluated",
+      "mnemonic": "UDIV",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-2A/Int32/evaluated",
+      "mnemonic": "UMOD",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-30/Int32/evaluated",
+      "mnemonic": "AND",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-31/Int32/evaluated",
+      "mnemonic": "OR",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 2,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-32/Int32/evaluated",
+      "mnemonic": "XOR",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 2,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-33/Int32/evaluated",
+      "mnemonic": "NOT",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 1,
+      "expected_bits": "18446744073709551609"
+    },
+    {
+      "id": "SEM-CORE-34/Int32/evaluated",
+      "mnemonic": "SHL",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 2,
+      "expected_bits": "48"
+    },
+    {
+      "id": "SEM-CORE-35/Int32/evaluated",
+      "mnemonic": "SHR",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-36/Int32/evaluated",
+      "mnemonic": "LSHR",
+      "type": "Int32",
+      "result_type": "Int32",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-40/Int32/evaluated",
+      "mnemonic": "EQ",
+      "type": "Int32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-41/Int32/evaluated",
+      "mnemonic": "NEQ",
+      "type": "Int32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-42/Int32/evaluated",
+      "mnemonic": "LT",
+      "type": "Int32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-43/Int32/evaluated",
+      "mnemonic": "LE",
+      "type": "Int32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-44/Int32/evaluated",
+      "mnemonic": "GT",
+      "type": "Int32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-45/Int32/evaluated",
+      "mnemonic": "GE",
+      "type": "Int32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-46/Int32/evaluated",
+      "mnemonic": "ULT",
+      "type": "Int32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-47/Int32/evaluated",
+      "mnemonic": "ULE",
+      "type": "Int32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-48/Int32/evaluated",
+      "mnemonic": "UGT",
+      "type": "Int32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-49/Int32/evaluated",
+      "mnemonic": "UGE",
+      "type": "Int32",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-20/UInt64/evaluated",
+      "mnemonic": "ADD",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 2,
+      "expected_bits": "9"
+    },
+    {
+      "id": "SEM-CORE-21/UInt64/evaluated",
+      "mnemonic": "SUB",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 2,
+      "expected_bits": "3"
+    },
+    {
+      "id": "SEM-CORE-22/UInt64/evaluated",
+      "mnemonic": "MUL",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 2,
+      "expected_bits": "18"
+    },
+    {
+      "id": "SEM-CORE-23/UInt64/evaluated",
+      "mnemonic": "DIV",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-24/UInt64/evaluated",
+      "mnemonic": "MOD",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-25/UInt64/evaluated",
+      "mnemonic": "INC",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 1,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-26/UInt64/evaluated",
+      "mnemonic": "DEC",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 1,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-27/UInt64/evaluated",
+      "mnemonic": "NEG",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 1,
+      "expected_bits": "18446744073709551610"
+    },
+    {
+      "id": "SEM-CORE-28/UInt64/evaluated",
+      "mnemonic": "ABS",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 1,
+      "expected_bits": "6"
+    },
+    {
+      "id": "SEM-CORE-29/UInt64/evaluated",
+      "mnemonic": "UDIV",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-2A/UInt64/evaluated",
+      "mnemonic": "UMOD",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-30/UInt64/evaluated",
+      "mnemonic": "AND",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-31/UInt64/evaluated",
+      "mnemonic": "OR",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 2,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-32/UInt64/evaluated",
+      "mnemonic": "XOR",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 2,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-33/UInt64/evaluated",
+      "mnemonic": "NOT",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 1,
+      "expected_bits": "18446744073709551609"
+    },
+    {
+      "id": "SEM-CORE-34/UInt64/evaluated",
+      "mnemonic": "SHL",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 2,
+      "expected_bits": "48"
+    },
+    {
+      "id": "SEM-CORE-35/UInt64/evaluated",
+      "mnemonic": "SHR",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-36/UInt64/evaluated",
+      "mnemonic": "LSHR",
+      "type": "UInt64",
+      "result_type": "UInt64",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-40/UInt64/evaluated",
+      "mnemonic": "EQ",
+      "type": "UInt64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-41/UInt64/evaluated",
+      "mnemonic": "NEQ",
+      "type": "UInt64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-42/UInt64/evaluated",
+      "mnemonic": "LT",
+      "type": "UInt64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-43/UInt64/evaluated",
+      "mnemonic": "LE",
+      "type": "UInt64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-44/UInt64/evaluated",
+      "mnemonic": "GT",
+      "type": "UInt64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-45/UInt64/evaluated",
+      "mnemonic": "GE",
+      "type": "UInt64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-46/UInt64/evaluated",
+      "mnemonic": "ULT",
+      "type": "UInt64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-47/UInt64/evaluated",
+      "mnemonic": "ULE",
+      "type": "UInt64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-48/UInt64/evaluated",
+      "mnemonic": "UGT",
+      "type": "UInt64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-49/UInt64/evaluated",
+      "mnemonic": "UGE",
+      "type": "UInt64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-20/Int64/evaluated",
+      "mnemonic": "ADD",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 2,
+      "expected_bits": "9"
+    },
+    {
+      "id": "SEM-CORE-21/Int64/evaluated",
+      "mnemonic": "SUB",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 2,
+      "expected_bits": "3"
+    },
+    {
+      "id": "SEM-CORE-22/Int64/evaluated",
+      "mnemonic": "MUL",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 2,
+      "expected_bits": "18"
+    },
+    {
+      "id": "SEM-CORE-23/Int64/evaluated",
+      "mnemonic": "DIV",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-24/Int64/evaluated",
+      "mnemonic": "MOD",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-25/Int64/evaluated",
+      "mnemonic": "INC",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 1,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-26/Int64/evaluated",
+      "mnemonic": "DEC",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 1,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-27/Int64/evaluated",
+      "mnemonic": "NEG",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 1,
+      "expected_bits": "18446744073709551610"
+    },
+    {
+      "id": "SEM-CORE-28/Int64/evaluated",
+      "mnemonic": "ABS",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 1,
+      "expected_bits": "6"
+    },
+    {
+      "id": "SEM-CORE-29/Int64/evaluated",
+      "mnemonic": "UDIV",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-2A/Int64/evaluated",
+      "mnemonic": "UMOD",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-30/Int64/evaluated",
+      "mnemonic": "AND",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 2,
+      "expected_bits": "2"
+    },
+    {
+      "id": "SEM-CORE-31/Int64/evaluated",
+      "mnemonic": "OR",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 2,
+      "expected_bits": "7"
+    },
+    {
+      "id": "SEM-CORE-32/Int64/evaluated",
+      "mnemonic": "XOR",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 2,
+      "expected_bits": "5"
+    },
+    {
+      "id": "SEM-CORE-33/Int64/evaluated",
+      "mnemonic": "NOT",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 1,
+      "expected_bits": "18446744073709551609"
+    },
+    {
+      "id": "SEM-CORE-34/Int64/evaluated",
+      "mnemonic": "SHL",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 2,
+      "expected_bits": "48"
+    },
+    {
+      "id": "SEM-CORE-35/Int64/evaluated",
+      "mnemonic": "SHR",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-36/Int64/evaluated",
+      "mnemonic": "LSHR",
+      "type": "Int64",
+      "result_type": "Int64",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-40/Int64/evaluated",
+      "mnemonic": "EQ",
+      "type": "Int64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-41/Int64/evaluated",
+      "mnemonic": "NEQ",
+      "type": "Int64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-42/Int64/evaluated",
+      "mnemonic": "LT",
+      "type": "Int64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-43/Int64/evaluated",
+      "mnemonic": "LE",
+      "type": "Int64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-44/Int64/evaluated",
+      "mnemonic": "GT",
+      "type": "Int64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-45/Int64/evaluated",
+      "mnemonic": "GE",
+      "type": "Int64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-46/Int64/evaluated",
+      "mnemonic": "ULT",
+      "type": "Int64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-47/Int64/evaluated",
+      "mnemonic": "ULE",
+      "type": "Int64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-48/Int64/evaluated",
+      "mnemonic": "UGT",
+      "type": "Int64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-49/Int64/evaluated",
+      "mnemonic": "UGE",
+      "type": "Int64",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
+    },
+    {
+      "id": "SEM-CORE-40/Bool/evaluated",
+      "mnemonic": "EQ",
+      "type": "Bool",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "0"
+    },
+    {
+      "id": "SEM-CORE-41/Bool/evaluated",
+      "mnemonic": "NEQ",
+      "type": "Bool",
+      "result_type": "Bool",
+      "arity": 2,
+      "expected_bits": "1"
     }
   ]
 }

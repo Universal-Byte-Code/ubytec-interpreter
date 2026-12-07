@@ -376,6 +376,12 @@ Each row tracks one production or behavior, not every combination. Evidence here
 | GRAM-056 | process relation A <-> B | `SourceLexicalCoverageTests.OperatorsAreEitherExecutableSourceOrExplicitlyReserved` (1) | two exact directed relations |
 | GRAM-057 | extension-qualified mnemonic | — | package selection, collision and profile support |
 
+| GRAM-058 | Contextual mnemonic resolution independent of entity identifiers | — | Normative design decision; audit declarations, references, assignment, call, qualified mnemonic, core/extension conflicts and extension-import stability |
+
+### Normative lexical design: contextual mnemonics (implementation pending)
+
+Extending the ISA must not reduce the identifier vocabulary available to a programmer. Structural grammar words remain reserved where required; opcode mnemonics are contextual, not globally reserved. Declarations and entity references use lexical entity scope; assignment and invocation syntax must resolve entities even if the spelling coincides with a visible mnemonic. Instruction-head positions resolve ISA identities; ambiguity between visible extension mnemonics requires explicit namespace qualification. Importing an extension must not invalidate previously legal entity names. Keep opcode operands unparenthesized (parentheses group individual expressions), function calls parenthesized and infix expressions consumed by an explicit expression context. No alias for standalone infix symbols is implied. Example target: `t_int64 add = 20; add @add, 22; add = 50; return @add;`. The current parser checks the mnemonic registry before some expression forms; both lexer token categories and source resolution require collision tests. This is a normative requirement, not an implementation claim. Test every registered core/extension mnemonic in relevant entity positions, including mixed-case and qualified spellings, and reject true ambiguous ISA references deterministically.
+
 ## C. ISA identity inventory (not an execution claim)
 
 ### C1. Every assigned core opcode
@@ -600,6 +606,10 @@ For scalar core opcodes, the explicit source syntax is now:
 Examples: `add 20, 22;`, `push 50; sub 8;`, `neg -42;`, `add @x, (@y * 2);`. Raw opcode constructors continue to reject surplus wire operands. AST source rows expand consistently with operations to avoid shifting later statement attribution.
 
 The manifest generates 51 individually named literal and mixed cases for the indexed DirectOnly int64 profile, plus explicit nested-expression, mutation-order, malformed operand, fault and typed designation fixtures. This increment is pending exact-head CI; OPFORM-03–10 remain audit candidates until each scoped contract is verified. Nested calls, nominal authority, other typed widths and actual typed-resident/temporal differential paths remain separate work. See [CONFORMANCE.md](CONFORMANCE.md).
+
+### D3. Typed width matrix and disposition audit
+
+The ordinary .NET and autonomous UBC workflows at b6912546 all passed the prior inline increment. There are 224 candidate IDs; ten combinations are arity-inapplicable (unary instructions with two explicit operands or a consumed stack+inline pair), and 214 remain open. One inline literal for a binary operation is the mixed form, not a unary operation. The 282 typed cases (ten admitted integer/character types × 28, plus Bool EQ/NEQ) are mandatory CI evidence, not automatically closed candidate contracts. Test result types and canonical return boundaries under the current 64-bit intermediate cell model. Int128/UInt128/Half/Float32/Float64/Float128 remain unresolved, not reserved or excluded from the ultimate language. The additional authority-list syntax case separates named delegation commas from actual operand delimiters; successful parsing is not proof of authority admission or execution. No new permission or implicit declassification is allowed.
 
 ## E. Required cross-product and anti-regression gate
 

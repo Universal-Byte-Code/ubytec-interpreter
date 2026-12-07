@@ -87,7 +87,8 @@ def projection(existing):
     ]
     return dict(schema_version=1, runtime=runtime, language=language,
                 operand_candidates=candidates, scalar_cases=existing["scalar_cases"],
-                decisions=existing["decisions"], inline_cases=inline_fixtures(existing["scalar_cases"]))
+                decisions=existing["decisions"], inline_cases=inline_fixtures(existing["scalar_cases"]),
+                typed_scalar_cases=typed_scalar_fixtures(existing["scalar_cases"]))
 
 
 def inline_fixtures(scalar_cases):
@@ -105,6 +106,31 @@ def inline_fixtures(scalar_cases):
                                  body=body, expected=row["expected"], profile=row["profile"],
                                  test=f"Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarInline_{row['mnemonic']}_{suffix}"))
     return fixtures
+
+
+def typed_scalar_fixtures(scalar_cases):
+    types = ("Char8", "Char16", "Byte", "SByte", "UInt16", "Int16",
+             "UInt32", "Int32", "UInt64", "Int64", "Bool")
+    expected = dict(ADD=9, SUB=3, MUL=18, DIV=2, MOD=0, INC=7, DEC=5, NEG=-6,
+                    ABS=6, UDIV=2, UMOD=0, AND=2, OR=7, XOR=5, NOT=-7, SHL=48,
+                    SHR=0, LSHR=0, EQ=0, NEQ=1, LT=0, LE=0, GT=1, GE=1,
+                    ULT=0, ULE=0, UGT=1, UGE=1)
+    unsigned_widths = dict(Char8=8, Char16=16, Byte=8, UInt16=16, UInt32=32, UInt64=64)
+    cases = []
+    for typ in types:
+        for row in scalar_cases:
+            op = row["mnemonic"]
+            if typ == "Bool" and op not in ("EQ", "NEQ"):
+                continue
+            arity = len(row["body"].splitlines()) - 2
+            result = "Bool" if row["id"][9:10] == "4" else typ
+            bits = expected[op]
+            if result != "Bool" and typ in unsigned_widths:
+                bits %= 1 << unsigned_widths[typ]
+            cases.append(dict(id=f"{row['id']}/{typ}/evaluated", mnemonic=op,
+                              type=typ, result_type=result, arity=arity,
+                              expected_bits=str(bits % (1 << 64))))
+    return cases
 
 
 def check_unique(rows_, label):
@@ -241,6 +267,10 @@ def required_tests(m):
         "ScalarInlineMalformedOperandsReject": 6,
         "ScalarInlineArithmeticFaultMatchesLedger": 1,
         "ScalarInlineTypedOracleRetainsDesignationSemantics": 1,
+        "ScalarInlineTypedWidthsMatchTemporalRuntime": len(m["typed_scalar_cases"]),
+        "ScalarInlineNestedCallsMatchTypedTemporalRuntime": 1,
+        "ScalarInlineDeniesUnevaluatedDesignationAndImplicitConversion": 1,
+        "ScalarInlineAuthorityListPreservesCategories": 1,
     }.items():
         requirements["Ubytec.Tests.PortableSelfHostedTemporalTests." + name] = minimum
     valid_ids = {row["id"] for row in m["language"] + m["operand_candidates"]}
@@ -333,7 +363,7 @@ def main():
         self_test()
     existing = load(MANIFEST)
     m = projection(existing)
-    for key in ("runtime", "language", "operand_candidates", "scalar_cases", "inline_cases"):
+    for key in ("runtime", "language", "operand_candidates", "scalar_cases", "inline_cases", "typed_scalar_cases"):
         check_unique(m[key], key)
     check_catalog(m)
     requirements = required_tests(m)
@@ -360,7 +390,7 @@ def main():
         errors.append(f"strict closure refused: {len(runtime_open)} runtime rows and {len(undecided)} language/form dispositions remain open")
     report = dict(runtime_status=dict(Counter(r["status"] for r in m["runtime"])),
                   language_rows=len(m["language"]), operand_candidates=len(m["operand_candidates"]),
-                  generated_scalar_cases=len(m["scalar_cases"]), generated_inline_cases=len(m["inline_cases"]),
+                  generated_scalar_cases=len(m["scalar_cases"]), generated_inline_cases=len(m["inline_cases"]), typed_scalar_cases=len(m["typed_scalar_cases"]),
                   required_test_methods=len(requirements),
                   evidence_checked=bool(args.trx_dir), open_runtime=runtime_open,
                   undecided_language=undecided, errors=errors,
@@ -371,6 +401,7 @@ def main():
                  f"Language rows: {len(m['language'])}", f"Inline candidates: {len(m['operand_candidates'])}",
                  f"Generated scalar stack cases: {len(m['scalar_cases'])}",
                  f"Generated scalar inline cases: {len(m['inline_cases'])}",
+                 f"Typed scalar width cases: {len(m['typed_scalar_cases'])}",
                  f"Exact required test methods: {len(requirements)}", f"TRX evidence checked: {bool(args.trx_dir)}", "",
                  "| Runtime status | Rows |", "|---|---:|"]
         lines.extend(f"| {k} | {v} |" for k,v in sorted(report["runtime_status"].items()))
