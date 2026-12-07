@@ -239,6 +239,17 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
     // effects, including recursive cycles across independently typed modules.
     // No executable receipt or residence is created. The caller must not
     // treat a successful structural binding marker alone as semantic proof.
+    // Conventional contextual descriptors may have any admitted depth.
+    // Common-medium invocation and aggregate execution remain separate gates.
+    func TemporalTypedResidentInvocationType(t_uint64 row,t_uint64 allowVoid) -> t_uint64
+    {
+        t_uint64 depth = TemporalCellGet(@row, 3);
+        if @depth > 128 || TemporalCellGet(@row, 1) != @depth + 6 || TemporalCellGet(@row, 2) > 11;
+            return 0;
+        end;
+        return TemporalCellGet(@row, 2) != 0 || (@allowVoid != 0 && @depth == 0);
+    }
+
     func TemporalTypedProveModuleBindingsCore(t_uint64 modules,t_uint64 moduleExtent,t_uint64 count,t_uint64 bindings,t_uint64 bindingExtent,t_uint64 registry,t_uint64 registrySize,t_uint64 proofs,t_uint64 proofExtent,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 workExtent) -> t_uint64
     {
         local
@@ -273,12 +284,12 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
             fn = 0;
             while @fn < TemporalCellGet(@functions, 0);
                 row = TemporalTypedFunctionRow(@functions, @fn);
-                if !TemporalTypedMediumInvocationType(TemporalTypedTypeRow(@types, TemporalCellGet(@row, 2)), 1);
+                if !TemporalTypedResidentInvocationType(TemporalTypedTypeRow(@types, TemporalCellGet(@row, 2)), 1);
                     return 0;
                 end;
                 i = 0;
                 while @i < TemporalCellGet(@row, 0);
-                    if !TemporalTypedMediumInvocationType(TemporalTypedTypeRow(@types, TemporalReadU32(TemporalCellGet(@caller, 2), TemporalCellGet(@row, 3) + @i * 4)), 0);
+                    if !TemporalTypedResidentInvocationType(TemporalTypedTypeRow(@types, TemporalReadU32(TemporalCellGet(@caller, 2), TemporalCellGet(@row, 3) + @i * 4)), 0);
                         return 0;
                     end;
                     ++i;

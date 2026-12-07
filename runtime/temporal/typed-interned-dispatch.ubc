@@ -260,7 +260,7 @@ module (name:"temporal_typed_interned_dispatch",version:"0.1",author:"Ubytec")
                                         end;
                                         first = TemporalCellGet(@values, @height - 1);
                                         second = TemporalCellGet(@values, @height);
-                                        if !TemporalTypedInternedContentValid(@run, @context, @activation, @leftKey, @first) || !TemporalTypedInternedContentValid(@run, @context, @activation, @rightKey, @second);
+                                        if !TemporalTypedResidentIdentityValid(@run, @context, @activation, @leftKey, @first) || !TemporalTypedResidentIdentityValid(@run, @context, @activation, @rightKey, @second);
                                             return 0;
                                         end;
                                         bits = @first == @second;

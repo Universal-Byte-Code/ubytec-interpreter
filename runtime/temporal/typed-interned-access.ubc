@@ -139,6 +139,30 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
         return TemporalTypedInternedCommonResolved(@run, @context, @key, @bits, 0);
     }
 
+    // Identity observation is not content access. The resident verifier
+    // treats a designation read through a loan as unproven: comparison
+    // is allowed, but further dereference/delegation requires a real loan.
+    func TemporalTypedResidentIdentityValid(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 key,t_uint64 bits) -> t_uint64
+    {
+        if TemporalCellGet(@run, 0) != 2;
+            return TemporalTypedInternedContentValid(@run, @context, @activation, @key, @bits);
+        end;
+        t_uint64 pool = TemporalTypedInternedPool(@run);
+        if !TemporalTypedInternValid(@pool, @key);
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedInternRow(@pool, @key);
+        if TemporalCellGet(@row, 0) != 1;
+            return 0;
+        end;
+        t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1);
+        if @arena == 0;
+            return 0;
+        end;
+        t_uint64 individual = TemporalTypedIndividualFind(@arena, @context, @bits);
+        return @individual != 0 && TemporalCellGet(@individual, 4) == TemporalCellGet(@row, 3);
+    }
+
     func TemporalTypedInternedStoragePrimitive(t_uint64 pool,t_uint64 key) -> t_uint64
     {
         if !TemporalTypedInternValid(@pool, @key);
@@ -195,8 +219,14 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
             return 0;
         end;
         t_uint64 bits = TemporalCellGet(@row, 5);
-        if !TemporalTypedInternedContentValid(@run, @context, @activation, @key, @bits);
-            return 0;
+        if TemporalCellGet(@run, 0) == 2 && TemporalCellGet(@row, 1) != @activation && TemporalTypedInternEvaluate(TemporalTypedInternedPool(@run), @key) != 0;
+            if !TemporalTypedResidentIdentityValid(@run, @context, @activation, @key, @bits);
+                return 0;
+            end;
+        else;
+            if !TemporalTypedInternedContentValid(@run, @context, @activation, @key, @bits);
+                return 0;
+            end;
         end;
         call TemporalCellSet(@output, 0, @bits);
         return 1;

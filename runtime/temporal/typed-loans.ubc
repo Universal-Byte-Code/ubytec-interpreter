@@ -69,7 +69,29 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
             return 0;
         end;
         t_uint64 row = TemporalTypedInternRow(@pool, @key);
-        return TemporalCellGet(@row, 0) == 0 && TemporalCellGet(@row, 5) != 0 && ((@mask & 2) == 0 || (TemporalCellGet(@row, 6) & 1536) == 0);
+        // A contextual reference cell may itself be borrowed, but a
+        // loan cannot write a designation-valued cell or grant authority
+        // over its contents. Common-domain suffixes are not local loans.
+        if TemporalCellGet(@row, 5) == 0 || ((@mask & 2) != 0 && (TemporalCellGet(@row, 6) & 1536) != 0);
+            return 0;
+        end;
+        if TemporalCellGet(@row, 0) == 0;
+            return 1;
+        end;
+        if (@mask & 2) != 0;
+            return 0;
+        end;
+        while @key != 0;
+            row = TemporalTypedInternRow(@pool, @key);
+            if TemporalCellGet(@row, 0) == 0;
+                return 1;
+            end;
+            if TemporalCellGet(@row, 0) != 1;
+                return 0;
+            end;
+            key = TemporalCellGet(@row, 3);
+        end;
+        return 0;
     }
 
     func TemporalTypedLoanActive(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 borrower,t_uint64 identity,t_uint64 key,t_uint64 mask,t_uint64 token) -> t_uint64

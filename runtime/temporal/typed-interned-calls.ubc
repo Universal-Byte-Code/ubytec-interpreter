@@ -14,6 +14,32 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
         return TemporalCellGet(@row, 0) == 1 && TemporalCellGet(@row, 4) == 1 && TemporalCellGet(@row, 5) != 0;
     }
 
+    // Only the conventional resident path admits recursive contextual
+    // signatures. Walk the entire chain so no common-domain suffix is
+    // accidentally accepted as a contextual loan.
+    func TemporalTypedResidentCallType(t_uint64 run,t_uint64 pool,t_uint64 key,t_uint64 allowVoid) -> t_uint64
+    {
+        if TemporalCellGet(@run, 0) != 2;
+            return TemporalTypedInternedCallType(@pool, @key, @allowVoid);
+        end;
+        if !TemporalTypedInternValid(@pool, @key);
+            return 0;
+        end;
+        while @key != 0;
+            t_uint64 row = TemporalTypedInternRow(@pool, @key);
+            t_uint64 tag = TemporalCellGet(@row, 0);
+            if @tag == 0;
+                return TemporalCellGet(@row, 5) != 0 || @allowVoid != 0;
+            end;
+            if @tag != 1 || TemporalCellGet(@row, 5) == 0;
+                return 0;
+            end;
+            key = TemporalCellGet(@row, 3);
+            allowVoid = 0;
+        end;
+        return 0;
+    }
+
     // Consume arguments from the admitted CALL site and actual parent
     // stack. No caller-supplied target, type IDs or authority masks.
     // Preflight all operands and capacities before allocating a child.
@@ -120,14 +146,14 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
         end;
         first = @height - @arity;
         key = TemporalTypedResidentFrameWire(@run, @pool, @targetOrdinal, TemporalCellGet(@callee, 2));
-        if !TemporalTypedInternedCallType(@pool, @key, 1) || (!TemporalTypedFlowVoid(@pool, @key) && @first == 64);
+        if !TemporalTypedResidentCallType(@run, @pool, @key, 1) || (!TemporalTypedFlowVoid(@pool, @key) && @first == 64);
             return 0;
         end;
         keys = TemporalTypedOperandKeys(@operands, @depth);
         values = TemporalTypedOperandBits(@operands, @depth);
         while @i < @arity;
             key = TemporalTypedResidentFrameWire(@run, @pool, @targetOrdinal, TemporalReadU32(@bytes, TemporalCellGet(@callee, 3) + @i * 4));
-            if !TemporalTypedInternedCallType(@pool, @key, 0) || TemporalCellGet(@keys, @first + @i + 1) != @key;
+            if !TemporalTypedResidentCallType(@run, @pool, @key, 0) || TemporalCellGet(@keys, @first + @i + 1) != @key;
                 return 0;
             end;
             bits = TemporalCellGet(@values, @first + @i + 1);
@@ -249,7 +275,7 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             return 0;
         end;
         key = TemporalTypedResidentFrameWire(@run, @pool, @ordinal, TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 2));
-        if !TemporalTypedInternedCallType(@pool, @key, 1);
+        if !TemporalTypedResidentCallType(@run, @pool, @key, 1);
             return 0;
         end;
         height = TemporalCellGet(@frame, 3);
