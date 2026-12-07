@@ -424,6 +424,29 @@ public sealed partial class PortableSelfHostedTemporalTests
             compactBoundary: shape == "call" ? 7 : 8);
     }
 
+    [Theory]
+    [InlineData("nested")]
+    [InlineData("recursive")]
+    [InlineData("loan-void")]
+    [InlineData("loan-return")]
+    public void NativeCompactCallsPreserveResultsAndRetireActivationStorage(string shape)
+    {
+        string source = shape switch
+        {
+            "nested" => TypedInlineSource("add Sum(10, Twice(5)), Sum(11, 11); return;", PrimitiveType.Int64,
+                "func Twice(t_int64 n) -> t_int64 { return @n * 2; } func Sum(t_int64 a, t_int64 b) -> t_int64 { return @a + @b; }"),
+            "recursive" => TypedInlineSource("return Recurse(2);", PrimitiveType.Int64,
+                "func Recurse(t_int64 n) -> t_int64 { if @n == 0; return 42; end; return Recurse(@n - 1); }"),
+            "loan-void" => TypedInlineSource("t_int64 x 41; call Mutate(x); return @x;", PrimitiveType.Int64,
+                "func Mutate(t_int64& target) -> t_void { ++@target; }"),
+            "loan-return" => TypedInlineSource("t_int64 x 42; t_int64& ref = Identity(x); return @@ref;", PrimitiveType.Int64,
+                "func Identity(t_int64& target) -> t_int64& { return @target; }"),
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        };
+        AssertNativeTypedInline(source, 42, PrimitiveType.Int64);
+        AssertNativeTypedInline(source, 42, PrimitiveType.Int64, verifyGeometry: true, compactBoundary: 9);
+    }
+
     private static void AssertNativeTypedInline(string source, ulong expected, PrimitiveType resultType,
         bool verifyGeometry = false, int compactBoundary = 0)
     {
@@ -561,6 +584,58 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Marshal.Copy(poison, 0, operands, operandCells);
                 ulong Step() => Invoke("InternedDispatchLocalCompact", Addr(run), 1, Addr(result), 2,
                     Addr(storage), compactCells, Addr(geometry), (ulong)geometryCells);
+                if (compactBoundary == 9)
+                {
+                    ulong lastIssued = activation;
+                    int calls = 0, returns = 0, steps = 0;
+                    while (Read(frames, 3) != 0 && steps++ < fuel)
+                    {
+                        ulong statusValue = Step();
+                        ulong depthBefore = Read(frames, 3);
+                        ulong liveBefore = Read(storage, 3);
+                        if (statusValue == 7)
+                        {
+                            Assert.Equal(1UL, Invoke("InternedDispatchCallCompact", Addr(run), 1,
+                                Addr(storage), compactCells, Addr(geometry), (ulong)geometryCells));
+                            Assert.Equal(depthBefore + 1, Read(frames, 3));
+                            Assert.True(Read(storage, 3) > liveBefore);
+                            Assert.True(Read(frames, 4) > lastIssued);
+                            lastIssued = Read(frames, 4);
+                            ++calls;
+                        }
+                        else if (statusValue == 8)
+                        {
+                            Assert.Equal(depthBefore == 1 ? 2UL : 1UL,
+                                Invoke("InternedDispatchReturnCompact", Addr(run), 1, Addr(result), 2,
+                                    Addr(storage), compactCells, Addr(geometry), (ulong)geometryCells));
+                            Assert.Equal(depthBefore - 1, Read(frames, 3));
+                            ulong liveAfter = Read(storage, 3);
+                            Assert.True(liveAfter < liveBefore);
+                            for (ulong cell = liveAfter; cell < liveBefore; ++cell)
+                                Assert.Equal(0UL, Read(storage, checked(6 + 5 * frameCapacity + (int)cell)));
+                            ++returns;
+                        }
+                        else
+                            Assert.Equal(1UL, statusValue);
+                        Assert.Equal(Read(frames, 3), Read(storage, 2));
+                    }
+                    Assert.Equal(0UL, Read(frames, 3));
+                    Assert.Equal(0UL, Read(storage, 3));
+                    Assert.Equal(lastIssued, Read(storage, 5));
+                    Assert.True(calls > 0);
+                    Assert.Equal(calls + 1, returns);
+                    Assert.Equal(expected, Read(result, 1));
+                    for (int index = 0; index < individualCapacity; ++index)
+                        Assert.Equal(0UL, Read(arena, 4 + 6 * index));
+                    for (int index = 0; index < loanCapacity; ++index)
+                        Assert.Equal(0UL, Read(loans, 4 + 7 * index));
+                    long[] unchanged = new long[operandCells];
+                    Marshal.Copy(operands, unchanged, 0, operandCells);
+                    Assert.Equal(poison, unchanged);
+                    Assert.Equal(123456L, Marshal.ReadInt64(compact));
+                    Assert.Equal(123456L, Marshal.ReadInt64(storage, checked((int)compactCells * 8)));
+                    return;
+                }
                 ulong status = 0;
                 for (int step = 0; step < fuel; ++step)
                 {

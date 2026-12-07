@@ -1,7 +1,7 @@
 # Current engineering state
 
 Snapshot: 2026-12-07, parent revision
-[f5fcef5](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/f5fcef520dd69adfda94ca63914367863a8287b6).
+[2716534](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/27165346bb01dcc9a773ac3c79850a7a7406b980).
 This file records checkpoints, not current live CI or a completion percentage.
 Re-read exact branch, PR and test evidence before continuing.
 
@@ -85,11 +85,21 @@ Re-read exact branch, PR and test evidence before continuing.
   conformance (215.720 s, 1,059,008,512 B peak, no OOM).
   Experimental entry only; fixed production layout remains allocated.
 
+- Experimental compact CALL/RETURN shares the existing exact loan and
+  individual semantics. Four source-level fixtures cover nested calls,
+  recursive calls, void borrowing and returned designations. Retired
+  payload is zeroed, no identities reused, fixed buffer remains poisoned.
+  13 focused tests passed. Fresh worker job
+  44b2b4fa51384f2ebf825e806ee0653d passed 3,766 tests and TRX conformance
+  (189.337 s, 1,137,893,376 B peak, no OOM).
+  GitHub run 47900088874 on 2716534 reports startup_failure with no jobs;
+  this is not test failure evidence and independent CI is not green.
+
 ## Next checkpoint
 
-Integrate CALL/RETURN with the compact arena, preserving exact authority,
-loan and individual retirement. Then switch preparation, scheduler,
-effects and checkpoint projection/reconstruction. Preserve resident and
-legacy paths; compare fixed/compact ledgers, resources and recovery.
-No virtual cell size or checkpoint wire format has changed. Worker heavy
-profile is opt-in (2,800 MiB); ordinary validation remains standard.
+Prepare a distinct compact medium run without allocating fixed operands.
+Bind arena slices and geometry to that prepared run, rejecting legacy
+scheduler/checkpoint paths until adapted. Integrate effects and scheduler,
+then checkpoint projection/reconstruction; compare exact journals and
+resource outcomes. Preserve resident and legacy paths. No wire format
+or virtual cell size has changed.
