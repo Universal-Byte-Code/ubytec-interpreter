@@ -4,6 +4,11 @@ Baseline reviewed: `d1c250816877e3dfb0df7b9aaf95e7e92d3807a4`. This is a working
 
 Status: **open** = known missing counterpart or unresolved coverage; **partial** = mechanisms/fixtures in both, full differential evidence outstanding; **audit** = exact feature correspondence still to establish. No row is closed merely because CI passes on its current subset.
 
+
+## Machine-readable conformance gate
+
+See [CONFORMANCE.md](CONFORMANCE.md) and [conformance-manifest.json](conformance-manifest.json). The ordinary CI gate validates inventory drift, generated scalar fixtures and exact executed TRX evidence for scoped complete rows; the separate strict closure mode rejects all open runtime and language/form dispositions. The existing counts remain a reviewed inventory, not an effort percentage. Opt-in benchmark methods returning early in ordinary CI are not evidence of actual benchmark execution.
+
 ## Atomic capability ledger — 2026-12-07
 
 Reviewed **code** head: `7f2724ac6fd9e7e92895208d54246f9bb469a9d7`. Evidence: [Linux .NET job](https://github.com/Universal-Byte-Code/ubytec-interpreter/actions/runs/47787377096/job/146520833338) (3,359 passing tests plus 179 in an additional run; no skips reported in the latter), [Windows .NET job](https://github.com/Universal-Byte-Code/ubytec-interpreter/actions/runs/47787377096/job/146520832699), [9 successful PR workflows](https://github.com/Universal-Byte-Code/ubytec-interpreter/actions?query=head_sha%3A7f2724ac6fd9e7e92895208d54246f9bb469a9d7). This documentation-only inventory does not claim CI on a subsequent documentation commit. Every named test below was observed passing in the Linux job logs (not merely discovered by source search). Test case counts are log occurrences, not independent capabilities. Tests in `Ubytec.Tests/PortableSelfHostedTemporalTests*.cs` and `PortableSelfHostedCausalHistoryBenchmarkTests.cs` are linked by exact method name. No new test was executed here.
@@ -181,7 +186,7 @@ The atomic rows supersede broad status labels for tracking, not the normative re
 | PAR-CAUSAL-02.c | Periodic phases reconstruct interleaved history | EVIDENCE (not closed) | `NativeMediumCompactCausalPeriodicPhasesCompressInterleavedHistoryExactly` (1) | Native exact counter fixture |
 | PAR-CAUSAL-02.d | Adaptive period learning and change | EVIDENCE (not closed) | `NativeMediumCompactAdaptiveDirectoryLearnsAndChangesExactPeriods` (1) | Native exact fixture |
 | PAR-CAUSAL-02.e | Unequal cycle increments across affine rows | EVIDENCE (not closed) | `NativeMediumCompactAdaptiveDirectoryLearnsUnequalCycleIncrementsAcrossAffineRows` (1) | Native exact fixture |
-| PAR-CAUSAL-02.f | Eager/compact/affine/periodic/adaptive full runtime equivalence | BOTH / audit | `FiveNativeHistoryProfiles` (1) | Native benchmark corpus; exhaustive paired representations and fallback audit |
+| PAR-CAUSAL-02.f | Eager/compact/affine/periodic/adaptive full runtime equivalence | BOTH / audit | — | Opt-in benchmark (UBYTEC_NATIVE_HISTORY_BENCH=1); ordinary suite returns before work; require enabled workflow evidence and paired representation/fallback audit |
 | PAR-CAUSAL-03.a | Persistent carry roots and lattice counter equality | EVIDENCE (not closed) | `NativeCausalHierarchyPersistsCarryRootsAndMatchesManagedLattices` (1) | Managed oracle |
 | PAR-CAUSAL-03.b | Divergent root union and shared leaves | EVIDENCE (not closed) | `NativeCausalHierarchyJoinsDivergentRootsWithoutCopyingSharedLeaves` (1) | Managed counter oracle |
 | PAR-CAUSAL-03.c | Composite coalescing and historical roots | EVIDENCE (not closed) | `NativeCausalCompositeCoalescesEightLatticesAndSealsOneLeaf` (1) | Managed oracle |
@@ -262,7 +267,7 @@ The [language and instruction conformance inventory](LANGUAGE-PARITY.md) is a co
 
 Cross-index: WIRE ↔ CORE/EXT/TYPED identities and encoding; EXEC ↔ LEX/GRAM/TYPE/OPFORM and scalar semantics; LINK ↔ qualified identities and function ABI; MEDIA ↔ process relations, common-domain binders and payloads; AGG/NOM ↔ array, member, subtree and construction forms; AUTH/SECRET ↔ capability, delegation and declassification; TIME/CAUSAL/TJIT/JOURNAL ↔ committed effects, fuel, and history for every admitted operation; VERIFY ↔ manifest and generated source-to-both-runtime tests.
 
-The following 31 named **subcontracts** refine existing atomic parents, without inflating the 152 top-level atom count. Every test was observed passing in the Linux job at code head `7f2724ac6fd9e7e92895208d54246f9bb469a9d7`. All are **EVIDENCE (not closed)** in this pass: the precise managed/native matching contract, runtime entry scope and adversarial completeness must be established before closing a parent. An observed native-only test is not a confirmed missing managed implementation.
+The following 31 named **subcontracts** refine existing atomic parents, without inflating the 152 top-level atom count. 29 ordinary-suite tests were observed passing; two opt-in benchmark entries are retained as audit-only, not executed evidence. Linux job at code head `7f2724ac6fd9e7e92895208d54246f9bb469a9d7`. The 29 ordinary-suite entries are **EVIDENCE (not closed)**; the two opt-in entries are **AUDIT** in this pass: the precise managed/native matching contract, runtime entry scope and adversarial completeness must be established before closing a parent. An observed native-only test is not a confirmed missing managed implementation.
 
 | Subcontract ID | Contract | Executed test (Linux cases) | Remaining evidence |
 |---|---|---|---|
@@ -295,8 +300,8 @@ The following 31 named **subcontracts** refine existing atomic parents, without 
 | PAR-TJIT-02.c.2 | Periodic regional projection matches scalar at each cut | `NativePeriodicRegionalProjectionMatchesScalarAtEveryCut` (1) | Native projection; paired entry audit |
 | PAR-SECRET-01.c.1 | Protected projection with guarded predecessors and bounded scratch | `ProtectedNativeProjectionUsesGuardedPredecessorsAndFixedWorkspaces` (1) | Native primitive; confidential end-to-end admission |
 | PAR-STORAGE-01.b.1 | Directory descends levels and rotates without resident pointers | `NativeJournalDirectoryDescendsLevelsAndRotatesWithoutResidentPointers` (1) | Native storage primitive; durable recovery |
-| PAR-VERIFY-01.a.1 | Finite GCD program comparison at runtime entry | `FiniteGcdProgramComparison` (1) | Fixture evidence; extend finite application suite after parity |
-| PAR-VERIFY-01.a.2 | Finite paged program comparison | `FinitePagedProgramComparison` (1) | Fixture evidence; extend admitted profiles |
+| PAR-VERIFY-01.a.1 | Finite GCD program comparison at runtime entry | — | Opt-in UBYTEC_PROGRAM_BENCH=1; ordinary suite return is not execution evidence; require enabled benchmark artifacts |
+| PAR-VERIFY-01.a.2 | Finite paged program comparison | — | Opt-in UBYTEC_PROGRAM_BENCH=1; ordinary suite return is not execution evidence; require enabled benchmark artifacts |
 
 ## Historical family-level inventory
 

@@ -1,0 +1,7230 @@
+{
+  "schema_version": 1,
+  "runtime": [
+    {
+      "id": "PAR-LINK-01.a",
+      "contract": "Conventional v20 scalar import/export metadata projection",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeConventionalModuleContractProjectionMatchesManagedWire` (1)",
+      "remaining": "Encoded payload projection and invalid contract/bounds in supported profile"
+    },
+    {
+      "id": "PAR-LINK-01.b",
+      "contract": "Canonical Unicode names and ordinal binding",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeConventionalModuleContractProjectionMatchesManagedWire` (1)",
+      "remaining": "Structural evidence; all owned/profile name combinations remain"
+    },
+    {
+      "id": "PAR-LINK-01.c",
+      "contract": "Canonical conventional envelope and AST JSON",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeConventionalEnvelopeChecksJsonStructureAndOrdinalProperties` (1)",
+      "remaining": "Independent envelope acceptance/rejection; semantic AST admission separate"
+    },
+    {
+      "id": "PAR-LINK-01.d",
+      "contract": "Conventional function count bound",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeConventionalWireUsesManagedFunctionBound` (1)",
+      "remaining": "Managed-matched count boundary"
+    },
+    {
+      "id": "PAR-LINK-01.e",
+      "contract": "Independent aggregate table digest and framing",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeAggregateTableRawPreflightMatchesManagedDigestAndFraming` (1)",
+      "remaining": "Raw table contract only; not executable nominal admission"
+    },
+    {
+      "id": "PAR-LINK-01.f",
+      "contract": "Fixed scalar array type/opcode projection",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeConventionalModuleProjectsAggregateTypesAndOpcodes` (1)",
+      "remaining": "Projection evidence; executable operations separately tracked"
+    },
+    {
+      "id": "PAR-LINK-01.g",
+      "contract": "Owned v21–23 conventional module linking",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Audit complete wire and owned authority binding"
+    },
+    {
+      "id": "PAR-LINK-02.a",
+      "contract": "Module-local stub to provider binding, exact types",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeModuleSymbolBindingsPreserveLocalIndicesAndExactTypes` (1)",
+      "remaining": "Supported conventional profiles, structural and semantic proof"
+    },
+    {
+      "id": "PAR-LINK-02.b",
+      "contract": "Unresolved/private/duplicate and incompatible binding denial",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeModuleSymbolBindingsPreserveLocalIndicesAndExactTypes` (1)",
+      "remaining": "Exercised binding cases; wider nominal signatures separate"
+    },
+    {
+      "id": "PAR-LINK-02.c",
+      "contract": "Transitive imported read/write and return-origin effect proof",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeConventionalRecursiveModulesInferActualTransitiveEffects` (1)",
+      "remaining": "Actual graph and denied import ceiling in tested profile"
+    },
+    {
+      "id": "PAR-LINK-02.d",
+      "contract": "Mutually recursive module execution",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeConventionalRecursiveModulesInferActualTransitiveEffects` (1)",
+      "remaining": "Resident execution in supported profile; temporal scheduling separate"
+    },
+    {
+      "id": "PAR-LINK-02.e",
+      "contract": "Full nominal/owned import effect ABI",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Requires nominal executable and authority integration"
+    },
+    {
+      "id": "PAR-LINK-03.a",
+      "contract": "Resident-local CALL/RETURN without rebasing",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeModuleSymbolBindingsPreserveLocalIndicesAndExactTypes` (1)",
+      "remaining": "Separate artifacts and local indices"
+    },
+    {
+      "id": "PAR-LINK-03.b",
+      "contract": "Cross-residence borrowed contextual identity",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeResidentNestedContextualLoansPreserveExactOuterIdentity` (1)",
+      "remaining": "Tested recursive contextual signature"
+    },
+    {
+      "id": "PAR-LINK-03.c",
+      "contract": "Interleaved independent resident context dispatch",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeConventionalRecursiveModulesInferActualTransitiveEffects` (1)",
+      "remaining": "Resident path, not committed temporal multimodule history"
+    },
+    {
+      "id": "PAR-LINK-04.a",
+      "contract": "Immutable snapshot ownership and nonrecycled residence ordinals",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeResidentSessionOwnsSnapshotsAndNeverReusesOrdinals` (1)",
+      "remaining": "Native lifecycle tests; independent managed differential coverage not mapped"
+    },
+    {
+      "id": "PAR-LINK-04.b",
+      "contract": "Dependency closure and revision-bound rebind",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeModuleSymbolBindingsPreserveLocalIndicesAndExactTypes` (1)",
+      "remaining": "Session fixture; exhaustive lifecycle parity remains"
+    },
+    {
+      "id": "PAR-LINK-04.c",
+      "contract": "Session lock, image digest and persistent context ordinals",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeModuleSymbolBindingsPreserveLocalIndicesAndExactTypes` (1)",
+      "remaining": "Native session assertions; managed equivalence not separately mapped"
+    },
+    {
+      "id": "PAR-LINK-04.d",
+      "contract": "Session-owned nominal catalogue lifetime",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Private catalogue anchor exists; integrate ownership"
+    },
+    {
+      "id": "PAR-LINK-05.a",
+      "contract": "Temporal scheduler admits independently linked module graph",
+      "status": "MANAGED / native gap",
+      "evidence": "—",
+      "remaining": "Managed RunModules; native resident dispatcher not yet integrated with temporal scheduler"
+    },
+    {
+      "id": "PAR-LINK-05.b",
+      "contract": "Committed cross-module CALL/callee residence and causal identity",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Shared event contract and differential history"
+    },
+    {
+      "id": "PAR-LINK-05.c",
+      "contract": "Serial/parallel temporal multimodule equivalence",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Matched full application fixture"
+    },
+    {
+      "id": "PAR-WIRE-01.a",
+      "contract": "Malformed/truncated conventional envelope and unsupported code rejection",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeConventionalEnvelopeChecksJsonStructureAndOrdinalProperties` (1)",
+      "remaining": "Envelope/JSON profile; other versions tracked separately"
+    },
+    {
+      "id": "PAR-WIRE-01.b",
+      "contract": "Owned v23 typed function directory projection",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedFunctionReaderMatchesManagedV23FunctionDirectory` (1)",
+      "remaining": "Reader contract; execution not inferred"
+    },
+    {
+      "id": "PAR-WIRE-01.c",
+      "contract": "Owned v23 prefix, type table and tamper denial",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedOwnedPrefixReadsRealV23AndRejectsTamperedEnvelopeAndTypeTable` (1)",
+      "remaining": "Raw preflight, not full execution"
+    },
+    {
+      "id": "PAR-WIRE-01.d",
+      "contract": "Exact version/section/opcode/extension acceptance matrix",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Enumerate registry and all profiles; no silent fallback"
+    },
+    {
+      "id": "PAR-WIRE-01.e",
+      "contract": "Unreachable malformed instruction and lexical site rejection",
+      "status": "BOTH / audit",
+      "evidence": "—",
+      "remaining": "Existing independent verifiers; enumerate paired adversarial cases"
+    },
+    {
+      "id": "PAR-EXEC-01.a",
+      "contract": "Common scalar program results",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`CommonScalarProgramsAgreeAcrossFourExecutionPaths` (13)",
+      "remaining": "Four paths for fixture corpus; not every opcode/type combination"
+    },
+    {
+      "id": "PAR-EXEC-01.b",
+      "contract": "Arithmetic faults in temporal profiles",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`ArithmeticFaultsAgreeAcrossTemporalExecutors` (3)",
+      "remaining": "Exercised fault fixtures"
+    },
+    {
+      "id": "PAR-EXEC-01.c",
+      "contract": "Protected BLOCK execution and prefix preservation",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`TypedBlocksPreservePrefixAndMatchManagedLedger` (11)",
+      "remaining": "Paired execution and denied block cases"
+    },
+    {
+      "id": "PAR-EXEC-01.d",
+      "contract": "Stack transition and protected window kernel",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedStackTransitionsMatchManagedKernelIncludingProtectedPrefix` (1)",
+      "remaining": "Kernel parity; per-opcode executable sweep remains"
+    },
+    {
+      "id": "PAR-EXEC-01.e",
+      "contract": "Scalar condition and branching execution",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`ScalarConditionsMatchNativeAndPortableLedger` (8)",
+      "remaining": "Fixture corpus only"
+    },
+    {
+      "id": "PAR-EXEC-01.f",
+      "contract": "Scalar value expression evaluation",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`ScalarValueExpressionsMatchTemporalLedger` (10)",
+      "remaining": "Fixture corpus only"
+    },
+    {
+      "id": "PAR-EXEC-01.g",
+      "contract": "Checked/unchecked conversions, all widths, signedness and power",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedBlockConversionsAndPowerMatchScalarKernel` (1)",
+      "remaining": "Core checks; exhaustive paired opcode/type coverage remains"
+    },
+    {
+      "id": "PAR-EXEC-01.h",
+      "contract": "Full opcode and type-boundary matrix",
+      "status": "AUDIT",
+      "evidence": "—",
+      "remaining": "Inventory untested operations and effects"
+    },
+    {
+      "id": "PAR-EXEC-02.a",
+      "contract": "Callable-local activation and recursion ledger",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeCallableLocalMatchesManagedActivationLedger` (3)",
+      "remaining": "Matched callable profile and activation trace"
+    },
+    {
+      "id": "PAR-EXEC-02.b",
+      "contract": "Lexical binding escape denial",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`LexicalBindingEscapeIsRejectedByBothIndependentAdmissions` (1)",
+      "remaining": "Independent admission of tested escape"
+    },
+    {
+      "id": "PAR-EXEC-02.c",
+      "contract": "Loan budget and row reclamation",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeTypedLoanBudgetMatchesManagedAndReclaimsRows` (3)",
+      "remaining": "Matched sequential and capacity fixtures"
+    },
+    {
+      "id": "PAR-EXEC-02.d",
+      "contract": "Scope re-entry, retirement and fresh ordinals",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedScopeReentryRetiresOnlyExitedIndividualsAndRenewsOrdinals` (1)",
+      "remaining": "Native fixture; cross-runtime runtime-entry coverage audit"
+    },
+    {
+      "id": "PAR-EXEC-02.e",
+      "contract": "All instruction fuel, capacity and lifecycle fault boundaries",
+      "status": "BOTH / audit",
+      "evidence": "—",
+      "remaining": "Pair limits, cleanup and classification for all admitted profiles"
+    },
+    {
+      "id": "PAR-EXEC-03.a",
+      "contract": "Recursive contextual type binders and suffixes",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedDomainTypesPreserveRecursiveBindersAndExactSuffixes` (1)",
+      "remaining": "Type kernel contract"
+    },
+    {
+      "id": "PAR-EXEC-03.b",
+      "contract": "Distinct binder identity in type interning",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedInterningConstructsMissingSuffixesAndDistinguishesCollidingDomains` (1)",
+      "remaining": "Kernel evidence"
+    },
+    {
+      "id": "PAR-EXEC-03.c",
+      "contract": "Direct common scalar identity across same-context call",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeMediumFaultsAndWaitClosureAgreeWithManaged` (22)",
+      "remaining": "Implemented per increment; locate direct-call specific fixture before closing"
+    },
+    {
+      "id": "PAR-EXEC-03.d",
+      "contract": "Nested contextual loan across module call",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeResidentNestedContextualLoansPreserveExactOuterIdentity` (1)",
+      "remaining": "Exact outer identity in tested conventional signature"
+    },
+    {
+      "id": "PAR-EXEC-03.e",
+      "contract": "Nested/mixed common-domain invocation signatures",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Inventory all currently denied cases against shared contract"
+    },
+    {
+      "id": "PAR-MEDIA-01.a",
+      "contract": "Scalar process scheduler and committed ledger",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeUbytecSchedulerMatchesManagedLedger` (30)",
+      "remaining": "Paired scheduler corpus"
+    },
+    {
+      "id": "PAR-MEDIA-01.b",
+      "contract": "Fault isolation and wait/close scenarios",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeMediumFaultsAndWaitClosureAgreeWithManaged` (22)",
+      "remaining": "Materialized and paged scenarios in fixture"
+    },
+    {
+      "id": "PAR-MEDIA-01.c",
+      "contract": "Shared pending capacity across scalar/designation transports",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeMediumSharedMessageBudgetMatchesManagedAcrossTransports` (2)",
+      "remaining": "Both send order variants"
+    },
+    {
+      "id": "PAR-MEDIA-01.d",
+      "contract": "FIFO pipe ordering and causal edges",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedScalarPipeKernelPreservesFifoCausalityAndExactRelations` (1)",
+      "remaining": "Kernel coverage; end-to-end all transports audit"
+    },
+    {
+      "id": "PAR-MEDIA-01.e",
+      "contract": "Closed frontier cancellation/delivery",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedBatchClosedFrontierCancelsOrDeliversDeterministically` (8)",
+      "remaining": "Native assertions; pair all scenarios"
+    },
+    {
+      "id": "PAR-MEDIA-01.f",
+      "contract": "Canonical source-produced topology and full transport fault matrix",
+      "status": "BOTH / audit",
+      "evidence": "—",
+      "remaining": "Map all source and wire cases"
+    },
+    {
+      "id": "PAR-MEDIA-02.a",
+      "contract": "Static common identity and separate rights",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedStaticMediumSeparatesResolutionIdentityAndRights` (1)",
+      "remaining": "Native kernel; paired full lifecycle audit"
+    },
+    {
+      "id": "PAR-MEDIA-02.b",
+      "contract": "Dynamic creation and retirement without identity reuse",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedDynamicMediumPreservesIdentityAcrossRetirementAndNeverReusesQuota` (1)",
+      "remaining": "Native kernel; paired full lifecycle audit"
+    },
+    {
+      "id": "PAR-MEDIA-02.c",
+      "contract": "Shared read/write/add/CAS and writer dependencies",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedMediumEffectsPreserveVersionAuthorityAndWriterDependencies` (1)",
+      "remaining": "Native kernel; pair all operations/faults"
+    },
+    {
+      "id": "PAR-MEDIA-02.d",
+      "contract": "Designation delivery versus retired referent",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedDesignationQueueDistinguishesDeliveryAndRetiredReferents` (1)",
+      "remaining": "Queue contract; end-to-end negative matrix"
+    },
+    {
+      "id": "PAR-MEDIA-02.e",
+      "contract": "All shared grant, quota and lifetime classifications",
+      "status": "BOTH / audit",
+      "evidence": "—",
+      "remaining": "Audit paired coverage"
+    },
+    {
+      "id": "PAR-AGG-01.a",
+      "contract": "Fixed scalar-array value across resident CALL/RETURN",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeResidentAggregateValuesCrossModuleCallsAndReturns` (4)",
+      "remaining": "Actual by-value program and result"
+    },
+    {
+      "id": "PAR-AGG-01.b",
+      "contract": "Whole aggregate contextual read loan",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeResidentAggregateValuesCrossModuleCallsAndReturns` (4)",
+      "remaining": "Read mode"
+    },
+    {
+      "id": "PAR-AGG-01.c",
+      "contract": "Whole aggregate contextual write loan and immutable replacement",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeResidentAggregateValuesCrossModuleCallsAndReturns` (4)",
+      "remaining": "Write mode and denied ceiling"
+    },
+    {
+      "id": "PAR-AGG-01.d",
+      "contract": "General PACK/PROJECT/element/subtree operation matrix",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Flat array subset exists; recursive nominal operations missing"
+    },
+    {
+      "id": "PAR-AGG-01.e",
+      "contract": "Aggregate values and components across pipes",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Port non-scalar transport and verify admission/lifetime"
+    },
+    {
+      "id": "PAR-AGG-02.a",
+      "contract": "Static component selection and live parent identity",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeResidentComponentInstructionsPreserveParentAndPath` (4)",
+      "remaining": "Actual resident execution"
+    },
+    {
+      "id": "PAR-AGG-02.b",
+      "contract": "Dynamic component selection and exact path",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeResidentComponentInstructionsPreserveParentAndPath` (4)",
+      "remaining": "Actual resident execution"
+    },
+    {
+      "id": "PAR-AGG-02.c",
+      "contract": "Exact scalar leaf loans across CALL",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeResidentComponentInstructionsPreserveParentAndPath` (4)",
+      "remaining": "Component-only mode, parent/sibling denial"
+    },
+    {
+      "id": "PAR-AGG-02.d",
+      "contract": "Same leaf reborrow and returned identity",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeResidentComponentInstructionsPreserveParentAndPath` (4)",
+      "remaining": "Implementation and fixture; isolate multi-hop reborrow/return coverage before closing"
+    },
+    {
+      "id": "PAR-AGG-02.e",
+      "contract": "Derived scalar leaf return across modules (static/dynamic)",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeResidentDerivedComponentReturnAcrossModules` (6)",
+      "remaining": "Declared accepted; undeclared rejected"
+    },
+    {
+      "id": "PAR-AGG-02.f",
+      "contract": "Mixed direct/derived return origin join",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeResidentDerivedComponentReturnAcrossModules` (6)",
+      "remaining": "Both branches and denial exercised"
+    },
+    {
+      "id": "PAR-AGG-02.g",
+      "contract": "64-way origin inference at semantic verifier entry",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeTypedEffectsInferAll64ConvergentReturnOrigins` (1)",
+      "remaining": "Managed inference compared at actual verifier return; runtime-wide arbitrary CFG separate"
+    },
+    {
+      "id": "PAR-AGG-02.h",
+      "contract": "Wide-set canonicalization and 65th-origin rejection",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeWideOriginSetsReachManagedLimitAndRemainCanonical` (1)",
+      "remaining": "Private kernel, matching ceiling; workspace matrix remains"
+    },
+    {
+      "id": "PAR-AGG-02.i",
+      "contract": "Exact nominal subtree geometry and containment",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTrustedAggregateSubtreeGeometryMatchesManagedPreorder` (1)",
+      "remaining": "Direct managed oracle; not wired into execution"
+    },
+    {
+      "id": "PAR-AGG-02.j",
+      "contract": "Exact catalogue type keys and trusted module map",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTrustedAggregateSubtreeGeometryMatchesManagedPreorder` (1)",
+      "remaining": "Staging only; tamper/missing/duplicate checks"
+    },
+    {
+      "id": "PAR-AGG-02.k",
+      "contract": "Executable nominal/recursive aggregate verifier",
+      "status": "MANAGED / native gap",
+      "evidence": "—",
+      "remaining": "Native staging explicitly rejects execution"
+    },
+    {
+      "id": "PAR-AGG-02.l",
+      "contract": "Nominal subtree selection, identity and immutable replacement",
+      "status": "MANAGED / native gap",
+      "evidence": "—",
+      "remaining": "Integrate native execution"
+    },
+    {
+      "id": "PAR-AGG-02.m",
+      "contract": "Subtree loans, narrowing, reborrow and returns",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Leaf subset only; recursive path proof/authority required"
+    },
+    {
+      "id": "PAR-NOM-01.a",
+      "contract": "Exact nominal descriptor identity independent of storage geometry",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTrustedAggregateSubtreeGeometryMatchesManagedPreorder` (1)",
+      "remaining": "Private catalogue parity, not guest admission"
+    },
+    {
+      "id": "PAR-NOM-01.b",
+      "contract": "Nominal visibility and exact owner/binder access",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Native policy primitives; integrate nominal executable path"
+    },
+    {
+      "id": "PAR-NOM-01.c",
+      "contract": "Struct/record/class construction and member resolution",
+      "status": "MANAGED / native gap",
+      "evidence": "—",
+      "remaining": "Managed contracts; native executable counterpart missing in reviewed profile"
+    },
+    {
+      "id": "PAR-NOM-01.d",
+      "contract": "Instance invocation and confined member returns",
+      "status": "MANAGED / native gap",
+      "evidence": "—",
+      "remaining": "Managed nominal path; native integration outstanding"
+    },
+    {
+      "id": "PAR-AUTH-01.a",
+      "contract": "Authority descriptor framing and truncation denial",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeAuthorityDescriptorFramingMatchesManagedCodecAndRejectsTruncation` (1)",
+      "remaining": "Codec scope; no guest execution inference"
+    },
+    {
+      "id": "PAR-AUTH-01.b",
+      "contract": "Exact subject, slot and use-site resolution",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeAuthorityDescriptorResolvesCanonicalSlotsAndExactSubjectContracts` (1)",
+      "remaining": "Native proof helpers; audit full paired execution"
+    },
+    {
+      "id": "PAR-AUTH-01.c",
+      "contract": "Attenuation, wrong subject/site and no widening",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeAuthorityProjectionRejectsWideningWrongSubjectAndWrongCallSite` (1)",
+      "remaining": "Projection contract; full lease execution separate"
+    },
+    {
+      "id": "PAR-AUTH-01.d",
+      "contract": "Lease retirement and nonrecycled identity",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeAuthorityBankRetiresExactLeaseLineageWithoutReusingIdentity` (1)",
+      "remaining": "Native kernel; pair lifetime transitions"
+    },
+    {
+      "id": "PAR-AUTH-01.e",
+      "contract": "Guest request, delegation and runtime bank admission",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Map owned v21–23 execution profile"
+    },
+    {
+      "id": "PAR-AUTH-01.f",
+      "contract": "Guest revocation, surrender, expiry and availability",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Map exact operation coverage; no inference from decoded descriptors"
+    },
+    {
+      "id": "PAR-SECRET-01.a",
+      "contract": "Public serialization rejects private execution turns",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeConfidentialPublicationPolicyRejectsPublicSerializationOfExecutionTurns` (1)",
+      "remaining": "Native policy fixture; full projection contract open"
+    },
+    {
+      "id": "PAR-SECRET-01.b",
+      "contract": "Secret journal acknowledgement exact private row",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeSecretJournalAcknowledgementRequiresIndependentExactPrivateRow` (1)",
+      "remaining": "Native primitive; integrated supervision open"
+    },
+    {
+      "id": "PAR-SECRET-01.c",
+      "contract": "Protected vector fixed ciphertext extent",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`ProtectedNativeVectorsHideCodecAndLaneCountInFixedCiphertextExtent` (1)",
+      "remaining": "Primitive; full confidentiality contract separate"
+    },
+    {
+      "id": "PAR-SECRET-01.d",
+      "contract": "Autonomous partition admission and guarded invocation",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Private kernels plus managed orchestration"
+    },
+    {
+      "id": "PAR-SECRET-01.e",
+      "contract": "Autonomous guest capability-controlled declassification",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Audit managed contract and native executable path"
+    },
+    {
+      "id": "PAR-SECRET-01.f",
+      "contract": "Confidential replay, release ordering, revocation and cleanup",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Match software guarantees; physical TPM/CHERI excluded"
+    },
+    {
+      "id": "PAR-TIME-01.a",
+      "contract": "Deterministic scalar committed scheduling",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeUbytecSchedulerMatchesManagedLedger` (30)",
+      "remaining": "Matched tested contexts/quanta"
+    },
+    {
+      "id": "PAR-TIME-01.b",
+      "contract": "Temporal fault/closure handling",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`NativeMediumFaultsAndWaitClosureAgreeWithManaged` (22)",
+      "remaining": "Fixture scenarios only"
+    },
+    {
+      "id": "PAR-TIME-01.c",
+      "contract": "Serial/parallel preparation equivalence across all profiles",
+      "status": "BOTH / audit",
+      "evidence": "—",
+      "remaining": "Full scheduler and effect matrix"
+    },
+    {
+      "id": "PAR-TIME-01.d",
+      "contract": "Committed temporal multimodule integration",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Depends on LINK-05"
+    },
+    {
+      "id": "PAR-CAUSAL-01.a",
+      "contract": "Sparse vector algebra and join",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeSparseVectorAlgebraMatchesManagedReference` (1)",
+      "remaining": "Direct managed oracle; runtime integration audited separately"
+    },
+    {
+      "id": "PAR-CAUSAL-01.b",
+      "contract": "Active frontier antichain at admitted prefixes",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalFrontierMatchesManagedAntichainAtEveryAdmittedPrefix` (1)",
+      "remaining": "Direct managed oracle; full scheduler coverage separate"
+    },
+    {
+      "id": "PAR-CAUSAL-01.c",
+      "contract": "Five causal edge historical vector projection",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeHistoricalVectorProjectionPreservesAllFiveCausalEdges` (1)",
+      "remaining": "Direct managed oracle and malformed evidence"
+    },
+    {
+      "id": "PAR-CAUSAL-01.d",
+      "contract": "Full event-indexed cross-context dependency correspondence",
+      "status": "BOTH / audit",
+      "evidence": "—",
+      "remaining": "Paired edge and history matrix"
+    },
+    {
+      "id": "PAR-CAUSAL-02.a",
+      "contract": "Compact intervals beyond descriptor capacity",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeMediumCompactCausalIntervalsPreserveHistoryBeyondDescriptorCapacity` (1)",
+      "remaining": "Native history kernel; all matched representations audit"
+    },
+    {
+      "id": "PAR-CAUSAL-02.b",
+      "contract": "Local tick coalescing and remote residuals",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeMediumCompactCausalCoalescesLocalTicksAndSealsOnlyRemoteResiduals` (1)",
+      "remaining": "Native fixture; compare managed cost-independent semantics"
+    },
+    {
+      "id": "PAR-CAUSAL-02.c",
+      "contract": "Periodic phases reconstruct interleaved history",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeMediumCompactCausalPeriodicPhasesCompressInterleavedHistoryExactly` (1)",
+      "remaining": "Native exact counter fixture"
+    },
+    {
+      "id": "PAR-CAUSAL-02.d",
+      "contract": "Adaptive period learning and change",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeMediumCompactAdaptiveDirectoryLearnsAndChangesExactPeriods` (1)",
+      "remaining": "Native exact fixture"
+    },
+    {
+      "id": "PAR-CAUSAL-02.e",
+      "contract": "Unequal cycle increments across affine rows",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeMediumCompactAdaptiveDirectoryLearnsUnequalCycleIncrementsAcrossAffineRows` (1)",
+      "remaining": "Native exact fixture"
+    },
+    {
+      "id": "PAR-CAUSAL-02.f",
+      "contract": "Eager/compact/affine/periodic/adaptive full runtime equivalence",
+      "status": "BOTH / audit",
+      "evidence": "—",
+      "remaining": "Opt-in benchmark (UBYTEC_NATIVE_HISTORY_BENCH=1); ordinary suite returns before work; require enabled workflow evidence and paired representation/fallback audit"
+    },
+    {
+      "id": "PAR-CAUSAL-03.a",
+      "contract": "Persistent carry roots and lattice counter equality",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalHierarchyPersistsCarryRootsAndMatchesManagedLattices` (1)",
+      "remaining": "Managed oracle"
+    },
+    {
+      "id": "PAR-CAUSAL-03.b",
+      "contract": "Divergent root union and shared leaves",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalHierarchyJoinsDivergentRootsWithoutCopyingSharedLeaves` (1)",
+      "remaining": "Managed counter oracle"
+    },
+    {
+      "id": "PAR-CAUSAL-03.c",
+      "contract": "Composite coalescing and historical roots",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalCompositeCoalescesEightLatticesAndSealsOneLeaf` (1)",
+      "remaining": "Managed oracle"
+    },
+    {
+      "id": "PAR-CAUSAL-03.d",
+      "contract": "Composite bounded rebase and expansion denial",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalCompositeBoundedRebasePreservesExactMaxAndRejectsExpansion` (1)",
+      "remaining": "Managed oracle"
+    },
+    {
+      "id": "PAR-CAUSAL-03.e",
+      "contract": "Collective periodic coverage",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalCompositeCollectiveProvesPeriodicCoverageBeforeSealing` (1)",
+      "remaining": "Native primitive; compare complete managed collective API"
+    },
+    {
+      "id": "PAR-CAUSAL-03.f",
+      "contract": "Geometric strips and exact radix queries",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeGeometricStripsMatchManagedRadixWithoutExpandingDimensions` (1)",
+      "remaining": "Managed radix oracle"
+    },
+    {
+      "id": "PAR-CAUSAL-03.g",
+      "contract": "Topology memo geometry versus identity/value isolation",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalTopologyMemoSharesGeometryButNotValuesPlacementOrLeafIdentity` (1)",
+      "remaining": "Native primitive; managed cache contract audit"
+    },
+    {
+      "id": "PAR-CAUSAL-03.h",
+      "contract": "Adaptive/prepared/shared meet plan reuse",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalTopologySharedMeetCatalogReusesPlansWithoutSharingLocalProfiles` (1)",
+      "remaining": "Native primitive; paired contract and lifecycle audit"
+    },
+    {
+      "id": "PAR-CAUSAL-04.a",
+      "contract": "Affine surface exact U64 coordinates",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeAffineSurfaceFitsEveryRowAndQueriesExactU64Coordinates` (1)",
+      "remaining": "Native oracle"
+    },
+    {
+      "id": "PAR-CAUSAL-04.b",
+      "contract": "Periodic strip phase query",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativePeriodicStripsFitAllPhasesAndMatchManagedRadix` (1)",
+      "remaining": "Managed radix oracle"
+    },
+    {
+      "id": "PAR-CAUSAL-04.c",
+      "contract": "Hierarchy residues and finite hull",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalHierarchyResiduesAndFiniteHullsAreExact` (1)",
+      "remaining": "Exact native fixture"
+    },
+    {
+      "id": "PAR-CAUSAL-04.d",
+      "contract": "Collective CRT intersections and large periods",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalCollectiveGeneralCrtMatchesFiniteIntersectionsAndLargePeriods` (1)",
+      "remaining": "Finite intersection oracle"
+    },
+    {
+      "id": "PAR-CAUSAL-04.e",
+      "contract": "Hierarchy meet and independent maxima",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalHierarchyMeetSharesAlignedDagGeometryAndPreservesIndependentMaxima` (1)",
+      "remaining": "Exact fixture"
+    },
+    {
+      "id": "PAR-CAUSAL-04.f",
+      "contract": "Symbolic transform/lattice/meet operation correspondence",
+      "status": "AUDIT",
+      "evidence": "—",
+      "remaining": "Enumerate managed and native operations, fallback and query semantics"
+    },
+    {
+      "id": "PAR-CAUSAL-04.g",
+      "contract": "Cluster roots, archive queries and retention integration",
+      "status": "AUDIT",
+      "evidence": "—",
+      "remaining": "Map exact runtime and provider responsibilities"
+    },
+    {
+      "id": "PAR-TJIT-01.a",
+      "contract": "Affine pair certificate compilation",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeAffinePairCompilerMatchesManagedCertificate` (2)",
+      "remaining": "Managed certificate comparison incl nonlinear denial"
+    },
+    {
+      "id": "PAR-TJIT-01.b",
+      "contract": "Affine pair algebraic powers",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeAffinePairPowerMatchesManagedAndIndependentIteration` (1)",
+      "remaining": "Managed and independent iteration oracle"
+    },
+    {
+      "id": "PAR-TJIT-01.c",
+      "contract": "Certified affine cycle preserves scalar journal at cuts",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCertifiedAffineCycleMatchesScalarJournalAtFuelAndWindowCuts` (1)",
+      "remaining": "Native scheduler equivalence; managed paired entry audit"
+    },
+    {
+      "id": "PAR-TJIT-01.d",
+      "contract": "Certified affine pair cycle preserves scalar journal at cuts",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCertifiedAffinePairCycleMatchesScalarJournalAtFuelAndWindowCuts` (1)",
+      "remaining": "Native scheduler equivalence; managed paired entry audit"
+    },
+    {
+      "id": "PAR-TJIT-01.e",
+      "contract": "Certified NOP prefix depends on acknowledged execution",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCertifiedNopPrefixIsDerivedFromAcknowledgedExecution` (1)",
+      "remaining": "Native scheduler evidence"
+    },
+    {
+      "id": "PAR-TJIT-01.f",
+      "contract": "All region families, live certificate validation and fallback",
+      "status": "BOTH / audit",
+      "evidence": "—",
+      "remaining": "Map negative cases and exact fuel/history coverage"
+    },
+    {
+      "id": "PAR-TJIT-02.a",
+      "contract": "Run-local static certificate reuse and powered forms",
+      "status": "AUDIT",
+      "evidence": "—",
+      "remaining": "Native optimized mechanisms; managed equivalence not yet inventoried"
+    },
+    {
+      "id": "PAR-TJIT-02.b",
+      "contract": "Virtual descriptor scheduling and fused causal publication",
+      "status": "AUDIT",
+      "evidence": "—",
+      "remaining": "Determine which semantic mechanisms need managed counterparts"
+    },
+    {
+      "id": "PAR-TJIT-02.c",
+      "contract": "Virtual history reconstruction under optimization",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCertifiedAffinePairCycleMatchesScalarJournalAtFuelAndWindowCuts` (1)",
+      "remaining": "Native equivalence; full managed differential audit"
+    },
+    {
+      "id": "PAR-TJIT-03.a",
+      "contract": "Relative topology DAG and memo key isolation",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalTopologyDagInternsRelativeBranchesAcrossHistoricalPlacements` (1)",
+      "remaining": "Native primitive; managed cache contract mapping"
+    },
+    {
+      "id": "PAR-TJIT-03.b",
+      "contract": "Adaptive hierarchical learning and reusable certificates",
+      "status": "AUDIT",
+      "evidence": "—",
+      "remaining": "Audit cache keys, lifetime, fallback and cross-run behavior"
+    },
+    {
+      "id": "PAR-JOURNAL-01.a",
+      "contract": "Paged replay invalidates first divergence",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativePagedReplayCannotPublishOrResumeAfterDivergence` (2)",
+      "remaining": "Native public/confidential fixture; paired replay entry audit"
+    },
+    {
+      "id": "PAR-JOURNAL-01.b",
+      "contract": "Canonical provider window and exact acknowledgement",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeJournalProviderSealsCanonicalWindowAndRequiresExactPublishedReceipt` (1)",
+      "remaining": "Native provider primitive; autonomy audit"
+    },
+    {
+      "id": "PAR-JOURNAL-01.c",
+      "contract": "Sparse row codec and malformed record denial",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeJournalSparseCodecPreservesEveryCellAndRejectsMalformedRecords` (4)",
+      "remaining": "Native exact fixture"
+    },
+    {
+      "id": "PAR-JOURNAL-01.d",
+      "contract": "Materialized/paged/virtual history reconstruction and replay",
+      "status": "BOTH / audit",
+      "evidence": "—",
+      "remaining": "Map all provider and scheduler entry combinations"
+    },
+    {
+      "id": "PAR-JOURNAL-02.a",
+      "contract": "Canonical sparse vector bytes",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeSparseVectorCodecMatchesCanonicalManagedBytes` (1)",
+      "remaining": "Direct byte equality and bounds checks"
+    },
+    {
+      "id": "PAR-JOURNAL-02.b",
+      "contract": "Delta body full-range zigzag",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeVectorDeltaBodyMatchesManagedFullRangeZigZag` (1)",
+      "remaining": "Direct byte equality and short output"
+    },
+    {
+      "id": "PAR-JOURNAL-02.c",
+      "contract": "Delta frame exact basis and ordinals",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeVectorDeltaFrameBindsExactManagedBasisAndOrdinals` (1)",
+      "remaining": "Direct byte equality"
+    },
+    {
+      "id": "PAR-JOURNAL-02.d",
+      "contract": "Adaptive vector codec modes",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeAdaptiveVectorCodecMatchesAllManagedModes` (1)",
+      "remaining": "Direct byte equality"
+    },
+    {
+      "id": "PAR-JOURNAL-02.e",
+      "contract": "Streaming vector segment records",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeVectorSegmentStreamsExactManagedRecords` (1)",
+      "remaining": "Direct byte equality and streaming bounds"
+    },
+    {
+      "id": "PAR-JOURNAL-02.f",
+      "contract": "Archive projection and authenticated evidence",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Audit autonomous authentication and archive query APIs"
+    },
+    {
+      "id": "PAR-CHECKPOINT-01.a",
+      "contract": "Checkpoint context predecessor and clock checks",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`CheckpointContextHistoryChecksExactLocalPredecessorAndLamportClock` (1)",
+      "remaining": "Existing fixture; independent native restore not established"
+    },
+    {
+      "id": "PAR-CHECKPOINT-01.b",
+      "contract": "Checkpoint vector lane and transport evidence validation",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`CheckpointVectorHistoryRejectsInventedOrOmittedCausalLanes` (1)",
+      "remaining": "Existing fixture; independent native restore not established"
+    },
+    {
+      "id": "PAR-CHECKPOINT-01.c",
+      "contract": "Autonomous capture, restore and suffix replay",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Native staging; verify actual independent recovery"
+    },
+    {
+      "id": "PAR-CHECKPOINT-01.d",
+      "contract": "Exact artifact/session/authority binding and promotion",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Audit authentication and publication gates"
+    },
+    {
+      "id": "PAR-STORAGE-01.a",
+      "contract": "Segment rotation and sparse index reads",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeJournalSegmentRotatesAndReadsAcrossSparseIndexWithoutLosingRows` (1)",
+      "remaining": "Native storage primitive"
+    },
+    {
+      "id": "PAR-STORAGE-01.b",
+      "contract": "Relocatable catalogue pages and directory levels",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeJournalCatalogPagesPreserveRangesAcrossRelocatedChunks` (1)",
+      "remaining": "Native storage primitive"
+    },
+    {
+      "id": "PAR-STORAGE-01.c",
+      "contract": "Independent bounded durable storage and recovery",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Native codecs/providers; host-backed orchestration remains"
+    },
+    {
+      "id": "PAR-STORAGE-01.d",
+      "contract": "Retention, retirement and maintenance public/protected",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Map managed maintenance and native counterparts"
+    },
+    {
+      "id": "PAR-VERIFY-01.a",
+      "contract": "Existing cross-runtime executable test suite",
+      "status": "COMPLETE (scoped)",
+      "evidence": "`CommonScalarProgramsAgreeAcrossFourExecutionPaths` (13)",
+      "remaining": "Scoped existence and execution of paired suite, not exhaustive gate"
+    },
+    {
+      "id": "PAR-VERIFY-01.b",
+      "contract": "Atomic coverage ledger",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "This inventory seeds it; split further when uncovered"
+    },
+    {
+      "id": "PAR-VERIFY-01.c",
+      "contract": "Per-atom mandatory positive and adversarial CI coverage",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "Implement enforced coverage manifest and missing/skipped/zero-selected failure"
+    },
+    {
+      "id": "PAR-VERIFY-01.d",
+      "contract": "Full P1/P2 merge conformance including companion schema",
+      "status": "PARTIAL / gap",
+      "evidence": "—",
+      "remaining": "All required atoms closed and exact reviewed code/schema green"
+    },
+    {
+      "id": "PAR-EXEC-02.d.1",
+      "contract": "Retire every possible local origin, including iteration re-entry",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeOriginRetirementRejectsSurvivingTemplatesOnExitAndIterationReentry` (1)",
+      "remaining": "Kernel evidence; pair complete entry and negative history"
+    },
+    {
+      "id": "PAR-EXEC-02.d.2",
+      "contract": "Individuation independent of storage reuse, type and lifetime",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedIndividualsSeparateIdentityStorageTypeAndLifetime` (1)",
+      "remaining": "Kernel evidence; pair allocation and retirement across profiles"
+    },
+    {
+      "id": "PAR-EXEC-03.a.1",
+      "contract": "Reject store across distinct same-depth binders",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedInternedFlowRejectsSameDepthDistinctBindersAtStore` (1)",
+      "remaining": "Native verifier evidence; cross-profile matrix"
+    },
+    {
+      "id": "PAR-EXEC-03.a.2",
+      "contract": "Return-origin substitution through nested calls",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedReturnOriginsSubstituteAndPropagateAcrossCalls` (1)",
+      "remaining": "Native verifier evidence; whole-module contracts"
+    },
+    {
+      "id": "PAR-EXEC-03.a.3",
+      "contract": "Transitive effect fixed point independent of function order",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedEffectsReachTransitiveFixedPointAcrossFunctionOrder` (1)",
+      "remaining": "Native verifier evidence; exact imported/owned graph coverage"
+    },
+    {
+      "id": "PAR-WIRE-01.e.1",
+      "contract": "Structured batch rejects contextual pipe payload and invalid flow",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedBatchSemanticsRejectContextualPipeContentAndInvalidOperandFlow` (2)",
+      "remaining": "Independent native semantic gate; paired negative matrix"
+    },
+    {
+      "id": "PAR-WIRE-01.e.2",
+      "contract": "Medium wire exact binding projection without execution admission",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedMediumWirePreflightProjectsExactBindingsWithoutExecutionAdmission` (1)",
+      "remaining": "Structural projection only"
+    },
+    {
+      "id": "PAR-WIRE-01.e.3",
+      "contract": "Unknown or uncommitted outcome cannot enter step projection",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedStepProjectionRejectsUnknownOrUncommittedOutcomes` (1)",
+      "remaining": "Runtime/ABI gate"
+    },
+    {
+      "id": "PAR-MEDIA-01.f.1",
+      "contract": "Process relation preflight projects canonical graph without owned admission",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedBatchPreflightProjectsCanonicalProcessRelationsWithoutOwnedAdmission` (1)",
+      "remaining": "Raw topology only; integrate owned contract"
+    },
+    {
+      "id": "PAR-MEDIA-01.f.2",
+      "contract": "Root authority across calls and cycles",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedBatchRelationsFollowRootAuthorityThroughCallsAndCycles` (1)",
+      "remaining": "Native verifier; paired positive and negative roots"
+    },
+    {
+      "id": "PAR-MEDIA-02.e.1",
+      "contract": "Exact shared stack and designation signatures per opcode",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedMediumOpcodeFlowChecksExactDesignationAndSharedStackSignatures` (1)",
+      "remaining": "Independent native flow proof; all typed transport forms"
+    },
+    {
+      "id": "PAR-AUTH-01.b.1",
+      "contract": "Exact use-site type and local ordinal enforcement",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedAuthorityChecksExactUseSitesTypesAndLocalOrdinals` (1)",
+      "remaining": "Native verifier; audit owned guest runtime"
+    },
+    {
+      "id": "PAR-AUTH-01.c.1",
+      "contract": "Loan lineage and attenuation through owner chain",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedLoansPreserveOwnerLineageAndAttenuation` (1)",
+      "remaining": "Kernel evidence; authority lifecycle"
+    },
+    {
+      "id": "PAR-AUTH-01.d.1",
+      "contract": "CALL/RETURN preserves borrowed identity and rejects child escape",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeTypedInternedCallsPreserveLoanIdentityAndRejectChildEscape` (1)",
+      "remaining": "Native typed execution fixture; paired coverage all signatures"
+    },
+    {
+      "id": "PAR-TIME-01.c.1",
+      "contract": "Causal owner rejects history and rolls back projection",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeMediumCausalOwnerProjectsResolvedEventsAndRollsBackRejectedHistory` (1)",
+      "remaining": "Native projection fixture; full runtime semantics"
+    },
+    {
+      "id": "PAR-CAUSAL-01.d.1",
+      "contract": "Validated seed shared across each causal edge slot",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeMediumProjectionBorrowsValidatedSeedAcrossEveryEdgeSlot` (1)",
+      "remaining": "Native projection; pair full event histories"
+    },
+    {
+      "id": "PAR-CAUSAL-03.c.1",
+      "contract": "Composite cardinality fusion exact finite/full-domain union",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalCompositeCardinalityFusionPreservesExactFiniteAndFullDomainUnions` (1)",
+      "remaining": "Native oracle; counterpart correspondence"
+    },
+    {
+      "id": "PAR-CAUSAL-03.c.2",
+      "contract": "Dominance pruning only for proved lattice coverage",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalCompositeDominancePrunesOnlyProvenCoveredLattices` (1)",
+      "remaining": "Native oracle; paired symbolic proof"
+    },
+    {
+      "id": "PAR-CAUSAL-03.c.3",
+      "contract": "Active coalescing before sealing with immutable historic roots",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalActiveCoalescesBeforeSealingAndPreservesHistoricalRoots` (1)",
+      "remaining": "Managed counter oracle; runtime integration audit"
+    },
+    {
+      "id": "PAR-CAUSAL-03.a.1",
+      "contract": "Persistent prefix proof across carries",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalHierarchyProvesPersistentPrefixesAcrossCarries` (1)",
+      "remaining": "Native exact fixture; shared contract"
+    },
+    {
+      "id": "PAR-CAUSAL-03.h.1",
+      "contract": "Prepared sparse intersection reusable across placements",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalTopologyPreparedMeetReusesSparseIntersectionsAcrossPlacements` (1)",
+      "remaining": "Native primitive; cache lifetime and managed API"
+    },
+    {
+      "id": "PAR-CAUSAL-03.h.2",
+      "contract": "Adaptive meet promotes once per normalized key",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalTopologyAdaptiveMeetPromotesOncePerNormalizedKey` (1)",
+      "remaining": "Native primitive; exact managed policy correspondence"
+    },
+    {
+      "id": "PAR-CAUSAL-03.g.1",
+      "contract": "Relative DAG branch interning across historical placements",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCausalTopologyDagInternsRelativeBranchesAcrossHistoricalPlacements` (1)",
+      "remaining": "Native primitive; no sharing of local values"
+    },
+    {
+      "id": "PAR-TJIT-01.f.1",
+      "contract": "Affine certificate rejects stale tail and overflow",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCertifiedAffineExtentRejectsStaleTailAndOverflow` (1)",
+      "remaining": "Native evidence; pair certificate validation"
+    },
+    {
+      "id": "PAR-TJIT-01.f.2",
+      "contract": "Periodic extent proves phase transitions without rows",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeCertifiedPeriodicExtentProvesPhaseTransitionsWithoutRows` (1)",
+      "remaining": "Native evidence; pair periodic certification"
+    },
+    {
+      "id": "PAR-TJIT-02.c.1",
+      "contract": "Affine regional projection at every cut; bad suffix denial",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeAffineRegionalProjectionPreservesEveryCutAndRejectsBadSuffix` (1)",
+      "remaining": "Native projection; paired entry audit"
+    },
+    {
+      "id": "PAR-TJIT-02.c.2",
+      "contract": "Periodic regional projection matches scalar at each cut",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativePeriodicRegionalProjectionMatchesScalarAtEveryCut` (1)",
+      "remaining": "Native projection; paired entry audit"
+    },
+    {
+      "id": "PAR-SECRET-01.c.1",
+      "contract": "Protected projection with guarded predecessors and bounded scratch",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`ProtectedNativeProjectionUsesGuardedPredecessorsAndFixedWorkspaces` (1)",
+      "remaining": "Native primitive; confidential end-to-end admission"
+    },
+    {
+      "id": "PAR-STORAGE-01.b.1",
+      "contract": "Directory descends levels and rotates without resident pointers",
+      "status": "EVIDENCE (not closed)",
+      "evidence": "`NativeJournalDirectoryDescendsLevelsAndRotatesWithoutResidentPointers` (1)",
+      "remaining": "Native storage primitive; durable recovery"
+    },
+    {
+      "id": "PAR-VERIFY-01.a.1",
+      "contract": "Finite GCD program comparison at runtime entry",
+      "status": "AUDIT",
+      "evidence": "—",
+      "remaining": "Opt-in UBYTEC_PROGRAM_BENCH=1; ordinary suite return is not execution evidence; require enabled benchmark artifacts"
+    },
+    {
+      "id": "PAR-VERIFY-01.a.2",
+      "contract": "Finite paged program comparison",
+      "status": "AUDIT",
+      "evidence": "—",
+      "remaining": "Opt-in UBYTEC_PROGRAM_BENCH=1; ordinary suite return is not execution evidence; require enabled benchmark artifacts"
+    }
+  ],
+  "language": [
+    {
+      "id": "LEX-KW-001",
+      "columns": [
+        "`namespace`",
+        "control.declaration",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-002",
+      "columns": [
+        "`using`",
+        "control.declaration",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-003",
+      "columns": [
+        "`new`",
+        "control.declaration",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-004",
+      "columns": [
+        "`construct`",
+        "control.declaration",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-005",
+      "columns": [
+        "`lend`",
+        "control.declaration",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-006",
+      "columns": [
+        "`capability`",
+        "control.declaration",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-007",
+      "columns": [
+        "`expose`",
+        "control.declaration",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-008",
+      "columns": [
+        "`loan`",
+        "control.declaration",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-009",
+      "columns": [
+        "`is`",
+        "control.declaration",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-010",
+      "columns": [
+        "`as`",
+        "control.declaration",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-011",
+      "columns": [
+        "`this`",
+        "control.declaration",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-012",
+      "columns": [
+        "`base`",
+        "control.declaration",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-013",
+      "columns": [
+        "`module`",
+        "control",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-014",
+      "columns": [
+        "`type`",
+        "control",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-015",
+      "columns": [
+        "`class`",
+        "control",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-016",
+      "columns": [
+        "`struct`",
+        "control",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-017",
+      "columns": [
+        "`record`",
+        "control",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-018",
+      "columns": [
+        "`interface`",
+        "control",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-019",
+      "columns": [
+        "`enum`",
+        "control",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-020",
+      "columns": [
+        "`func`",
+        "control",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-021",
+      "columns": [
+        "`action`",
+        "control",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-022",
+      "columns": [
+        "`field`",
+        "control",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-023",
+      "columns": [
+        "`trap`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-024",
+      "columns": [
+        "`nop`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-025",
+      "columns": [
+        "`block`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-026",
+      "columns": [
+        "`loop`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-027",
+      "columns": [
+        "`if`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-028",
+      "columns": [
+        "`else`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-029",
+      "columns": [
+        "`end`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-030",
+      "columns": [
+        "`break`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-031",
+      "columns": [
+        "`continue`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-032",
+      "columns": [
+        "`return`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-033",
+      "columns": [
+        "`branch`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-034",
+      "columns": [
+        "`switch`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-035",
+      "columns": [
+        "`while`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-036",
+      "columns": [
+        "`clear`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-037",
+      "columns": [
+        "`default`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-038",
+      "columns": [
+        "`null`",
+        "control.flow",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-039",
+      "columns": [
+        "`var`",
+        "storage.var",
+        "highlighted; parser audit",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-040",
+      "columns": [
+        "`push`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-041",
+      "columns": [
+        "`pop`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-042",
+      "columns": [
+        "`dup`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-043",
+      "columns": [
+        "`swap`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-044",
+      "columns": [
+        "`rot`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-045",
+      "columns": [
+        "`over`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-046",
+      "columns": [
+        "`nip`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-047",
+      "columns": [
+        "`drop`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-048",
+      "columns": [
+        "`2dup`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-049",
+      "columns": [
+        "`2swap`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-050",
+      "columns": [
+        "`2rot`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-051",
+      "columns": [
+        "`2over`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-052",
+      "columns": [
+        "`pick`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-053",
+      "columns": [
+        "`roll`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-054",
+      "columns": [
+        "`push16`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-055",
+      "columns": [
+        "`drop16`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-056",
+      "columns": [
+        "`pick16`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-057",
+      "columns": [
+        "`roll16`",
+        "stack",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-058",
+      "columns": [
+        "`add`",
+        "operator.arithmetic",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-059",
+      "columns": [
+        "`sub`",
+        "operator.arithmetic",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-060",
+      "columns": [
+        "`mul`",
+        "operator.arithmetic",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-061",
+      "columns": [
+        "`div`",
+        "operator.arithmetic",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-062",
+      "columns": [
+        "`mod`",
+        "operator.arithmetic",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-063",
+      "columns": [
+        "`inc`",
+        "operator.arithmetic",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-064",
+      "columns": [
+        "`dec`",
+        "operator.arithmetic",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-065",
+      "columns": [
+        "`neg`",
+        "operator.arithmetic",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-066",
+      "columns": [
+        "`abs`",
+        "operator.arithmetic",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-067",
+      "columns": [
+        "`udiv`",
+        "operator.arithmetic",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-068",
+      "columns": [
+        "`umod`",
+        "operator.arithmetic",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-069",
+      "columns": [
+        "`and`",
+        "operator.bitwise",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-070",
+      "columns": [
+        "`or`",
+        "operator.bitwise",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-071",
+      "columns": [
+        "`xor`",
+        "operator.bitwise",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-072",
+      "columns": [
+        "`not`",
+        "operator.bitwise",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-073",
+      "columns": [
+        "`shl`",
+        "operator.bitwise",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-074",
+      "columns": [
+        "`shr`",
+        "operator.bitwise",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-075",
+      "columns": [
+        "`lshr`",
+        "operator.bitwise",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-076",
+      "columns": [
+        "`eq`",
+        "operator.comparison",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-077",
+      "columns": [
+        "`neq`",
+        "operator.comparison",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-078",
+      "columns": [
+        "`lt`",
+        "operator.comparison",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-079",
+      "columns": [
+        "`le`",
+        "operator.comparison",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-080",
+      "columns": [
+        "`gt`",
+        "operator.comparison",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-081",
+      "columns": [
+        "`ge`",
+        "operator.comparison",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-082",
+      "columns": [
+        "`ult`",
+        "operator.comparison",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-083",
+      "columns": [
+        "`ule`",
+        "operator.comparison",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-084",
+      "columns": [
+        "`ugt`",
+        "operator.comparison",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-085",
+      "columns": [
+        "`uge`",
+        "operator.comparison",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-086",
+      "columns": [
+        "`load`",
+        "memory",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-087",
+      "columns": [
+        "`store`",
+        "memory",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-088",
+      "columns": [
+        "`alloc`",
+        "memory",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-089",
+      "columns": [
+        "`free`",
+        "memory",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-090",
+      "columns": [
+        "`memcpy`",
+        "memory",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-091",
+      "columns": [
+        "`memset`",
+        "memory",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-092",
+      "columns": [
+        "`jmp`",
+        "control.jump",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-093",
+      "columns": [
+        "`jz`",
+        "control.jump",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-094",
+      "columns": [
+        "`jnz`",
+        "control.jump",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-095",
+      "columns": [
+        "`call`",
+        "control.jump",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-096",
+      "columns": [
+        "`calli`",
+        "control.jump",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-097",
+      "columns": [
+        "`fnaddr`",
+        "control.jump",
+        "source factory resolved",
+        "per-form audit"
+      ]
+    },
+    {
+      "id": "LEX-KW-098",
+      "columns": [
+        "`ret`",
+        "control.jump",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-099",
+      "columns": [
+        "`enter`",
+        "function.call",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-100",
+      "columns": [
+        "`leave`",
+        "function.call",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-101",
+      "columns": [
+        "`arg`",
+        "function.call",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-102",
+      "columns": [
+        "`retval`",
+        "function.call",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-103",
+      "columns": [
+        "`syscall`",
+        "syscall",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-104",
+      "columns": [
+        "`print`",
+        "syscall",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-105",
+      "columns": [
+        "`input`",
+        "syscall",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-106",
+      "columns": [
+        "`file_open`",
+        "syscall",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-107",
+      "columns": [
+        "`file_write`",
+        "syscall",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-108",
+      "columns": [
+        "`file_read`",
+        "syscall",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-109",
+      "columns": [
+        "`thread_create`",
+        "threading",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-110",
+      "columns": [
+        "`thread_join`",
+        "threading",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-111",
+      "columns": [
+        "`thread_exit`",
+        "threading",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-112",
+      "columns": [
+        "`lock`",
+        "threading",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-113",
+      "columns": [
+        "`unlock`",
+        "threading",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-114",
+      "columns": [
+        "`atomic_inc`",
+        "threading",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-115",
+      "columns": [
+        "`hash`",
+        "security",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-116",
+      "columns": [
+        "`encrypt`",
+        "security",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-117",
+      "columns": [
+        "`decrypt`",
+        "security",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-118",
+      "columns": [
+        "`sign`",
+        "security",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-119",
+      "columns": [
+        "`gen_random_bytes`",
+        "security",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-120",
+      "columns": [
+        "`hmac`",
+        "security",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-121",
+      "columns": [
+        "`verify_signature`",
+        "security",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-122",
+      "columns": [
+        "`try`",
+        "exception",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-123",
+      "columns": [
+        "`catch`",
+        "exception",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-124",
+      "columns": [
+        "`throw`",
+        "exception",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-125",
+      "columns": [
+        "`finally`",
+        "exception",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-126",
+      "columns": [
+        "`halt`",
+        "exception",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-127",
+      "columns": [
+        "`assert`",
+        "exception",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-128",
+      "columns": [
+        "`try_finally`",
+        "exception",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-129",
+      "columns": [
+        "`log_error`",
+        "exception",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-130",
+      "columns": [
+        "`vadd`",
+        "vector",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-131",
+      "columns": [
+        "`vsub`",
+        "vector",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-132",
+      "columns": [
+        "`vmul`",
+        "vector",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-133",
+      "columns": [
+        "`vdot`",
+        "vector",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-134",
+      "columns": [
+        "`vcross`",
+        "vector",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-135",
+      "columns": [
+        "`vneg`",
+        "vector",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-136",
+      "columns": [
+        "`vnorm`",
+        "vector",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-137",
+      "columns": [
+        "`vlerp`",
+        "vector",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-138",
+      "columns": [
+        "`vmatrix_mul`",
+        "vector",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-139",
+      "columns": [
+        "`vmatrix_inv`",
+        "vector",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-140",
+      "columns": [
+        "`vmatrix_transpose`",
+        "vector",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-141",
+      "columns": [
+        "`play_sound`",
+        "audio",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-142",
+      "columns": [
+        "`stop_sound`",
+        "audio",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-143",
+      "columns": [
+        "`set_volume`",
+        "audio",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-144",
+      "columns": [
+        "`fft`",
+        "audio",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-145",
+      "columns": [
+        "`mix_audio`",
+        "audio",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-146",
+      "columns": [
+        "`get_system_time`",
+        "system",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-147",
+      "columns": [
+        "`get_cpu_usage`",
+        "system",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-148",
+      "columns": [
+        "`get_ram_usage`",
+        "system",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-149",
+      "columns": [
+        "`log_event`",
+        "system",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-150",
+      "columns": [
+        "`tensor_add`",
+        "ml",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-151",
+      "columns": [
+        "`tensor_mul`",
+        "ml",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-152",
+      "columns": [
+        "`activation_func`",
+        "ml",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-153",
+      "columns": [
+        "`matrix_inv`",
+        "ml",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-154",
+      "columns": [
+        "`neural_predict`",
+        "ml",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-155",
+      "columns": [
+        "`ml_forward_pass`",
+        "ml",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-156",
+      "columns": [
+        "`ml_backward_pass`",
+        "ml",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-157",
+      "columns": [
+        "`ml_optimize`",
+        "ml",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-158",
+      "columns": [
+        "`ml_load_model`",
+        "ml",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-159",
+      "columns": [
+        "`ml_gradient_descent`",
+        "ml",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-160",
+      "columns": [
+        "`sleep`",
+        "power",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-161",
+      "columns": [
+        "`wake`",
+        "power",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-162",
+      "columns": [
+        "`low_power_mode`",
+        "power",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-163",
+      "columns": [
+        "`battery_status`",
+        "power",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-164",
+      "columns": [
+        "`cpu_throttle`",
+        "power",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-165",
+      "columns": [
+        "`qinit`",
+        "quantum",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-166",
+      "columns": [
+        "`qhadamard`",
+        "quantum",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-167",
+      "columns": [
+        "`qmeasure`",
+        "quantum",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-168",
+      "columns": [
+        "`qfourier`",
+        "quantum",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-169",
+      "columns": [
+        "`qgrover`",
+        "quantum",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-170",
+      "columns": [
+        "`qentangle`",
+        "quantum",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-171",
+      "columns": [
+        "`qswap`",
+        "quantum",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-172",
+      "columns": [
+        "`qphase`",
+        "quantum",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-KW-173",
+      "columns": [
+        "`qmeasure_all`",
+        "quantum",
+        "reserved — no source factory",
+        "not admitted by source factory"
+      ]
+    },
+    {
+      "id": "LEX-OP-01",
+      "columns": [
+        "`>>>`",
+        "unsigned-right-shift",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-02",
+      "columns": [
+        "`<<<`",
+        "unsigned-left-shift",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-03",
+      "columns": [
+        "`<<`",
+        "left-shift",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-04",
+      "columns": [
+        "`>>`",
+        "right-shift",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-05",
+      "columns": [
+        "`<->`",
+        "pipe",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-06",
+      "columns": [
+        "`<-<`",
+        "pipe-in",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-07",
+      "columns": [
+        "`>->`",
+        "pipe-out",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-08",
+      "columns": [
+        "`=>`",
+        "inline-return",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-09",
+      "columns": [
+        "`==`",
+        "equality",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-10",
+      "columns": [
+        "`!=`",
+        "inequality",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-11",
+      "columns": [
+        "`<=`",
+        "less-than-equals",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-12",
+      "columns": [
+        "`>=`",
+        "greater-than-equals",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-13",
+      "columns": [
+        "`<`",
+        "less-than",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-14",
+      "columns": [
+        "`>`",
+        "greater-than",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-15",
+      "columns": [
+        "`!`",
+        "negation",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-16",
+      "columns": [
+        "`++`",
+        "increment",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-17",
+      "columns": [
+        "`--`",
+        "decrement",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-18",
+      "columns": [
+        "`&&`",
+        "logical-and",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-19",
+      "columns": [
+        "`||`",
+        "logical-or",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-20",
+      "columns": [
+        "`?.`",
+        "optional-chaining",
+        "explicitly reserved",
+        "normative disposition before admission"
+      ]
+    },
+    {
+      "id": "LEX-OP-21",
+      "columns": [
+        "`??`",
+        "nullable-coalescence",
+        "explicitly reserved",
+        "normative disposition before admission"
+      ]
+    },
+    {
+      "id": "LEX-OP-22",
+      "columns": [
+        "`..`",
+        "spread",
+        "explicitly reserved",
+        "normative disposition before admission"
+      ]
+    },
+    {
+      "id": "LEX-OP-23",
+      "columns": [
+        "`~~`",
+        "schematize",
+        "explicitly reserved",
+        "normative disposition before admission"
+      ]
+    },
+    {
+      "id": "LEX-OP-24",
+      "columns": [
+        "`+`",
+        "addition",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-25",
+      "columns": [
+        "`-`",
+        "subtraction",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-26",
+      "columns": [
+        "`/`",
+        "division",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-27",
+      "columns": [
+        "`*`",
+        "multiplication",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-28",
+      "columns": [
+        "`^`",
+        "exponentiation",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-29",
+      "columns": [
+        "`%`",
+        "modulo",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-30",
+      "columns": [
+        "`|`",
+        "bitwise-or",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-31",
+      "columns": [
+        "`&`",
+        "bitwise-and",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-OP-32",
+      "columns": [
+        "`#`",
+        "hash",
+        "explicitly reserved",
+        "normative disposition before admission"
+      ]
+    },
+    {
+      "id": "LEX-OP-33",
+      "columns": [
+        "`=`",
+        "assign",
+        "known — semantic compilation sample",
+        "precedence, typing, lowering, paired execution/fault coverage"
+      ]
+    },
+    {
+      "id": "LEX-FORM-01",
+      "columns": [
+        "`decimal digits`",
+        "ScalarLiterals; ControlFlowTests.ScalarLiteralSyntaxIsSharedAcrossConsumers",
+        "range and type context per operand consumer"
+      ]
+    },
+    {
+      "id": "LEX-FORM-02",
+      "columns": [
+        "`hexadecimal 0x/0X`",
+        "ScalarLiterals; ControlFlowTests.ScalarLiteralSyntaxIsSharedAcrossConsumers",
+        "canonical value, overflow and prefix boundaries"
+      ]
+    },
+    {
+      "id": "LEX-FORM-03",
+      "columns": [
+        "`binary 0b/0B`",
+        "ScalarLiterals; ControlFlowTests.ScalarLiteralSyntaxIsSharedAcrossConsumers",
+        "invalid digits; range"
+      ]
+    },
+    {
+      "id": "LEX-FORM-04",
+      "columns": [
+        "`digit separators _`",
+        "ControlFlowTests.InvalidIntegerLiteralsAreRejected",
+        "leading/trailing/repeated separators per radix"
+      ]
+    },
+    {
+      "id": "LEX-FORM-05",
+      "columns": [
+        "`integer suffix U/u`",
+        "ScalarLiterals.ExplicitIntegerType",
+        "unsigned type and rejection of negative U"
+      ]
+    },
+    {
+      "id": "LEX-FORM-06",
+      "columns": [
+        "`integer suffix L/l`",
+        "ScalarLiterals.ExplicitIntegerType",
+        "signed range"
+      ]
+    },
+    {
+      "id": "LEX-FORM-07",
+      "columns": [
+        "`integer suffix UL/LU, mixed case`",
+        "ScalarLiterals.ExplicitIntegerType",
+        "max value and all case variants"
+      ]
+    },
+    {
+      "id": "LEX-FORM-08",
+      "columns": [
+        "`leading + and -`",
+        "ScalarLiterals; scalar unary grammar",
+        "literal vs unary operator, min signed, unsigned denial"
+      ]
+    },
+    {
+      "id": "LEX-FORM-09",
+      "columns": [
+        "`boolean true/false`",
+        "ScalarLiterals.IsBoolean",
+        "literal case, typed value canonicalization"
+      ]
+    },
+    {
+      "id": "LEX-FORM-10",
+      "columns": [
+        "`single character and escape`",
+        "ScalarLiterals; ControlFlowTests.ScalarLiteralSyntaxIsSharedAcrossConsumers",
+        "escape repertoire, char8/16 bounds, invalid surrogate"
+      ]
+    },
+    {
+      "id": "LEX-FORM-11",
+      "columns": [
+        "`double quoted string`",
+        "TextMate strings; module header parser",
+        "metadata string vs executable value; no runtime string claim"
+      ]
+    },
+    {
+      "id": "LEX-FORM-12",
+      "columns": [
+        "`floating suffix F/D/M, decimal point, exponent`",
+        "TextMate constants",
+        "lexical recognition does not establish literal semantics; audit all float paths"
+      ]
+    },
+    {
+      "id": "LEX-FORM-13",
+      "columns": [
+        "`identifier and case`",
+        "TextMate identifiers; OpcodeFactory",
+        "keyword collisions and case-sensitive symbol rules"
+      ]
+    },
+    {
+      "id": "LEX-FORM-14",
+      "columns": [
+        "`qualified opcode ns::name`",
+        "TextMate qualifiedOpcode; OpcodeSymbolRegistry",
+        "source binding, extension depth and collision tests"
+      ]
+    },
+    {
+      "id": "LEX-FORM-15",
+      "columns": [
+        "`comma and colon`",
+        "TextMate punctuation; HighLevelParser",
+        "argument, metadata, array count and pipe annotation ambiguity"
+      ]
+    },
+    {
+      "id": "LEX-FORM-16",
+      "columns": [
+        "`:: and .`",
+        "TextMate punctuation",
+        "namespace qualification vs member selection"
+      ]
+    },
+    {
+      "id": "LEX-FORM-17",
+      "columns": [
+        "`;`",
+        "LexicalParserContractTests.StrictStatementsIgnorePhysicalNewlines",
+        "strict statements and declaration-vs-statement distinction"
+      ]
+    },
+    {
+      "id": "LEX-FORM-18",
+      "columns": [
+        "`->`",
+        "TextMate arrow; HighLevelParser.ParseFunc",
+        "return type grammar and domain suffixes"
+      ]
+    },
+    {
+      "id": "LEX-FORM-19",
+      "columns": [
+        "`() [] {} <>`",
+        "TextMate codeStructures",
+        "grouping, array, block, authority vs comparison"
+      ]
+    },
+    {
+      "id": "LEX-FORM-20",
+      "columns": [
+        "`// and nested /* */`",
+        "TextMate comments",
+        "comment adjacency, multiline, nesting, unterminated denial"
+      ]
+    },
+    {
+      "id": "LEX-FORM-21",
+      "columns": [
+        "`@ and repeated @`",
+        "TypedSourceLoweringTests.SourceAndTypedOracleAgree",
+        "value evaluation vs designation depth"
+      ]
+    },
+    {
+      "id": "LEX-FORM-22",
+      "columns": [
+        "`? type suffix`",
+        "ContextGrammarTests.TypeShapeIsSharedBetweenHighLevelAndInlineDeclarations",
+        "nullable ordinary execution semantics"
+      ]
+    },
+    {
+      "id": "LEX-FORM-23",
+      "columns": [
+        "`& and &[domain] suffix`",
+        "LexicalParserContractTests.DomainIndexedTypesRecognizeNamesInFieldsAndFunctionSignatures",
+        "type vs bitwise vs domain binder"
+      ]
+    },
+    {
+      "id": "LEX-FORM-24",
+      "columns": [
+        "`declassify and using`",
+        "AuthorityExpressionSyntaxTests.AuthorityApplicationAndExplicitReleaseAreDistinctNodes",
+        "keyword grammar and guest admission"
+      ]
+    },
+    {
+      "id": "LEX-FORM-25",
+      "columns": [
+        "`process declaration`",
+        "PortableTypedProcessSource; lexical pipe compilation",
+        "root binding and source-to-both runtimes"
+      ]
+    },
+    {
+      "id": "LEX-FORM-26",
+      "columns": [
+        "`pack/project builtins`",
+        "TypedSourceLoweringTests.FixedArraySourceLowersToTypedValuesAndContextualLoans",
+        "arity/type/path and runtime admission"
+      ]
+    },
+    {
+      "id": "LEX-FORM-27",
+      "columns": [
+        "`capability/delegation/attenuation forms`",
+        "AuthorityExpressionSyntaxTests.NamedDelegationIsDistinctFromAuthorityApplicationAndAssignment",
+        "binding, runtime policy"
+      ]
+    },
+    {
+      "id": "LEX-FORM-28",
+      "columns": [
+        "`property declaration`",
+        "HighLevelParser.ParseProperty",
+        "highlighting/parser/spec alignment; execution audit"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-01",
+      "columns": [
+        "Void",
+        "`0x00`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-02",
+      "columns": [
+        "Bool",
+        "`0x01`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-03",
+      "columns": [
+        "Char8",
+        "`0x02`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-04",
+      "columns": [
+        "Char16",
+        "`0x03`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-05",
+      "columns": [
+        "Byte",
+        "`0x04`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-06",
+      "columns": [
+        "SByte",
+        "`0x05`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-07",
+      "columns": [
+        "UInt16",
+        "`0x06`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-08",
+      "columns": [
+        "Int16",
+        "`0x07`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-09",
+      "columns": [
+        "UInt32",
+        "`0x08`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-10",
+      "columns": [
+        "Int32",
+        "`0x09`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-11",
+      "columns": [
+        "UInt64",
+        "`0x0A`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-12",
+      "columns": [
+        "Int64",
+        "`0x0B`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-13",
+      "columns": [
+        "UInt128",
+        "`0x0C`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-14",
+      "columns": [
+        "Int128",
+        "`0x0D`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-15",
+      "columns": [
+        "Half",
+        "`0x0E`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-16",
+      "columns": [
+        "Float32",
+        "`0x0F`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-17",
+      "columns": [
+        "Float64",
+        "`0x10`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-18",
+      "columns": [
+        "Float128",
+        "`0x11`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-19",
+      "columns": [
+        "Default",
+        "`0xF0`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-20",
+      "columns": [
+        "CustomType",
+        "`0xFE`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-PRIM-21",
+      "columns": [
+        "Unknown",
+        "`0xFF`",
+        "Source spelling, literal, storage, signature, conversion, operations, denial and both runtimes"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-01",
+      "columns": [
+        "None",
+        "`0`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-02",
+      "columns": [
+        "Nullable",
+        "`1 << 0`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-03",
+      "columns": [
+        "IsArray",
+        "`1 << 1`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-04",
+      "columns": [
+        "NullableArray",
+        "`1 << 2`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-05",
+      "columns": [
+        "NullableItems",
+        "`1 << 3`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-06",
+      "columns": [
+        "Public",
+        "`1 << 4`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-07",
+      "columns": [
+        "Private",
+        "`1 << 5`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-08",
+      "columns": [
+        "Protected",
+        "`1 << 6`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-09",
+      "columns": [
+        "Internal",
+        "`1 << 7`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-10",
+      "columns": [
+        "Secret",
+        "`1 << 8`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-11",
+      "columns": [
+        "Const",
+        "`1 << 9`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-12",
+      "columns": [
+        "ReadOnly",
+        "`1 << 10`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-13",
+      "columns": [
+        "Abstract",
+        "`1 << 11`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-14",
+      "columns": [
+        "Virtual",
+        "`1 << 12`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-15",
+      "columns": [
+        "Override",
+        "`1 << 13`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-16",
+      "columns": [
+        "Sealed",
+        "`1 << 14`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-17",
+      "columns": [
+        "Local",
+        "`1 << 15`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-18",
+      "columns": [
+        "Global",
+        "`1 << 16`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "TYPE-MOD-19",
+      "columns": [
+        "Reserved",
+        "`1 << 17`",
+        "Parser placement, compatibility, semantic enforcement, runtime effect or normative metadata-only disposition"
+      ]
+    },
+    {
+      "id": "GRAM-001",
+      "columns": [
+        "module header and metadata",
+        "`LexicalParserContractTests.MalformedDeclarationFailsAtFirstRequiredToken` (1)",
+        "required fields, malformed, canonical metadata"
+      ]
+    },
+    {
+      "id": "GRAM-002",
+      "columns": [
+        "local/global contexts",
+        "`ContextGrammarTests.ModuleContextsHaveIdenticalMemberKinds` (2)",
+        "context vs modifier; ownership"
+      ]
+    },
+    {
+      "id": "GRAM-003",
+      "columns": [
+        "global modifier order",
+        "`ContextGrammarTests.GlobalModifiersAreOrderIndependentAndDistinctFromContextMembership` (1)",
+        "semantic placement"
+      ]
+    },
+    {
+      "id": "GRAM-004",
+      "columns": [
+        "duplicate members",
+        "`ContextGrammarTests.DuplicateContextMemberIsRejected` (1)",
+        "duplicate symbol denial"
+      ]
+    },
+    {
+      "id": "GRAM-005",
+      "columns": [
+        "class declaration",
+        "`ContextGrammarTests.AggregateOwnersAdmitBothContextsInEitherOrder` (3)",
+        "nominal construction, visibility"
+      ]
+    },
+    {
+      "id": "GRAM-006",
+      "columns": [
+        "struct declaration",
+        "`ContextGrammarTests.AggregateOwnersAdmitBothContextsInEitherOrder` (3)",
+        "value layout and construction"
+      ]
+    },
+    {
+      "id": "GRAM-007",
+      "columns": [
+        "record declaration",
+        "`ContextGrammarTests.AggregateOwnersAdmitBothContextsInEitherOrder` (3)",
+        "value layout and construction"
+      ]
+    },
+    {
+      "id": "GRAM-008",
+      "columns": [
+        "interface declaration",
+        "—",
+        "parser existence not executable semantics"
+      ]
+    },
+    {
+      "id": "GRAM-009",
+      "columns": [
+        "enum declaration",
+        "—",
+        "underlying value, conversion, admission"
+      ]
+    },
+    {
+      "id": "GRAM-010",
+      "columns": [
+        "type declarations and aliases",
+        "—",
+        "normative grammar/alias resolution"
+      ]
+    },
+    {
+      "id": "GRAM-011",
+      "columns": [
+        "namespace and using declarations",
+        "—",
+        "resolution and independent artifact binding"
+      ]
+    },
+    {
+      "id": "GRAM-012",
+      "columns": [
+        "field and property",
+        "—",
+        "member ownership, initialization, access"
+      ]
+    },
+    {
+      "id": "GRAM-013",
+      "columns": [
+        "function parameter/return signature",
+        "`LexicalParserContractTests.DomainIndexedTypesRecognizeNamesInFieldsAndFunctionSignatures` (1)",
+        "exact types and binders"
+      ]
+    },
+    {
+      "id": "GRAM-014",
+      "columns": [
+        "action declaration",
+        "—",
+        "return/void effect and call semantics"
+      ]
+    },
+    {
+      "id": "GRAM-015",
+      "columns": [
+        "block body and inline return =>",
+        "`LexicalParserContractTests.StrictStatementsRejectMissingSemicolon` (2)",
+        "positive/negative bodies and runtime lowering"
+      ]
+    },
+    {
+      "id": "GRAM-016",
+      "columns": [
+        "multiline statement",
+        "`LexicalParserContractTests.MultilineExpressionsCompileWithPhysicalSourceCoordinates` (1)",
+        "source coordinates and canonical lowering"
+      ]
+    },
+    {
+      "id": "GRAM-017",
+      "columns": [
+        "semicolon requirement",
+        "`LexicalParserContractTests.DefaultSemanticCompilationRequiresSemicolons` (1)",
+        "default parser, legacy mode and missing terminator"
+      ]
+    },
+    {
+      "id": "GRAM-018",
+      "columns": [
+        "typed declaration with literal initializer",
+        "`ControlFlowTests.ScalarLiteralSyntaxIsSharedAcrossConsumers` (13)",
+        "per-type initial value canonicalization"
+      ]
+    },
+    {
+      "id": "GRAM-019",
+      "columns": [
+        "typed declaration with assignment expression",
+        "`TypedSourceLoweringTests.SourceAndTypedOracleAgree` (12)",
+        "evaluation and conversion"
+      ]
+    },
+    {
+      "id": "GRAM-020",
+      "columns": [
+        "typed declaration with parenthesized expression",
+        "`ControlFlowTests.ScalarValueAndMutationExpressions` (14)",
+        "equivalent initializer"
+      ]
+    },
+    {
+      "id": "GRAM-021",
+      "columns": [
+        "var inferred declaration",
+        "—",
+        "type inference and unsupported cases"
+      ]
+    },
+    {
+      "id": "GRAM-022",
+      "columns": [
+        "nullable scalar and array shapes",
+        "`ContextGrammarTests.TypeShapeIsSharedBetweenHighLevelAndInlineDeclarations` (5)",
+        "runtime null and array representation distinct"
+      ]
+    },
+    {
+      "id": "GRAM-023",
+      "columns": [
+        "contextual nested designations",
+        "`TypedSourceLoweringTests.SourceAndTypedOracleAgree` (12)",
+        "recursive evaluate and exact lifetime"
+      ]
+    },
+    {
+      "id": "GRAM-024",
+      "columns": [
+        "domain-indexed designation",
+        "`LexicalParserContractTests.DomainIndexedTypesRecognizeNamesInFieldsAndFunctionSignatures` (1)",
+        "binder scope and common transfer"
+      ]
+    },
+    {
+      "id": "GRAM-025",
+      "columns": [
+        "bare symbol identity vs @ value",
+        "`ControlFlowTests.ScalarValueAndMutationExpressions` (14)",
+        "identity equality vs value equality"
+      ]
+    },
+    {
+      "id": "GRAM-026",
+      "columns": [
+        "assignment expression returns stored value",
+        "`TypedSourceLoweringTests.AssignmentExpressionReturnsCanonicalStoredNarrowValue` (1)",
+        "conversion, atomic effects"
+      ]
+    },
+    {
+      "id": "GRAM-027",
+      "columns": [
+        "prefix increment/decrement",
+        "`ControlFlowTests.ScalarValueAndMutationExpressions` (14)",
+        "result before/after, overflow, effects"
+      ]
+    },
+    {
+      "id": "GRAM-028",
+      "columns": [
+        "postfix increment/decrement",
+        "`ControlFlowTests.ScalarValueAndMutationExpressions` (14)",
+        "old value, single evaluation"
+      ]
+    },
+    {
+      "id": "GRAM-029",
+      "columns": [
+        "logical `&&` and `||` short circuit",
+        "`TypedSourceLoweringTests.SourceAndTypedOracleAgree`",
+        "avoid side effects and faults of skipped branch"
+      ]
+    },
+    {
+      "id": "GRAM-030",
+      "columns": [
+        "operator precedence and grouping",
+        "`TypedSourceLoweringTests.SourceAndTypedOracleAgree` (12)",
+        "operator pairwise precedence and associativity"
+      ]
+    },
+    {
+      "id": "GRAM-031",
+      "columns": [
+        "exponentiation ^",
+        "`TypedSourceLoweringTests.PowerUsesSharedScalarSemantics` (1)",
+        "right associativity, overflow, negative exponent"
+      ]
+    },
+    {
+      "id": "GRAM-032",
+      "columns": [
+        "function calls as subexpressions",
+        "`ControlFlowTests.CallArgumentsEvaluateLeftToRightAndUseExistingAbi` (1)",
+        "left-to-right evaluation and call/return fuel"
+      ]
+    },
+    {
+      "id": "GRAM-033",
+      "columns": [
+        "assignment target as indirect designation",
+        "`TypedSourceLoweringTests.SourceAndTypedOracleAgree` (12)",
+        "no authority amplification"
+      ]
+    },
+    {
+      "id": "GRAM-034",
+      "columns": [
+        "if/else stack or expression conditions",
+        "`ControlFlowTests.ScalarConditionExpressions` (13)",
+        "prefix, predicate and branch effects"
+      ]
+    },
+    {
+      "id": "GRAM-035",
+      "columns": [
+        "while re-evaluation",
+        "`ControlFlowTests.WhileReadsUpdatedNamedValuesAndContinueRechecksCondition` (1)",
+        "condition side effects and iteration lifetime"
+      ]
+    },
+    {
+      "id": "GRAM-036",
+      "columns": [
+        "loop, nested break and continue",
+        "`ControlFlowTests.NestedLoopBreakOnlyExitsInnermostLoop` (1)",
+        "nonlocal target depth, scope retirement"
+      ]
+    },
+    {
+      "id": "GRAM-037",
+      "columns": [
+        "switch/branch/default",
+        "`TypedSourceLoweringTests.SwitchPreservesFirstMatchAndDefault` (3)",
+        "selector evaluated once and prefix protected"
+      ]
+    },
+    {
+      "id": "GRAM-038",
+      "columns": [
+        "BLOCK mode 0/1/2 and conversion",
+        "`TypedSourceLoweringTests.BlockContractConvertsAndProtectsPrefix` (1)",
+        "all modes, exit paths and type shapes"
+      ]
+    },
+    {
+      "id": "GRAM-039",
+      "columns": [
+        "checked conversion trap",
+        "`TypedSourceLoweringTests.CheckedBlockConversionTrapsRatherThanTruncates` (1)",
+        "signed/unsigned width and no mutation"
+      ]
+    },
+    {
+      "id": "GRAM-040",
+      "columns": [
+        "nonlocal block exit",
+        "`TypedSourceLoweringTests.NonlocalBlockExitConvertsOnlyDestination` (1)",
+        "target conversion and cleanup"
+      ]
+    },
+    {
+      "id": "GRAM-041",
+      "columns": [
+        "pack fixed array",
+        "`TypedSourceLoweringTests.FixedArraySourceLowersToTypedValuesAndContextualLoans` (1)",
+        "count/type and data value"
+      ]
+    },
+    {
+      "id": "GRAM-042",
+      "columns": [
+        "project static index",
+        "`TypedSourceLoweringTests.InvalidAggregateSourceIsRejected` (4)",
+        "projection bounds and type"
+      ]
+    },
+    {
+      "id": "GRAM-043",
+      "columns": [
+        "index place static/dynamic",
+        "`TypedSourceLoweringTests.IndexedPlacesPreserveParentIdentityAndSupportWrites` (1)",
+        "identity captured once and authority"
+      ]
+    },
+    {
+      "id": "GRAM-044",
+      "columns": [
+        "dynamic index outside array",
+        "`TypedSourceLoweringTests.DynamicIndexTrapsOutsideArray` (3)",
+        "negative/high values and trap classification"
+      ]
+    },
+    {
+      "id": "GRAM-045",
+      "columns": [
+        "nominal member and subtree place",
+        "—",
+        "root/path identity and visibility"
+      ]
+    },
+    {
+      "id": "GRAM-046",
+      "columns": [
+        "nominal new/construct/invoke",
+        "—",
+        "constructor/method receiver authority and return"
+      ]
+    },
+    {
+      "id": "GRAM-047",
+      "columns": [
+        "authority apply postfix <>",
+        "`AuthorityExpressionSyntaxTests.AuthorityApplicationAndExplicitReleaseAreDistinctNodes` (3)",
+        "not implicit declassification"
+      ]
+    },
+    {
+      "id": "GRAM-048",
+      "columns": [
+        "declassify expr using capability",
+        "`AuthorityExpressionSyntaxTests.AuthorityApplicationAndExplicitReleaseAreDistinctNodes` (3)",
+        "authorized guest release and public effects"
+      ]
+    },
+    {
+      "id": "GRAM-049",
+      "columns": [
+        "delegation named arguments",
+        "`AuthorityExpressionSyntaxTests.NamedDelegationIsDistinctFromAuthorityApplicationAndAssignment` (1)",
+        "call-site exact permission"
+      ]
+    },
+    {
+      "id": "GRAM-050",
+      "columns": [
+        "delegation attenuation",
+        "`AuthorityExpressionSyntaxTests.AttenuationIsAuthorityMetadataNotMemberSelection` (1)",
+        "no widening"
+      ]
+    },
+    {
+      "id": "GRAM-051",
+      "columns": [
+        "authority syntax ambiguity",
+        "`AuthorityExpressionSyntaxTests.ComparisonsAndShiftsRetainTheirGrammar` (5)",
+        "angle brackets vs comparison/shift"
+      ]
+    },
+    {
+      "id": "GRAM-052",
+      "columns": [
+        "malformed authority operand",
+        "`AuthorityExpressionSyntaxTests.MalformedAuthorityOperandsFailClosed` (5)",
+        "semantic denial no effect"
+      ]
+    },
+    {
+      "id": "GRAM-053",
+      "columns": [
+        "capability request, surrender, active query",
+        "—",
+        "version-specific typed admission and runtime policy"
+      ]
+    },
+    {
+      "id": "GRAM-054",
+      "columns": [
+        "process relation A >-> B",
+        "`SourceLexicalCoverageTests.OperatorsAreEitherExecutableSourceOrExplicitlyReserved` (1)",
+        "direction, payload, independent admission"
+      ]
+    },
+    {
+      "id": "GRAM-055",
+      "columns": [
+        "process relation A <-< B",
+        "`SourceLexicalCoverageTests.OperatorsAreEitherExecutableSourceOrExplicitlyReserved` (1)",
+        "direction normalization"
+      ]
+    },
+    {
+      "id": "GRAM-056",
+      "columns": [
+        "process relation A <-> B",
+        "`SourceLexicalCoverageTests.OperatorsAreEitherExecutableSourceOrExplicitlyReserved` (1)",
+        "two exact directed relations"
+      ]
+    },
+    {
+      "id": "GRAM-057",
+      "columns": [
+        "extension-qualified mnemonic",
+        "—",
+        "package selection, collision and profile support"
+      ]
+    },
+    {
+      "id": "CORE-00",
+      "columns": [
+        "TRAP",
+        "assigned",
+        "Trap",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-01",
+      "columns": [
+        "NOP",
+        "assigned",
+        "Nop",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-02",
+      "columns": [
+        "BLOCK",
+        "assigned",
+        "EnterBlock",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-03",
+      "columns": [
+        "LOOP",
+        "assigned",
+        "audit — not direct in inspected typed catalogue",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-04",
+      "columns": [
+        "IF",
+        "assigned",
+        "audit — not direct in inspected typed catalogue",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-05",
+      "columns": [
+        "ELSE",
+        "assigned",
+        "audit — not direct in inspected typed catalogue",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-06",
+      "columns": [
+        "END",
+        "assigned",
+        "audit — not direct in inspected typed catalogue",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-07",
+      "columns": [
+        "BREAK",
+        "assigned",
+        "audit — not direct in inspected typed catalogue",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-08",
+      "columns": [
+        "CONTINUE",
+        "assigned",
+        "audit — not direct in inspected typed catalogue",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-09",
+      "columns": [
+        "RETURN",
+        "assigned",
+        "Return",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-0A",
+      "columns": [
+        "BRANCH",
+        "assigned",
+        "audit — not direct in inspected typed catalogue",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-0B",
+      "columns": [
+        "SWITCH",
+        "assigned",
+        "Select",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-0C",
+      "columns": [
+        "WHILE",
+        "assigned",
+        "audit — not direct in inspected typed catalogue",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-0D",
+      "columns": [
+        "CLEAR",
+        "assigned",
+        "Stack",
+        "stack only; extra operands denial audit"
+      ]
+    },
+    {
+      "id": "CORE-0E",
+      "columns": [
+        "DEFAULT",
+        "assigned",
+        "audit — not direct in inspected typed catalogue",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-0F",
+      "columns": [
+        "NULL",
+        "assigned",
+        "audit — not direct in inspected typed catalogue",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-10",
+      "columns": [
+        "VAR",
+        "assigned",
+        "audit — not direct in inspected typed catalogue",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-11",
+      "columns": [
+        "PUSH",
+        "assigned",
+        "Push",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-12",
+      "columns": [
+        "POP",
+        "assigned",
+        "Stack",
+        "stack only; extra operands denial audit"
+      ]
+    },
+    {
+      "id": "CORE-13",
+      "columns": [
+        "DUP",
+        "assigned",
+        "Stack",
+        "stack only; extra operands denial audit"
+      ]
+    },
+    {
+      "id": "CORE-14",
+      "columns": [
+        "SWAP",
+        "assigned",
+        "Stack",
+        "stack only; extra operands denial audit"
+      ]
+    },
+    {
+      "id": "CORE-15",
+      "columns": [
+        "ROT",
+        "assigned",
+        "Stack",
+        "stack only; extra operands denial audit"
+      ]
+    },
+    {
+      "id": "CORE-16",
+      "columns": [
+        "OVER",
+        "assigned",
+        "Stack",
+        "stack only; extra operands denial audit"
+      ]
+    },
+    {
+      "id": "CORE-17",
+      "columns": [
+        "NIP",
+        "assigned",
+        "Stack",
+        "stack only; extra operands denial audit"
+      ]
+    },
+    {
+      "id": "CORE-18",
+      "columns": [
+        "DROP",
+        "assigned",
+        "Stack",
+        "index immediate and bounds"
+      ]
+    },
+    {
+      "id": "CORE-19",
+      "columns": [
+        "2DUP",
+        "assigned",
+        "Stack",
+        "stack only; extra operands denial audit"
+      ]
+    },
+    {
+      "id": "CORE-1A",
+      "columns": [
+        "2SWAP",
+        "assigned",
+        "Stack",
+        "stack only; extra operands denial audit"
+      ]
+    },
+    {
+      "id": "CORE-1B",
+      "columns": [
+        "2ROT",
+        "assigned",
+        "Stack",
+        "stack only; extra operands denial audit"
+      ]
+    },
+    {
+      "id": "CORE-1C",
+      "columns": [
+        "2OVER",
+        "assigned",
+        "Stack",
+        "stack only; extra operands denial audit"
+      ]
+    },
+    {
+      "id": "CORE-1D",
+      "columns": [
+        "PICK",
+        "assigned",
+        "Stack",
+        "index immediate and bounds"
+      ]
+    },
+    {
+      "id": "CORE-1E",
+      "columns": [
+        "ROLL",
+        "assigned",
+        "Stack",
+        "index immediate and bounds"
+      ]
+    },
+    {
+      "id": "CORE-20",
+      "columns": [
+        "ADD",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-21",
+      "columns": [
+        "SUB",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-22",
+      "columns": [
+        "MUL",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-23",
+      "columns": [
+        "DIV",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-24",
+      "columns": [
+        "MOD",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-25",
+      "columns": [
+        "INC",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-26",
+      "columns": [
+        "DEC",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-27",
+      "columns": [
+        "NEG",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-28",
+      "columns": [
+        "ABS",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-29",
+      "columns": [
+        "UDIV",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-2A",
+      "columns": [
+        "UMOD",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-30",
+      "columns": [
+        "AND",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-31",
+      "columns": [
+        "OR",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-32",
+      "columns": [
+        "XOR",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-33",
+      "columns": [
+        "NOT",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-34",
+      "columns": [
+        "SHL",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-35",
+      "columns": [
+        "SHR",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-36",
+      "columns": [
+        "LSHR",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-40",
+      "columns": [
+        "EQ",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-41",
+      "columns": [
+        "NEQ",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-42",
+      "columns": [
+        "LT",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-43",
+      "columns": [
+        "LE",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-44",
+      "columns": [
+        "GT",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-45",
+      "columns": [
+        "GE",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-46",
+      "columns": [
+        "ULT",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-47",
+      "columns": [
+        "ULE",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-48",
+      "columns": [
+        "UGT",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-49",
+      "columns": [
+        "UGE",
+        "assigned",
+        "Scalar",
+        "stack arity; inline source form contract undecided"
+      ]
+    },
+    {
+      "id": "CORE-50",
+      "columns": [
+        "LOAD",
+        "assigned",
+        "Evaluate",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-51",
+      "columns": [
+        "STORE",
+        "assigned",
+        "Store",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-60",
+      "columns": [
+        "CALL",
+        "assigned",
+        "Call",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-61",
+      "columns": [
+        "FNADDR",
+        "assigned",
+        "audit — not direct in inspected typed catalogue",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "CORE-62",
+      "columns": [
+        "CALLI",
+        "assigned",
+        "audit — not direct in inspected typed catalogue",
+        "explicit operand/structural grammar audit"
+      ]
+    },
+    {
+      "id": "EXT-1:0x00",
+      "columns": [
+        "meta",
+        "reserved",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "EXT-1:0x10",
+      "columns": [
+        "extended-stack",
+        "assigned",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "EXT-1:0x10:0x11",
+      "columns": [
+        "PUSH16",
+        "assigned",
+        "source/wire/admission/execution per profile; draft is not executable promise"
+      ]
+    },
+    {
+      "id": "EXT-1:0x10:0x18",
+      "columns": [
+        "DROP16",
+        "assigned",
+        "source/wire/admission/execution per profile; draft is not executable promise"
+      ]
+    },
+    {
+      "id": "EXT-1:0x10:0x1D",
+      "columns": [
+        "PICK16",
+        "assigned",
+        "source/wire/admission/execution per profile; draft is not executable promise"
+      ]
+    },
+    {
+      "id": "EXT-1:0x10:0x1E",
+      "columns": [
+        "ROLL16",
+        "assigned",
+        "source/wire/admission/execution per profile; draft is not executable promise"
+      ]
+    },
+    {
+      "id": "EXT-1:0x11",
+      "columns": [
+        "extended-memory",
+        "reserved",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "EXT-1:0x12",
+      "columns": [
+        "extended-numeric",
+        "reserved",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "EXT-1:0x13",
+      "columns": [
+        "callable-capability",
+        "draft",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "EXT-1:0x13:0x00",
+      "columns": [
+        "CAP_BIND",
+        "draft",
+        "source/wire/admission/execution per profile; draft is not executable promise"
+      ]
+    },
+    {
+      "id": "EXT-1:0x13:0x01",
+      "columns": [
+        "CAP_COPY",
+        "draft",
+        "source/wire/admission/execution per profile; draft is not executable promise"
+      ]
+    },
+    {
+      "id": "EXT-1:0x13:0x02",
+      "columns": [
+        "CAP_CLEAR",
+        "draft",
+        "source/wire/admission/execution per profile; draft is not executable promise"
+      ]
+    },
+    {
+      "id": "EXT-1:0x13:0x03",
+      "columns": [
+        "CAP_CALL",
+        "draft",
+        "source/wire/admission/execution per profile; draft is not executable promise"
+      ]
+    },
+    {
+      "id": "EXT-1:0x20",
+      "columns": [
+        "vector-simd",
+        "reserved",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "EXT-1:0x21",
+      "columns": [
+        "atomics",
+        "reserved",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "EXT-1:0x22",
+      "columns": [
+        "concurrency",
+        "reserved",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "EXT-1:0x23",
+      "columns": [
+        "exceptions",
+        "reserved",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "EXT-1:0x30",
+      "columns": [
+        "tensor",
+        "reserved",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "EXT-1:0x31",
+      "columns": [
+        "linear-algebra",
+        "reserved",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "EXT-1:0x32",
+      "columns": [
+        "accelerator",
+        "reserved",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "EXT-1:0x40",
+      "columns": [
+        "cryptography",
+        "reserved",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "EXT-1:0x41",
+      "columns": [
+        "dsp",
+        "reserved",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "EXT-1:0x50",
+      "columns": [
+        "quantum",
+        "reserved",
+        "package/version, recursive escape depth and collision policy"
+      ]
+    },
+    {
+      "id": "TYPED-01",
+      "columns": [
+        "Designate",
+        "`typed-designation::DESIGNATE`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-02",
+      "columns": [
+        "StoreResult",
+        "`typed-designation::STORE_RESULT`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-03",
+      "columns": [
+        "Initialize",
+        "`typed-designation::INITIALIZE`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-04",
+      "columns": [
+        "IdentityEqual",
+        "`typed-designation::IDENTITY_EQ`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-05",
+      "columns": [
+        "IdentityNotEqual",
+        "`typed-designation::IDENTITY_NEQ`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-06",
+      "columns": [
+        "BranchFalse",
+        "`typed-designation::BRANCH_FALSE`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-07",
+      "columns": [
+        "Jump",
+        "`typed-designation::JUMP`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-08",
+      "columns": [
+        "Power",
+        "`typed-designation::POWER`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-09",
+      "columns": [
+        "Pack",
+        "`typed-designation::PACK`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-10",
+      "columns": [
+        "Project",
+        "`typed-designation::PROJECT`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-11",
+      "columns": [
+        "SelectElement",
+        "`typed-designation::SELECT_ELEMENT`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-12",
+      "columns": [
+        "SelectElementDynamic",
+        "`typed-designation::SELECT_ELEMENT_DYNAMIC`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-13",
+      "columns": [
+        "SelectSubtree",
+        "`typed-designation::SELECT_SUBTREE`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-14",
+      "columns": [
+        "Surrender",
+        "`typed-designation::SURRENDER`",
+        "AuthorityLink",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-15",
+      "columns": [
+        "CapabilityActive",
+        "`typed-designation::CAPABILITY_ACTIVE`",
+        "QueryLink",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-16",
+      "columns": [
+        "Send",
+        "`typed-temporal::SEND`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-17",
+      "columns": [
+        "TryReceive",
+        "`typed-temporal::TRY_RECEIVE`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-18",
+      "columns": [
+        "Receive",
+        "`typed-temporal::RECEIVE`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-19",
+      "columns": [
+        "SharedRead",
+        "`typed-temporal::SHARED_READ`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-20",
+      "columns": [
+        "SharedWrite",
+        "`typed-temporal::SHARED_WRITE`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-21",
+      "columns": [
+        "SharedAdd",
+        "`typed-temporal::SHARED_ADD`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-22",
+      "columns": [
+        "SharedCompareExchange",
+        "`typed-temporal::SHARED_CAS`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-23",
+      "columns": [
+        "SharedDesignate",
+        "`typed-temporal::SHARED_DESIGNATE`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-24",
+      "columns": [
+        "SendDesignation",
+        "`typed-temporal::SEND_DESIGNATION`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-25",
+      "columns": [
+        "ReceiveDesignation",
+        "`typed-temporal::RECEIVE_DESIGNATION`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-26",
+      "columns": [
+        "RetireDesignation",
+        "`typed-temporal::RETIRE_DESIGNATION`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-27",
+      "columns": [
+        "CreateDesignation",
+        "`typed-temporal::CREATE_DESIGNATION`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-28",
+      "columns": [
+        "SendComponent",
+        "`typed-temporal::SEND_COMPONENT`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-29",
+      "columns": [
+        "ReceiveComponent",
+        "`typed-temporal::RECEIVE_COMPONENT`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-30",
+      "columns": [
+        "SendAggregateValue",
+        "`typed-temporal::SEND_AGGREGATE_VALUE`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "TYPED-31",
+      "columns": [
+        "ReceiveAggregateValue",
+        "`typed-temporal::RECEIVE_AGGREGATE_VALUE`",
+        "Link",
+        "independent admission and execution per version/profile"
+      ]
+    },
+    {
+      "id": "OPFORM-01",
+      "columns": [
+        "Stack-only unary and binary",
+        "`OpcodeTests.ArithmeticExecutes` (19)",
+        "Per-op/type stack prefix, result and faults"
+      ]
+    },
+    {
+      "id": "OPFORM-02",
+      "columns": [
+        "Raw operandless opcode with unexpected encoded operands",
+        "`OpcodeTests.OperandlessInstructionsRejectExtraOperands` (33)",
+        "Each opcode and independent wire verifier; separate source sugar"
+      ]
+    },
+    {
+      "id": "OPFORM-03",
+      "columns": [
+        "Source mnemonic with one inline literal operand",
+        "—",
+        "Audit frontend support and signature; paired source-to-runtime fixture"
+      ]
+    },
+    {
+      "id": "OPFORM-04",
+      "columns": [
+        "Source mnemonic with two inline literals",
+        "—",
+        "Audit accepted syntax and lowering; paired fixture"
+      ]
+    },
+    {
+      "id": "OPFORM-05",
+      "columns": [
+        "Source mnemonic with mixed stack/inline operands",
+        "—",
+        "Determine arity/order, consume only intended stack values"
+      ]
+    },
+    {
+      "id": "OPFORM-06",
+      "columns": [
+        "Source mnemonic with bare designation operand",
+        "—",
+        "Identity vs explicit evaluation; no implicit pointer reinterpretation"
+      ]
+    },
+    {
+      "id": "OPFORM-07",
+      "columns": [
+        "Source mnemonic with evaluated @operand",
+        "—",
+        "Typed value, lifetime and access"
+      ]
+    },
+    {
+      "id": "OPFORM-08",
+      "columns": [
+        "Source mnemonic with nested inline expression",
+        "—",
+        "Evaluation order, single evaluation and stack prefix"
+      ]
+    },
+    {
+      "id": "OPFORM-09",
+      "columns": [
+        "Source mnemonic with inline function call",
+        "—",
+        "Call effects, fuel, faults and return"
+      ]
+    },
+    {
+      "id": "OPFORM-10",
+      "columns": [
+        "Source mnemonic with destination/write target",
+        "—",
+        "Exact target, assignment and authority; signature-dependent"
+      ]
+    },
+    {
+      "id": "OPFORM-11",
+      "columns": [
+        "Infix expression of literals/values",
+        "`ControlFlowTests.ScalarValueAndMutationExpressions` (14)",
+        "Per-operator source/typed/runtime matrix"
+      ]
+    },
+    {
+      "id": "OPFORM-12",
+      "columns": [
+        "Prefix and postfix mutation",
+        "`TypedSourceLoweringTests.SourceAndTypedOracleAgree` (12)",
+        "Old/new value, one write, denied mutation"
+      ]
+    },
+    {
+      "id": "OPFORM-13",
+      "columns": [
+        "PUSH literal full-width immediate",
+        "`OpcodeTests.PushPreservesFullWidthAndWireByteOrder` (1)",
+        "Every admitted scalar type and encoding"
+      ]
+    },
+    {
+      "id": "OPFORM-14",
+      "columns": [
+        "PUSH parenthesized expression",
+        "`ControlFlowTests.ScalarValueAndMutationExpressions` (14)",
+        "Source-to-both runtime"
+      ]
+    },
+    {
+      "id": "OPFORM-15",
+      "columns": [
+        "PUSH call expression",
+        "`ControlFlowTests.CallArgumentsEvaluateLeftToRightAndUseExistingAbi` (1)",
+        "Source-to-both runtime"
+      ]
+    },
+    {
+      "id": "OPFORM-16",
+      "columns": [
+        "POP, DROP, PICK, ROLL immediate index",
+        "`OpcodeTests.IndexedOperationsExecute` (5)",
+        "All indices, bounds and protected floor"
+      ]
+    },
+    {
+      "id": "OPFORM-17",
+      "columns": [
+        "Extended 16-bit stack operands",
+        "`OpcodeTests.ExtendedWireEncodingAndMaximumIndexAreAccepted` (1)",
+        "Both typed profiles, exact extension identity"
+      ]
+    },
+    {
+      "id": "OPFORM-18",
+      "columns": [
+        "LOAD/STORE stack vs named source operands",
+        "`OpcodeTests.MemoryRoundTripUsesAddressThenValueAndConsumesStoreOperands` (1)",
+        "Separate legacy address form from typed designation semantics"
+      ]
+    },
+    {
+      "id": "OPFORM-19",
+      "columns": [
+        "CALL typed args and explicit RETURN expression",
+        "`ControlFlowTests.CallArgumentsEvaluateLeftToRightAndUseExistingAbi` (1)",
+        "Direct/indirect and cross-residence ABI"
+      ]
+    },
+    {
+      "id": "OPFORM-20",
+      "columns": [
+        "FNADDR/CALLI identity and invocation",
+        "—",
+        "Audit core assignment vs each typed runtime admission"
+      ]
+    },
+    {
+      "id": "OPFORM-21",
+      "columns": [
+        "IF/WHILE stack predicate vs inline expression",
+        "`ControlFlowTests.ScalarConditionExpressions` (13)",
+        "Both forms; skipped effects"
+      ]
+    },
+    {
+      "id": "OPFORM-22",
+      "columns": [
+        "SWITCH stack vs inline selector",
+        "`ControlFlowTests.SwitchSelectorExpressionDoesNotConsumeExistingStackPrefix` (1)",
+        "Selector once, prefix and branch"
+      ]
+    },
+    {
+      "id": "OPFORM-23",
+      "columns": [
+        "BLOCK type-list/mode operands",
+        "`TypedSourceLoweringTests.BlockContractConvertsAndProtectsPrefix` (1)",
+        "Mode 0/1/2 and exact shape"
+      ]
+    },
+    {
+      "id": "OPFORM-24",
+      "columns": [
+        "BREAK/CONTINUE optional depth target",
+        "`ControlFlowTests.RejectsInvalidControlTargetsAndStackPaths` (7)",
+        "Default and explicit depth, cleanup"
+      ]
+    },
+    {
+      "id": "OPFORM-25",
+      "columns": [
+        "Aggregate PACK/PROJECT/SELECT index operands",
+        "`TypedSourceLoweringTests.InvalidAggregateSourceIsRejected` (4)",
+        "Static/dynamic and type/path distinctions"
+      ]
+    },
+    {
+      "id": "OPFORM-26",
+      "columns": [
+        "Common media transport/creation/retirement operands",
+        "—",
+        "Exact domain, identity, quota, pipe and effect"
+      ]
+    },
+    {
+      "id": "OPFORM-27",
+      "columns": [
+        "Authority named operands and capability metadata",
+        "`AuthorityExpressionSyntaxTests.MalformedAuthorityOperandsFailClosed` (5)",
+        "Typed release, attenuation, no confused grammar"
+      ]
+    },
+    {
+      "id": "OPFORM-28",
+      "columns": [
+        "Managed inline stack backing (separate optimization)",
+        "`PortableTypedReferenceTests.InlineOperandStackPreservesMixedBindingCallAndScalarReplay` (3)",
+        "Do not use as proof of mnemonic inline syntax"
+      ]
+    },
+    {
+      "id": "SEM-CORE-20",
+      "columns": [
+        "ADD",
+        "2",
+        "audit",
+        "exact-width result, wrapping/checked context, no implicit conversion; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-21",
+      "columns": [
+        "SUB",
+        "2",
+        "audit",
+        "exact-width result, wrapping/checked context, no implicit conversion; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-22",
+      "columns": [
+        "MUL",
+        "2",
+        "audit",
+        "exact-width result, wrapping/checked context, no implicit conversion; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-23",
+      "columns": [
+        "DIV",
+        "2",
+        "audit",
+        "zero divisor, signed overflow where applicable, remainder sign and width; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-24",
+      "columns": [
+        "MOD",
+        "2",
+        "audit",
+        "zero divisor, signed overflow where applicable, remainder sign and width; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-25",
+      "columns": [
+        "INC",
+        "1",
+        "audit",
+        "exact-width result, wrapping/checked context, no implicit conversion; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-26",
+      "columns": [
+        "DEC",
+        "1",
+        "audit",
+        "exact-width result, wrapping/checked context, no implicit conversion; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-27",
+      "columns": [
+        "NEG",
+        "1",
+        "audit",
+        "exact-width result, wrapping/checked context, no implicit conversion; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-28",
+      "columns": [
+        "ABS",
+        "1",
+        "audit",
+        "exact-width result, wrapping/checked context, no implicit conversion; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-29",
+      "columns": [
+        "UDIV",
+        "2",
+        "audit",
+        "zero divisor, signed overflow where applicable, remainder sign and width; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-2A",
+      "columns": [
+        "UMOD",
+        "2",
+        "audit",
+        "zero divisor, signed overflow where applicable, remainder sign and width; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-30",
+      "columns": [
+        "AND",
+        "2",
+        "audit",
+        "exact-width result, wrapping/checked context, no implicit conversion; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-31",
+      "columns": [
+        "OR",
+        "2",
+        "audit",
+        "exact-width result, wrapping/checked context, no implicit conversion; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-32",
+      "columns": [
+        "XOR",
+        "2",
+        "audit",
+        "exact-width result, wrapping/checked context, no implicit conversion; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-33",
+      "columns": [
+        "NOT",
+        "1",
+        "audit",
+        "exact-width result, wrapping/checked context, no implicit conversion; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-34",
+      "columns": [
+        "SHL",
+        "2",
+        "audit",
+        "shift count bounds/masking policy, sign vs zero extension, width; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-35",
+      "columns": [
+        "SHR",
+        "2",
+        "audit",
+        "shift count bounds/masking policy, sign vs zero extension, width; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-36",
+      "columns": [
+        "LSHR",
+        "2",
+        "audit",
+        "shift count bounds/masking policy, sign vs zero extension, width; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-40",
+      "columns": [
+        "EQ",
+        "2",
+        "audit",
+        "canonical bool, signed/unsigned ordering; identity equality distinct; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-41",
+      "columns": [
+        "NEQ",
+        "2",
+        "audit",
+        "canonical bool, signed/unsigned ordering; identity equality distinct; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-42",
+      "columns": [
+        "LT",
+        "2",
+        "audit",
+        "canonical bool, signed/unsigned ordering; identity equality distinct; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-43",
+      "columns": [
+        "LE",
+        "2",
+        "audit",
+        "canonical bool, signed/unsigned ordering; identity equality distinct; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-44",
+      "columns": [
+        "GT",
+        "2",
+        "audit",
+        "canonical bool, signed/unsigned ordering; identity equality distinct; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-45",
+      "columns": [
+        "GE",
+        "2",
+        "audit",
+        "canonical bool, signed/unsigned ordering; identity equality distinct; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-46",
+      "columns": [
+        "ULT",
+        "2",
+        "audit",
+        "canonical bool, signed/unsigned ordering; identity equality distinct; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-47",
+      "columns": [
+        "ULE",
+        "2",
+        "audit",
+        "canonical bool, signed/unsigned ordering; identity equality distinct; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-48",
+      "columns": [
+        "UGT",
+        "2",
+        "audit",
+        "canonical bool, signed/unsigned ordering; identity equality distinct; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    },
+    {
+      "id": "SEM-CORE-49",
+      "columns": [
+        "UGE",
+        "2",
+        "audit",
+        "canonical bool, signed/unsigned ordering; identity equality distinct; type mismatch, underflow, protected prefix, fuel and effects"
+      ]
+    }
+  ],
+  "operand_candidates": [
+    {
+      "id": "SEM-CORE-20/OPFORM-03",
+      "operation": "SEM-CORE-20",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-20/OPFORM-04",
+      "operation": "SEM-CORE-20",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-20/OPFORM-05",
+      "operation": "SEM-CORE-20",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-20/OPFORM-06",
+      "operation": "SEM-CORE-20",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-20/OPFORM-07",
+      "operation": "SEM-CORE-20",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-20/OPFORM-08",
+      "operation": "SEM-CORE-20",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-20/OPFORM-09",
+      "operation": "SEM-CORE-20",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-20/OPFORM-10",
+      "operation": "SEM-CORE-20",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-21/OPFORM-03",
+      "operation": "SEM-CORE-21",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-21/OPFORM-04",
+      "operation": "SEM-CORE-21",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-21/OPFORM-05",
+      "operation": "SEM-CORE-21",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-21/OPFORM-06",
+      "operation": "SEM-CORE-21",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-21/OPFORM-07",
+      "operation": "SEM-CORE-21",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-21/OPFORM-08",
+      "operation": "SEM-CORE-21",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-21/OPFORM-09",
+      "operation": "SEM-CORE-21",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-21/OPFORM-10",
+      "operation": "SEM-CORE-21",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-22/OPFORM-03",
+      "operation": "SEM-CORE-22",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-22/OPFORM-04",
+      "operation": "SEM-CORE-22",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-22/OPFORM-05",
+      "operation": "SEM-CORE-22",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-22/OPFORM-06",
+      "operation": "SEM-CORE-22",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-22/OPFORM-07",
+      "operation": "SEM-CORE-22",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-22/OPFORM-08",
+      "operation": "SEM-CORE-22",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-22/OPFORM-09",
+      "operation": "SEM-CORE-22",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-22/OPFORM-10",
+      "operation": "SEM-CORE-22",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-23/OPFORM-03",
+      "operation": "SEM-CORE-23",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-23/OPFORM-04",
+      "operation": "SEM-CORE-23",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-23/OPFORM-05",
+      "operation": "SEM-CORE-23",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-23/OPFORM-06",
+      "operation": "SEM-CORE-23",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-23/OPFORM-07",
+      "operation": "SEM-CORE-23",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-23/OPFORM-08",
+      "operation": "SEM-CORE-23",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-23/OPFORM-09",
+      "operation": "SEM-CORE-23",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-23/OPFORM-10",
+      "operation": "SEM-CORE-23",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-24/OPFORM-03",
+      "operation": "SEM-CORE-24",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-24/OPFORM-04",
+      "operation": "SEM-CORE-24",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-24/OPFORM-05",
+      "operation": "SEM-CORE-24",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-24/OPFORM-06",
+      "operation": "SEM-CORE-24",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-24/OPFORM-07",
+      "operation": "SEM-CORE-24",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-24/OPFORM-08",
+      "operation": "SEM-CORE-24",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-24/OPFORM-09",
+      "operation": "SEM-CORE-24",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-24/OPFORM-10",
+      "operation": "SEM-CORE-24",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-25/OPFORM-03",
+      "operation": "SEM-CORE-25",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-25/OPFORM-04",
+      "operation": "SEM-CORE-25",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-25/OPFORM-05",
+      "operation": "SEM-CORE-25",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-25/OPFORM-06",
+      "operation": "SEM-CORE-25",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-25/OPFORM-07",
+      "operation": "SEM-CORE-25",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-25/OPFORM-08",
+      "operation": "SEM-CORE-25",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-25/OPFORM-09",
+      "operation": "SEM-CORE-25",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-25/OPFORM-10",
+      "operation": "SEM-CORE-25",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-26/OPFORM-03",
+      "operation": "SEM-CORE-26",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-26/OPFORM-04",
+      "operation": "SEM-CORE-26",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-26/OPFORM-05",
+      "operation": "SEM-CORE-26",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-26/OPFORM-06",
+      "operation": "SEM-CORE-26",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-26/OPFORM-07",
+      "operation": "SEM-CORE-26",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-26/OPFORM-08",
+      "operation": "SEM-CORE-26",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-26/OPFORM-09",
+      "operation": "SEM-CORE-26",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-26/OPFORM-10",
+      "operation": "SEM-CORE-26",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-27/OPFORM-03",
+      "operation": "SEM-CORE-27",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-27/OPFORM-04",
+      "operation": "SEM-CORE-27",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-27/OPFORM-05",
+      "operation": "SEM-CORE-27",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-27/OPFORM-06",
+      "operation": "SEM-CORE-27",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-27/OPFORM-07",
+      "operation": "SEM-CORE-27",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-27/OPFORM-08",
+      "operation": "SEM-CORE-27",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-27/OPFORM-09",
+      "operation": "SEM-CORE-27",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-27/OPFORM-10",
+      "operation": "SEM-CORE-27",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-28/OPFORM-03",
+      "operation": "SEM-CORE-28",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-28/OPFORM-04",
+      "operation": "SEM-CORE-28",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-28/OPFORM-05",
+      "operation": "SEM-CORE-28",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-28/OPFORM-06",
+      "operation": "SEM-CORE-28",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-28/OPFORM-07",
+      "operation": "SEM-CORE-28",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-28/OPFORM-08",
+      "operation": "SEM-CORE-28",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-28/OPFORM-09",
+      "operation": "SEM-CORE-28",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-28/OPFORM-10",
+      "operation": "SEM-CORE-28",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-29/OPFORM-03",
+      "operation": "SEM-CORE-29",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-29/OPFORM-04",
+      "operation": "SEM-CORE-29",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-29/OPFORM-05",
+      "operation": "SEM-CORE-29",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-29/OPFORM-06",
+      "operation": "SEM-CORE-29",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-29/OPFORM-07",
+      "operation": "SEM-CORE-29",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-29/OPFORM-08",
+      "operation": "SEM-CORE-29",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-29/OPFORM-09",
+      "operation": "SEM-CORE-29",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-29/OPFORM-10",
+      "operation": "SEM-CORE-29",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-2A/OPFORM-03",
+      "operation": "SEM-CORE-2A",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-2A/OPFORM-04",
+      "operation": "SEM-CORE-2A",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-2A/OPFORM-05",
+      "operation": "SEM-CORE-2A",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-2A/OPFORM-06",
+      "operation": "SEM-CORE-2A",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-2A/OPFORM-07",
+      "operation": "SEM-CORE-2A",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-2A/OPFORM-08",
+      "operation": "SEM-CORE-2A",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-2A/OPFORM-09",
+      "operation": "SEM-CORE-2A",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-2A/OPFORM-10",
+      "operation": "SEM-CORE-2A",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-30/OPFORM-03",
+      "operation": "SEM-CORE-30",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-30/OPFORM-04",
+      "operation": "SEM-CORE-30",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-30/OPFORM-05",
+      "operation": "SEM-CORE-30",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-30/OPFORM-06",
+      "operation": "SEM-CORE-30",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-30/OPFORM-07",
+      "operation": "SEM-CORE-30",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-30/OPFORM-08",
+      "operation": "SEM-CORE-30",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-30/OPFORM-09",
+      "operation": "SEM-CORE-30",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-30/OPFORM-10",
+      "operation": "SEM-CORE-30",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-31/OPFORM-03",
+      "operation": "SEM-CORE-31",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-31/OPFORM-04",
+      "operation": "SEM-CORE-31",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-31/OPFORM-05",
+      "operation": "SEM-CORE-31",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-31/OPFORM-06",
+      "operation": "SEM-CORE-31",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-31/OPFORM-07",
+      "operation": "SEM-CORE-31",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-31/OPFORM-08",
+      "operation": "SEM-CORE-31",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-31/OPFORM-09",
+      "operation": "SEM-CORE-31",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-31/OPFORM-10",
+      "operation": "SEM-CORE-31",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-32/OPFORM-03",
+      "operation": "SEM-CORE-32",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-32/OPFORM-04",
+      "operation": "SEM-CORE-32",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-32/OPFORM-05",
+      "operation": "SEM-CORE-32",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-32/OPFORM-06",
+      "operation": "SEM-CORE-32",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-32/OPFORM-07",
+      "operation": "SEM-CORE-32",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-32/OPFORM-08",
+      "operation": "SEM-CORE-32",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-32/OPFORM-09",
+      "operation": "SEM-CORE-32",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-32/OPFORM-10",
+      "operation": "SEM-CORE-32",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-33/OPFORM-03",
+      "operation": "SEM-CORE-33",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-33/OPFORM-04",
+      "operation": "SEM-CORE-33",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-33/OPFORM-05",
+      "operation": "SEM-CORE-33",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-33/OPFORM-06",
+      "operation": "SEM-CORE-33",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-33/OPFORM-07",
+      "operation": "SEM-CORE-33",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-33/OPFORM-08",
+      "operation": "SEM-CORE-33",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-33/OPFORM-09",
+      "operation": "SEM-CORE-33",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-33/OPFORM-10",
+      "operation": "SEM-CORE-33",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-34/OPFORM-03",
+      "operation": "SEM-CORE-34",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-34/OPFORM-04",
+      "operation": "SEM-CORE-34",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-34/OPFORM-05",
+      "operation": "SEM-CORE-34",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-34/OPFORM-06",
+      "operation": "SEM-CORE-34",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-34/OPFORM-07",
+      "operation": "SEM-CORE-34",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-34/OPFORM-08",
+      "operation": "SEM-CORE-34",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-34/OPFORM-09",
+      "operation": "SEM-CORE-34",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-34/OPFORM-10",
+      "operation": "SEM-CORE-34",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-35/OPFORM-03",
+      "operation": "SEM-CORE-35",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-35/OPFORM-04",
+      "operation": "SEM-CORE-35",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-35/OPFORM-05",
+      "operation": "SEM-CORE-35",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-35/OPFORM-06",
+      "operation": "SEM-CORE-35",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-35/OPFORM-07",
+      "operation": "SEM-CORE-35",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-35/OPFORM-08",
+      "operation": "SEM-CORE-35",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-35/OPFORM-09",
+      "operation": "SEM-CORE-35",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-35/OPFORM-10",
+      "operation": "SEM-CORE-35",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-36/OPFORM-03",
+      "operation": "SEM-CORE-36",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-36/OPFORM-04",
+      "operation": "SEM-CORE-36",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-36/OPFORM-05",
+      "operation": "SEM-CORE-36",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-36/OPFORM-06",
+      "operation": "SEM-CORE-36",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-36/OPFORM-07",
+      "operation": "SEM-CORE-36",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-36/OPFORM-08",
+      "operation": "SEM-CORE-36",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-36/OPFORM-09",
+      "operation": "SEM-CORE-36",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-36/OPFORM-10",
+      "operation": "SEM-CORE-36",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-40/OPFORM-03",
+      "operation": "SEM-CORE-40",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-40/OPFORM-04",
+      "operation": "SEM-CORE-40",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-40/OPFORM-05",
+      "operation": "SEM-CORE-40",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-40/OPFORM-06",
+      "operation": "SEM-CORE-40",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-40/OPFORM-07",
+      "operation": "SEM-CORE-40",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-40/OPFORM-08",
+      "operation": "SEM-CORE-40",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-40/OPFORM-09",
+      "operation": "SEM-CORE-40",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-40/OPFORM-10",
+      "operation": "SEM-CORE-40",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-41/OPFORM-03",
+      "operation": "SEM-CORE-41",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-41/OPFORM-04",
+      "operation": "SEM-CORE-41",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-41/OPFORM-05",
+      "operation": "SEM-CORE-41",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-41/OPFORM-06",
+      "operation": "SEM-CORE-41",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-41/OPFORM-07",
+      "operation": "SEM-CORE-41",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-41/OPFORM-08",
+      "operation": "SEM-CORE-41",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-41/OPFORM-09",
+      "operation": "SEM-CORE-41",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-41/OPFORM-10",
+      "operation": "SEM-CORE-41",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-42/OPFORM-03",
+      "operation": "SEM-CORE-42",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-42/OPFORM-04",
+      "operation": "SEM-CORE-42",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-42/OPFORM-05",
+      "operation": "SEM-CORE-42",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-42/OPFORM-06",
+      "operation": "SEM-CORE-42",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-42/OPFORM-07",
+      "operation": "SEM-CORE-42",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-42/OPFORM-08",
+      "operation": "SEM-CORE-42",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-42/OPFORM-09",
+      "operation": "SEM-CORE-42",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-42/OPFORM-10",
+      "operation": "SEM-CORE-42",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-43/OPFORM-03",
+      "operation": "SEM-CORE-43",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-43/OPFORM-04",
+      "operation": "SEM-CORE-43",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-43/OPFORM-05",
+      "operation": "SEM-CORE-43",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-43/OPFORM-06",
+      "operation": "SEM-CORE-43",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-43/OPFORM-07",
+      "operation": "SEM-CORE-43",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-43/OPFORM-08",
+      "operation": "SEM-CORE-43",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-43/OPFORM-09",
+      "operation": "SEM-CORE-43",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-43/OPFORM-10",
+      "operation": "SEM-CORE-43",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-44/OPFORM-03",
+      "operation": "SEM-CORE-44",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-44/OPFORM-04",
+      "operation": "SEM-CORE-44",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-44/OPFORM-05",
+      "operation": "SEM-CORE-44",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-44/OPFORM-06",
+      "operation": "SEM-CORE-44",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-44/OPFORM-07",
+      "operation": "SEM-CORE-44",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-44/OPFORM-08",
+      "operation": "SEM-CORE-44",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-44/OPFORM-09",
+      "operation": "SEM-CORE-44",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-44/OPFORM-10",
+      "operation": "SEM-CORE-44",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-45/OPFORM-03",
+      "operation": "SEM-CORE-45",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-45/OPFORM-04",
+      "operation": "SEM-CORE-45",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-45/OPFORM-05",
+      "operation": "SEM-CORE-45",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-45/OPFORM-06",
+      "operation": "SEM-CORE-45",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-45/OPFORM-07",
+      "operation": "SEM-CORE-45",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-45/OPFORM-08",
+      "operation": "SEM-CORE-45",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-45/OPFORM-09",
+      "operation": "SEM-CORE-45",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-45/OPFORM-10",
+      "operation": "SEM-CORE-45",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-46/OPFORM-03",
+      "operation": "SEM-CORE-46",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-46/OPFORM-04",
+      "operation": "SEM-CORE-46",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-46/OPFORM-05",
+      "operation": "SEM-CORE-46",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-46/OPFORM-06",
+      "operation": "SEM-CORE-46",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-46/OPFORM-07",
+      "operation": "SEM-CORE-46",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-46/OPFORM-08",
+      "operation": "SEM-CORE-46",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-46/OPFORM-09",
+      "operation": "SEM-CORE-46",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-46/OPFORM-10",
+      "operation": "SEM-CORE-46",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-47/OPFORM-03",
+      "operation": "SEM-CORE-47",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-47/OPFORM-04",
+      "operation": "SEM-CORE-47",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-47/OPFORM-05",
+      "operation": "SEM-CORE-47",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-47/OPFORM-06",
+      "operation": "SEM-CORE-47",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-47/OPFORM-07",
+      "operation": "SEM-CORE-47",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-47/OPFORM-08",
+      "operation": "SEM-CORE-47",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-47/OPFORM-09",
+      "operation": "SEM-CORE-47",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-47/OPFORM-10",
+      "operation": "SEM-CORE-47",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-48/OPFORM-03",
+      "operation": "SEM-CORE-48",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-48/OPFORM-04",
+      "operation": "SEM-CORE-48",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-48/OPFORM-05",
+      "operation": "SEM-CORE-48",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-48/OPFORM-06",
+      "operation": "SEM-CORE-48",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-48/OPFORM-07",
+      "operation": "SEM-CORE-48",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-48/OPFORM-08",
+      "operation": "SEM-CORE-48",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-48/OPFORM-09",
+      "operation": "SEM-CORE-48",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-48/OPFORM-10",
+      "operation": "SEM-CORE-48",
+      "form": "OPFORM-10",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-49/OPFORM-03",
+      "operation": "SEM-CORE-49",
+      "form": "OPFORM-03",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-49/OPFORM-04",
+      "operation": "SEM-CORE-49",
+      "form": "OPFORM-04",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-49/OPFORM-05",
+      "operation": "SEM-CORE-49",
+      "form": "OPFORM-05",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-49/OPFORM-06",
+      "operation": "SEM-CORE-49",
+      "form": "OPFORM-06",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-49/OPFORM-07",
+      "operation": "SEM-CORE-49",
+      "form": "OPFORM-07",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-49/OPFORM-08",
+      "operation": "SEM-CORE-49",
+      "form": "OPFORM-08",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-49/OPFORM-09",
+      "operation": "SEM-CORE-49",
+      "form": "OPFORM-09",
+      "status": "audit"
+    },
+    {
+      "id": "SEM-CORE-49/OPFORM-10",
+      "operation": "SEM-CORE-49",
+      "form": "OPFORM-10",
+      "status": "audit"
+    }
+  ],
+  "scalar_cases": [
+    {
+      "id": "SEM-CORE-20",
+      "mnemonic": "ADD",
+      "body": "push 20;\npush 22;\nadd;\nreturn;",
+      "expected": "42",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_ADD",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-21",
+      "mnemonic": "SUB",
+      "body": "push 50;\npush 8;\nsub;\nreturn;",
+      "expected": "42",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_SUB",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-22",
+      "mnemonic": "MUL",
+      "body": "push 6;\npush 7;\nmul;\nreturn;",
+      "expected": "42",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_MUL",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-23",
+      "mnemonic": "DIV",
+      "body": "push -84;\npush -2;\ndiv;\nreturn;",
+      "expected": "42",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_DIV",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-24",
+      "mnemonic": "MOD",
+      "body": "push 45;\npush 4;\nmod;\nreturn;",
+      "expected": "1",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_MOD",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-25",
+      "mnemonic": "INC",
+      "body": "push 41;\ninc;\nreturn;",
+      "expected": "42",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_INC",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-26",
+      "mnemonic": "DEC",
+      "body": "push 43;\ndec;\nreturn;",
+      "expected": "42",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_DEC",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-27",
+      "mnemonic": "NEG",
+      "body": "push -42;\nneg;\nreturn;",
+      "expected": "42",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_NEG",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-28",
+      "mnemonic": "ABS",
+      "body": "push -42;\nabs;\nreturn;",
+      "expected": "42",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_ABS",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-29",
+      "mnemonic": "UDIV",
+      "body": "push -1;\npush 3;\nudiv;\nreturn;",
+      "expected": "6148914691236517205",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_UDIV",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-2A",
+      "mnemonic": "UMOD",
+      "body": "push -1;\npush 4;\numod;\nreturn;",
+      "expected": "3",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_UMOD",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-30",
+      "mnemonic": "AND",
+      "body": "push 6;\npush 3;\nand;\nreturn;",
+      "expected": "2",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_AND",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-31",
+      "mnemonic": "OR",
+      "body": "push 6;\npush 3;\nor;\nreturn;",
+      "expected": "7",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_OR",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-32",
+      "mnemonic": "XOR",
+      "body": "push 6;\npush 3;\nxor;\nreturn;",
+      "expected": "5",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_XOR",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-33",
+      "mnemonic": "NOT",
+      "body": "push 0;\nnot;\nreturn;",
+      "expected": "-1",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_NOT",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-34",
+      "mnemonic": "SHL",
+      "body": "push 3;\npush 2;\nshl;\nreturn;",
+      "expected": "12",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_SHL",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-35",
+      "mnemonic": "SHR",
+      "body": "push -8;\npush 2;\nshr;\nreturn;",
+      "expected": "-2",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_SHR",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-36",
+      "mnemonic": "LSHR",
+      "body": "push -1;\npush 63;\nlshr;\nreturn;",
+      "expected": "1",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_LSHR",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-40",
+      "mnemonic": "EQ",
+      "body": "push 4;\npush 4;\neq;\nreturn;",
+      "expected": "1",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_EQ",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-41",
+      "mnemonic": "NEQ",
+      "body": "push 4;\npush 5;\nneq;\nreturn;",
+      "expected": "1",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_NEQ",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-42",
+      "mnemonic": "LT",
+      "body": "push -1;\npush 1;\nlt;\nreturn;",
+      "expected": "1",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_LT",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-43",
+      "mnemonic": "LE",
+      "body": "push 4;\npush 4;\nle;\nreturn;",
+      "expected": "1",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_LE",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-44",
+      "mnemonic": "GT",
+      "body": "push 4;\npush 3;\ngt;\nreturn;",
+      "expected": "1",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_GT",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-45",
+      "mnemonic": "GE",
+      "body": "push 4;\npush 4;\nge;\nreturn;",
+      "expected": "1",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_GE",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-46",
+      "mnemonic": "ULT",
+      "body": "push 1;\npush -1;\nult;\nreturn;",
+      "expected": "1",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_ULT",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-47",
+      "mnemonic": "ULE",
+      "body": "push 4;\npush 4;\nule;\nreturn;",
+      "expected": "1",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_ULE",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-48",
+      "mnemonic": "UGT",
+      "body": "push -1;\npush 1;\nugt;\nreturn;",
+      "expected": "1",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_UGT",
+      "profile": "indexed-direct-only-int64"
+    },
+    {
+      "id": "SEM-CORE-49",
+      "mnemonic": "UGE",
+      "body": "push -1;\npush -1;\nuge;\nreturn;",
+      "expected": "1",
+      "test": "Ubytec.Tests.PortableSelfHostedTemporalTests.GeneratedScalarStack_UGE",
+      "profile": "indexed-direct-only-int64"
+    }
+  ],
+  "decisions": {}
+}

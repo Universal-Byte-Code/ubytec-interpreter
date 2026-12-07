@@ -27,6 +27,9 @@ jobs:
       with:
         dotnet-version: 10.0.x
     - run: dotnet --info
+    - name: Check conformance inventory and generated fixtures
+      if: runner.os == 'Linux'
+      run: python3 runtime/temporal/conformance.py --self-test
     - name: Restore dependencies
       run: dotnet restore
     - name: Build
@@ -57,6 +60,9 @@ jobs:
         '{"maxParallelThreads": 2, "parallelizeTestCollections": false}' | Set-Content Ubytec.Tests/bin/Release/net10.0/xunit.runner.json
     - name: Test native core and complete source programs
       run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj --configuration Release --no-build --verbosity normal --logger trx --logger "console;verbosity=detailed" --blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none --results-directory artifacts/tests
+    - name: Require exact executed conformance evidence
+      if: runner.os == 'Linux'
+      run: python3 runtime/temporal/conformance.py --trx-dir artifacts/tests --report-dir artifacts/conformance
     - name: Native bounded string corpus and unsigned integer reference
       if: runner.os == 'Linux'
       run: python3 corpus/libft/run_strings.py --output artifacts/libft-strings
@@ -155,6 +161,8 @@ jobs:
         name: corpus-evidence-${{ matrix.os }}
         path: |
           artifacts/tests/*.trx
+          artifacts/conformance/*.json
+          artifacts/conformance/*.md
           artifacts/effect-registers/**/*.trx
           artifacts/effect-registers/**/*.json
           artifacts/effect-registers/**/*.jsonl
