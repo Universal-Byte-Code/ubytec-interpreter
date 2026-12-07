@@ -506,8 +506,283 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         return 1;
     }
 
+    // The PMF AST uses a compact JSON object. These helpers validate
+    // structure and decoded ordinal property ordering without materializing
+    // a tree. Canonical string escaping and confidentiality are separate.
+    func TemporalTypedJsonHex(t_uint64 byteValue) -> t_uint64
+    {
+        if @byteValue >= 48 && @byteValue <= 57;
+            return @byteValue - 48;
+        end;
+        if @byteValue >= 65 && @byteValue <= 70;
+            return @byteValue - 55;
+        end;
+        if @byteValue >= 97 && @byteValue <= 102;
+            return @byteValue - 87;
+        end;
+        return 16;
+    }
+
+    // One decoded UTF-16 unit, next offset in upper bits. Canonical PMF
+    // uses escaped non-ASCII; surrogate pairs are checked by StringEnd.
+    func TemporalTypedJsonUnit(t_uint64 bytes,t_uint64 length,t_uint64 cursor) -> t_uint64
+    {
+        local
+        {
+            t_uint64 c 0 t_uint64 value 0 t_uint64 i 0 t_uint64 digit 0
+        }
+        if @cursor >= @length;
+            return 0;
+        end;
+        c = TemporalAuthorityReadByte(@bytes, @cursor);
+        ++cursor;
+        if @c != 92;
+            if @c < 32 || @c >= 127 || @c == 34;
+                return 0;
+            end;
+            return @cursor * 65536 + @c;
+        end;
+        if @cursor >= @length;
+            return 0;
+        end;
+        c = TemporalAuthorityReadByte(@bytes, @cursor);
+        ++cursor;
+        if @c == 117;
+            if @length - @cursor < 4;
+                return 0;
+            end;
+            while @i < 4;
+                digit = TemporalTypedJsonHex(TemporalAuthorityReadByte(@bytes, @cursor + @i));
+                if @digit >= 16;
+                    return 0;
+                end;
+                value = @value * 16 + @digit;
+                ++i;
+            end;
+            return (@cursor + 4) * 65536 + @value;
+        end;
+        if @c == 34 || @c == 47 || @c == 92;
+            return @cursor * 65536 + @c;
+        end;
+        if @c == 98;
+            return @cursor * 65536 + 8;
+        end;
+        if @c == 102;
+            return @cursor * 65536 + 12;
+        end;
+        if @c == 110;
+            return @cursor * 65536 + 10;
+        end;
+        if @c == 114;
+            return @cursor * 65536 + 13;
+        end;
+        if @c == 116;
+            return @cursor * 65536 + 9;
+        end;
+        return 0;
+    }
+
+    func TemporalTypedJsonStringEnd(t_uint64 bytes,t_uint64 length,t_uint64 cursor) -> t_uint64
+    {
+        local
+        {
+            t_uint64 unit 0 t_uint64 scalar 0 t_uint64 high 0
+        }
+        if @cursor >= @length || TemporalAuthorityReadByte(@bytes, @cursor) != 34;
+            return 0;
+        end;
+        ++cursor;
+        while @cursor < @length;
+            if TemporalAuthorityReadByte(@bytes, @cursor) == 34;
+                if @high != 0;
+                    return 0;
+                end;
+                return @cursor + 1;
+            end;
+            unit = TemporalTypedJsonUnit(@bytes, @length, @cursor);
+            if @unit == 0;
+                return 0;
+            end;
+            scalar = @unit & 65535;
+            cursor = @unit >>> 16;
+            if @high != 0;
+                if @scalar < 56320 || @scalar > 57343;
+                    return 0;
+                end;
+                high = 0;
+            else;
+                if @scalar >= 56320 && @scalar <= 57343;
+                    return 0;
+                end;
+                if @scalar >= 55296 && @scalar <= 56319;
+                    high = 1;
+                end;
+            end;
+        end;
+        return 0;
+    }
+
+    // The two string ranges exclude their surrounding quotes.
+    func TemporalTypedJsonPropertyLess(t_uint64 bytes,t_uint64 left,t_uint64 leftEnd,t_uint64 right,t_uint64 rightEnd) -> t_uint64
+    {
+        local
+        {
+            t_uint64 a 0 t_uint64 b 0
+        }
+        while @left < @leftEnd && @right < @rightEnd;
+            a = TemporalTypedJsonUnit(@bytes, @leftEnd, @left);
+            b = TemporalTypedJsonUnit(@bytes, @rightEnd, @right);
+            if @a == 0 || @b == 0;
+                return 0;
+            end;
+            if (@a & 65535) != (@b & 65535);
+                return (@a & 65535) < (@b & 65535);
+            end;
+            left = @a >>> 16;
+            right = @b >>> 16;
+        end;
+        return @left == @leftEnd && @right < @rightEnd;
+    }
+
+    func TemporalTypedJsonDigits(t_uint64 bytes,t_uint64 length,t_uint64 cursor) -> t_uint64
+    {
+        while @cursor < @length;
+            t_uint64 c = TemporalAuthorityReadByte(@bytes, @cursor);
+            if @c < 48 || @c > 57;
+                return @cursor;
+            end;
+            ++cursor;
+        end;
+        return @cursor;
+    }
+
+    func TemporalTypedJsonNumberEnd(t_uint64 bytes,t_uint64 length,t_uint64 cursor) -> t_uint64
+    {
+        local
+        {
+            t_uint64 c 0 t_uint64 start 0
+        }
+        if @cursor >= @length;
+            return 0;
+        end;
+        if TemporalAuthorityReadByte(@bytes, @cursor) == 45;
+            ++cursor;
+        end;
+        if @cursor >= @length;
+            return 0;
+        end;
+        c = TemporalAuthorityReadByte(@bytes, @cursor);
+        if @c == 48;
+            ++cursor;
+        else;
+            if @c < 49 || @c > 57;
+                return 0;
+            end;
+            cursor = TemporalTypedJsonDigits(@bytes, @length, @cursor);
+        end;
+        if @cursor < @length && TemporalAuthorityReadByte(@bytes, @cursor) == 46;
+            start = @cursor + 1;
+            cursor = TemporalTypedJsonDigits(@bytes, @length, @start);
+            if @cursor == @start;
+                return 0;
+            end;
+        end;
+        if @cursor < @length;
+            c = TemporalAuthorityReadByte(@bytes, @cursor);
+            if @c == 69 || @c == 101;
+                ++cursor;
+                if @cursor < @length;
+                    c = TemporalAuthorityReadByte(@bytes, @cursor);
+                    if @c == 43 || @c == 45;
+                        ++cursor;
+                    end;
+                end;
+                start = @cursor;
+                cursor = TemporalTypedJsonDigits(@bytes, @length, @cursor);
+                if @cursor == @start;
+                    return 0;
+                end;
+            end;
+        end;
+        return @cursor;
+    }
+
+    func TemporalTypedJsonValueEnd(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 depth) -> t_uint64
+    {
+        local
+        {
+            t_uint64 c 0 t_uint64 close 0 t_uint64 keyStart 0 t_uint64 keyEnd 0
+            t_uint64 priorStart 0 t_uint64 priorEnd 0
+        }
+        if @cursor >= @length;
+            return 0;
+        end;
+        c = TemporalAuthorityReadByte(@bytes, @cursor);
+        if @c == 34;
+            return TemporalTypedJsonStringEnd(@bytes, @length, @cursor);
+        end;
+        if @c == 45 || (@c >= 48 && @c <= 57);
+            return TemporalTypedJsonNumberEnd(@bytes, @length, @cursor);
+        end;
+        if @length - @cursor >= 4;
+            if TemporalReadU32(@bytes, @cursor) == 0x65757274 || TemporalReadU32(@bytes, @cursor) == 0x6C6C756E;
+                return @cursor + 4;
+            end;
+            if @length - @cursor >= 5 && TemporalReadU32(@bytes, @cursor) == 0x736C6166 && TemporalAuthorityReadByte(@bytes, @cursor + 4) == 101;
+                return @cursor + 5;
+            end;
+        end;
+        if (@c != 123 && @c != 91) || @depth >= 64;
+            return 0;
+        end;
+        close = 125;
+        if @c == 91;
+            close = 93;
+        end;
+        ++cursor;
+        if @cursor < @length && TemporalAuthorityReadByte(@bytes, @cursor) == @close;
+            return @cursor + 1;
+        end;
+        while @cursor < @length;
+            if @close == 125;
+                keyStart = @cursor + 1;
+                keyEnd = TemporalTypedJsonStringEnd(@bytes, @length, @cursor);
+                if @keyEnd == 0 || @keyEnd >= @length || TemporalAuthorityReadByte(@bytes, @keyEnd) != 58;
+                    return 0;
+                end;
+                if @priorEnd != 0 && !TemporalTypedJsonPropertyLess(@bytes, @priorStart, @priorEnd, @keyStart, @keyEnd - 1);
+                    return 0;
+                end;
+                priorStart = @keyStart;
+                priorEnd = @keyEnd - 1;
+                cursor = @keyEnd + 1;
+            end;
+            cursor = TemporalTypedJsonValueEnd(@bytes, @length, @cursor, @depth + 1);
+            if @cursor == 0 || @cursor >= @length;
+                return 0;
+            end;
+            c = TemporalAuthorityReadByte(@bytes, @cursor);
+            ++cursor;
+            if @c == @close;
+                return @cursor;
+            end;
+            if @c != 44;
+                return 0;
+            end;
+        end;
+        return 0;
+    }
+
+    func TemporalTypedJsonObject(t_uint64 bytes,t_uint64 length) -> t_uint64
+    {
+        if @bytes == 0 || @length < 2 || @length > 67_108_864 || TemporalAuthorityReadByte(@bytes, 0) != 123;
+            return 0;
+        end;
+        return TemporalTypedJsonValueEnd(@bytes, @length, 0, 0) == @length;
+    }
+
     // Structural framing for the canonical two-section unowned module
-    // emitted by EncodeModule. AST content is opaque to this projection;
+    // emitted by EncodeModule. AST framing and property order are checked;
     // this is not full PMF semantic admission or an execution receipt.
     // View: valid, typed payload offset, typed payload size.
     func TemporalTypedLocateConventionalModule(t_uint64 image,t_uint64 length,t_uint64 view,t_uint64 extent) -> t_uint64
@@ -543,6 +818,10 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
             if @i == 1;
                 typedOffset = @cursor;
                 typedSize = @size;
+            else;
+                if !TemporalTypedJsonObject(@image + @cursor, @size);
+                    return 0;
+                end;
             end;
             cursor = @cursor + @size;
             ++i;

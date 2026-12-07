@@ -298,4 +298,57 @@ public sealed partial class PortableSelfHostedTemporalTests
         }
         finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }
     }
+
+    [Fact]
+    public void NativeConventionalEnvelopeChecksJsonStructureAndOrdinalProperties()
+    {
+        var scalar = new PortableEntityTypeEntry(PrimitiveType.Int32, TypeModifiers.None, 0);
+        byte[] typed = PortableTypedBinary.EncodePayload(new(0, [new([], 0, scalar,
+            [new(Op.Push, LiteralType: scalar, LiteralBits: 42), new(Op.Return)])]));
+        var runtime = NativeRuntime.Value;
+        int entry = runtime.AuthorityEntries["TemporalTypedLocateConventionalModule"];
+        byte[] Image(string ast)
+        {
+            byte[] json = Encoding.UTF8.GetBytes(ast);
+            byte[] image = new byte[36 + json.Length + typed.Length];
+            "UBCM"u8.CopyTo(image);
+            BinaryPrimitives.WriteUInt32LittleEndian(image.AsSpan(8), 2);
+            BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(12), 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(14), 1);
+            BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(16), (ulong)json.Length);
+            json.CopyTo(image, 24);
+            int next = 24 + json.Length;
+            BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(next), 27);
+            BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(next + 2), 1);
+            BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(next + 4), (ulong)typed.Length);
+            typed.CopyTo(image, next + 12);
+            return image;
+        }
+        void Check(string ast, bool expected)
+        {
+            byte[] image = Image(ast);
+            nint input = Marshal.AllocHGlobal(image.Length), view = Marshal.AllocHGlobal(32);
+            try
+            {
+                Marshal.Copy(image, 0, input, image.Length);
+                Marshal.WriteInt64(view, 24, 1234567);
+                ulong[] args = [unchecked((ulong)(nuint)input), (ulong)image.Length,
+                    unchecked((ulong)(nuint)view), 3];
+                Assert.Equal(expected ? 1UL : 0UL, runtime.Image.Invoke(entry, args.AsSpan()));
+                Assert.Equal(expected ? 1L : 0L, Marshal.ReadInt64(view));
+                Assert.Equal(1234567L, Marshal.ReadInt64(view, 24));
+                if (expected) _ = PortableTypedBinary.DecodeModule(image);
+                else Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodeModule(image));
+            }
+            finally { Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(view); }
+        }
+        Check("{}", true);
+        Check("""{"a":[true,false,null,-12,1.25,1e+2],"b":{"c":"hello"}}""", true);
+        Check("""{"\uD83D\uDE00":0,"\uE000":1}""", true);
+        foreach (string invalid in new[] { "[]", "{", "{} ", "{ }", """{"b":0,"a":1}""",
+            """{"a":0,"a":1}""", """{"a":01}""", """{"a":1.}""", """{"a":1e}""",
+            """{"a":[1,]}""", """{"a":1,}""", """{"a":tru}""",
+            """{"a":"\uD800"}""", """{"a":"\x41"}""", """{"\uE000":0,"\uD83D\uDE00":1}""" })
+            Check(invalid, false);
+    }
 }
