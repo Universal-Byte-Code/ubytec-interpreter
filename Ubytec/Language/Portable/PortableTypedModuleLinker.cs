@@ -155,6 +155,7 @@ internal static class PortableTypedModuleLinker
             if (stub.Code.Count != 1 || stub.Code[0] != new PortableTypedInstruction(Op.Trap) ||
                 stub.Bindings.Count != stub.ArgumentCount)
                 throw new InvalidDataException("Typed import must be a canonical signature-only trap stub.");
+            RequireConventionalBoundary(stub);
             RequireLimit(stub, import.Limit);
             budget -= 1L + import.Limit.Access.Count + import.Limit.ReturnArguments.Count;
             if (budget < 0) throw new InvalidDataException("Typed contract evidence limit.");
@@ -166,6 +167,7 @@ internal static class PortableTypedModuleLinker
             if ((uint)export.Function >= (uint)plan.Functions.Count || assumptions.ContainsKey(export.Function) ||
                 !symbols.Add(export.Symbol))
                 throw new InvalidDataException("Invalid or duplicate typed export.");
+            RequireConventionalBoundary(plan.Functions[export.Function]);
         }
         return assumptions;
     }
@@ -175,6 +177,15 @@ internal static class PortableTypedModuleLinker
         if (string.IsNullOrWhiteSpace(name) || name.Length > 1024 || name != name.Trim() ||
             name.Contains("::", StringComparison.Ordinal))
             throw new InvalidDataException("Invalid typed module or symbol identity.");
+    }
+
+    // Intermodule medium effects need their own contract and temporal
+    // resolution; the existing wire loan summary is contextual only.
+    private static void RequireConventionalBoundary(PortableTypedFunction signature)
+    {
+        if (signature.Result.HasCommonDomains ||
+            signature.Bindings.Take(signature.ArgumentCount).Any(t => t.HasCommonDomains))
+            throw new InvalidDataException("Common-medium module boundary requires temporal effect contracts.");
     }
 
     private static void RequireLimit(PortableTypedFunction signature, PortableLoanSummary limit)

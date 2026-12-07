@@ -6300,6 +6300,8 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Theory]
+    [InlineData("common-call", false)]
+    [InlineData("common-call-denied", false)]
     [InlineData("retired-in-transit", false)]
     [InlineData("retired-in-transit", true)]
     [InlineData("retired-send", false)]
@@ -6344,7 +6346,7 @@ public sealed partial class PortableSelfHostedTemporalTests
                 new(PortableTypedOperation.SendDesignation, 1, LiteralType: a), Zero(), new(PortableTypedOperation.Return)],
             "deadlock" => [new(PortableTypedOperation.ReceiveDesignation, 1, LiteralType: a),
                 new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)],
-            "closed-source" or "late-closed-source" => [Zero(), new(PortableTypedOperation.Return)],
+            "closed-source" or "late-closed-source" or "common-call" or "common-call-denied" => [Zero(), new(PortableTypedOperation.Return)],
             "quota" => [Zero(), new(PortableTypedOperation.CreateDesignation, LiteralType: a),
                 new(PortableTypedOperation.Stack, Opcode: 0x12), Zero(),
                 new(PortableTypedOperation.CreateDesignation, LiteralType: a),
@@ -6354,6 +6356,10 @@ public sealed partial class PortableSelfHostedTemporalTests
         };
         PortableTypedInstruction[] consumer = scenario switch
         {
+            "common-call" or "common-call-denied" =>
+                [new(PortableTypedOperation.SharedDesignate, 99, LiteralType: b),
+                 new(PortableTypedOperation.Call, 2), new(PortableTypedOperation.Call, 3),
+                 new(PortableTypedOperation.Return)],
             "retired-in-transit" or "late-closed-source" or "full-inbox" => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 8),
                 Receive(), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)],
             "abandoned-inbox" => [Zero(), new(PortableTypedOperation.Return)],
@@ -6363,10 +6369,21 @@ public sealed partial class PortableSelfHostedTemporalTests
         };
         var medium = new PortableTypedProcessMedium("M", [new("Value", 73)],
             [new(0, 7, 0, PortableSharedRights.Read | PortableSharedRights.Retire, from),
-             new(1, 99, 0, scenario == "no-read" ? 0 : PortableSharedRights.Read, to)],
+             new(1, 99, 0, scenario is "no-read" or "common-call-denied" ? 0 : PortableSharedRights.Read, to)],
             [new(0, from, PortableSharedRights.Retire, 1)]);
-        var plan = new PortableTypedBinaryPlan(-1,
-            [new PortableTypedFunction([], 0, integer, producer), new PortableTypedFunction([], 0, integer, consumer)],
+        var functionsForScenario = new List<PortableTypedFunction>
+        {
+            new([], 0, integer, producer), new([], 0, integer, consumer)
+        };
+        if (scenario is "common-call" or "common-call-denied")
+        {
+            functionsForScenario.Add(new([b], 1, b,
+                [new(PortableTypedOperation.Designate, 0), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)]));
+            functionsForScenario.Add(new([b], 1, integer,
+                [new(PortableTypedOperation.Designate, 0), new(PortableTypedOperation.Evaluate),
+                 new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)]));
+        }
+        var plan = new PortableTypedBinaryPlan(-1, functionsForScenario,
             Topology: new PortableTypedProcessTopology([new("Producer", 0), new("Consumer", 1)],
                 scenario == "deadlock" ? [new(0, 1, from, to), new(1, 0, to, from)] : [new(0, 1, from, to)], [medium]));
         byte[] bytes = PortableTypedBinary.EncodePayload(plan);
@@ -8585,7 +8602,18 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Assert.Equal(Count(PortableTemporalEffectKind.SharedCreate), OfKind(21).Length);
                 Assert.Equal(Count(PortableTemporalEffectKind.SharedRetire), OfKind(22).Length);
                 Assert.Equal(Count(PortableTemporalEffectKind.MessageReceiveInvalidated), OfKind(25).Length);
-                Assert.Equal(scenario == "full-inbox" ? 1 : 0, Count(PortableTemporalEffectKind.SharedRead));
+                Assert.Equal(scenario is "full-inbox" or "common-call" ? 1 : 0, Count(PortableTemporalEffectKind.SharedRead));
+                if (scenario == "common-call")
+                {
+                    Assert.Null(managed.Results[1].Fault);
+                    Assert.Equal(73L, managed.Results[1].Value!.Value.Bits);
+                    Assert.Single(OfKind(19));
+                }
+                if (scenario == "common-call-denied")
+                {
+                    Assert.IsType<InvalidDataException>(managed.Results[1].Fault);
+                    Assert.Empty(OfKind(19));
+                }
                 if (scenario == "full-inbox")
                 {
                     Assert.IsType<InvalidDataException>(managed.Results[0].Fault);

@@ -1,7 +1,7 @@
 module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
 {
-    // One ordinary value or a single contextual designation of scalar
-    // content. No common-domain or recursively nested loan ABI yet.
+    // Closed temporal ABI: ordinary scalar, one contextual scalar loan,
+    // or a direct common scalar identity with no contextual loan row.
     func TemporalTypedInternedCallType(t_uint64 pool,t_uint64 key,t_uint64 allowVoid) -> t_uint64
     {
         if !TemporalTypedInternValid(@pool, @key);
@@ -10,6 +10,9 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
         t_uint64 row = TemporalTypedInternRow(@pool, @key);
         if TemporalCellGet(@row, 0) == 0;
             return @allowVoid != 0 || TemporalCellGet(@row, 5) != 0;
+        end;
+        if TemporalCellGet(@row, 0) == 2;
+            return TemporalCellGet(@row, 4) == 1 && TemporalCellGet(@row, 5) != 0 && TemporalCellGet(@row, 6) == 0;
         end;
         return TemporalCellGet(@row, 0) == 1 && TemporalCellGet(@row, 4) == 1 && TemporalCellGet(@row, 5) != 0;
     }
@@ -159,6 +162,13 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             bits = TemporalCellGet(@values, @first + @i + 1);
             mask = TemporalTypedEffectGet(@effects, @target, @i) & 3;
             content = TemporalTypedInternEvaluate(@pool, @key);
+            if TemporalTypedOriginCommonType(@pool, @key);
+                if @mask != 0 || !TemporalTypedInternedCommonResolved(@run, @context, @key, @bits, 0);
+                    return 0;
+                end;
+                ++i;
+                continue;
+            end;
             if @content != 0;
                 status = TemporalTypedAccessAuthorityStatus(@arena, @ledger, @context, @caller, @bits, @content, @mask, @pool);
                 if @status != 1;
@@ -183,7 +193,7 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             key = TemporalCellGet(@keys, @first + @i + 1);
             bits = TemporalCellGet(@values, @first + @i + 1);
             content = TemporalTypedInternEvaluate(@pool, @key);
-            if @content != 0;
+            if @content != 0 && !TemporalTypedOriginCommonType(@pool, @key);
                 mask = TemporalTypedEffectGet(@effects, @target, @i) & 3;
                 if !TemporalTypedInternedLoanEnter(@run, @context, @caller, @child, @bits, @content, @mask);
                     call TemporalTypedActivationCleanup(@arena, @ledger, 0, @context, @child);
@@ -325,6 +335,12 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             end;
         end;
         content = TemporalTypedInternEvaluate(@pool, @key);
+        if TemporalTypedOriginCommonType(@pool, @key);
+            if @parent == 0 || !TemporalTypedInternedCommonResolved(@run, @context, @key, @bits, 0);
+                return 0;
+            end;
+            content = 0;
+        end;
         if @content != 0;
             if @parent == 0 || TemporalTypedLoanSelectCore(@arena, @ledger, @context, @child, @bits, @content, 0, @pool) == 0 || TemporalTypedInternedAccessRow(@run, @context, @caller, @bits, @content, 0) == 0;
                 return 0;

@@ -75,12 +75,15 @@ public sealed class PortableTypedMediumDesignationTests
     }
 
     [Fact]
-    public void NoImplicitTransportOrFunctionLoanOfSharedDesignation()
+    public void NoImplicitTransportOrCommonModuleBoundary()
     {
         var f = new PortableTypedFunction([], 0, U(),
             [Designate(7), new(Op.Send, 0), Push(0), new(Op.Return)]);
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(new(0, [f])));
         var callee = new PortableTypedFunction([D()], 1, U(), [Push(0), new(Op.Return)]);
-        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(new(-1, [callee])));
+        var payload = PortableTypedBinary.EncodePayload(new(-1, [callee]));
+        Assert.Single(PortableTypedBinary.DecodePayload(payload).Functions);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(
+            new(-1, [callee], [], [new("common", 0)])));
     }
 }

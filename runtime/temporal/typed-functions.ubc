@@ -227,6 +227,9 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
     func TemporalTypedMediumInvocationType(t_uint64 row,t_uint64 allowVoid) -> t_uint64
     {
         t_uint64 depth = TemporalCellGet(@row, 3);
+        if @depth == 1 && TemporalCellGet(@row, 1) == 23;
+            return TemporalCellGet(@row, 2) != 0 && TemporalCellGet(@row, 2) <= 11;
+        end;
         if @depth > 1 || TemporalCellGet(@row, 1) != @depth + 6;
             return 0;
         end;

@@ -4224,7 +4224,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 end;
                 t_uint64 content = TemporalTypedInternEvaluate(@pool, @key);
                 t_uint64 mask = TemporalTypedEffectGet(@effects, @fn, @argument) & 3;
-                if @content != 0;
+                if @content != 0 && !TemporalTypedOriginCommonType(@pool, @key);
                     if @cursor >= @capacity;
                         return 0;
                     end;
@@ -4579,7 +4579,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                     if !TemporalTypedInternedCallType(@pool, @key, 0);
                         return 0;
                     end;
-                    if TemporalTypedInternEvaluate(@pool, @key) != 0;
+                    if TemporalTypedInternEvaluate(@pool, @key) != 0 && !TemporalTypedOriginCommonType(@pool, @key);
                         if @level == 1 || @cursor >= @loanCapacity;
                             return 0;
                         end;

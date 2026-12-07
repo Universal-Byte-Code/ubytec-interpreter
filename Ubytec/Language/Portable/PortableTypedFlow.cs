@@ -29,6 +29,12 @@ internal static class PortableTypedFlow
     internal const int MaxInstructions = 100_000;
     internal const int MaxEvidenceCells = 1_000_000;
 
+    // First shared invocation ABI: direct scalar common designations.
+    // These are resolved by the current context, not contextual loans.
+    internal static bool CommonInvocationType(PortableEntityTypeEntry type) =>
+        !type.IsAggregate && type.Domains is { Domain: EntityDomain.CommonMedium, Inner: null } &&
+        PortableCallableTable.IsScalarSignatureType(type.Primitive, 0, 1, false);
+
     internal static IReadOnlyDictionary<int, IReadOnlyList<EntityType>> Verify(
         IReadOnlyList<PortableTypedFunction> functions, int functionIndex,
         int maxStack = 4096)
@@ -41,8 +47,8 @@ internal static class PortableTypedFlow
             function.Code.Count is < 1 or > MaxInstructions)
             throw new InvalidDataException("Invalid typed function extent.");
         // Executable medium profile: an ordinary scalar shared individual,
-        // optionally held behind contextual local bindings. No common-domain
-        // types cross invocation boundaries until loan summaries model them.
+        // optionally held behind contextual local bindings. Direct scalar
+        // common designations may cross same-context invocation boundaries.
         static bool AdmittedMedium(PortableEntityTypeEntry type)
         {
             if (!type.HasCommonDomains) return true;
@@ -52,8 +58,8 @@ internal static class PortableTypedFlow
             return layer is { Domain: EntityDomain.CommonMedium, Inner: null };
         }
 
-        if (function.Result.HasCommonDomains ||
-            function.Bindings.Take(function.ArgumentCount).Any(b => b.HasCommonDomains) ||
+        if (function.Result.HasCommonDomains && !CommonInvocationType(function.Result) ||
+            function.Bindings.Take(function.ArgumentCount).Any(b => b.HasCommonDomains && !CommonInvocationType(b)) ||
             function.Bindings.Any(b => !AdmittedMedium(b)))
             throw new InvalidDataException("Common-medium designation signature or content not admitted.");
         var bindings = function.Bindings.Select(x => x.ToEntityType()).ToArray();

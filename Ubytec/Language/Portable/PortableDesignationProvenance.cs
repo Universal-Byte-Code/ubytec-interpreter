@@ -269,9 +269,11 @@ internal static class PortableDesignationProvenance
         var derivedReturns = new HashSet<int>();
         var initial = new OriginSet?[function.Bindings.Count];
         for (int i = 0; i < function.ArgumentCount; i++)
-            initial[i] = function.Bindings[i].IsDesignation
-                ? new OriginSet(new(Kind.Loan, i, Confined: confinedParameters.Contains((index, i))))
-                : OriginSet.Value;
+            initial[i] = PortableTypedFlow.CommonInvocationType(function.Bindings[i])
+                ? new OriginSet(new(Kind.Medium, i))
+                : function.Bindings[i].IsDesignation
+                    ? new OriginSet(new(Kind.Loan, i, Confined: confinedParameters.Contains((index, i))))
+                    : OriginSet.Value;
 
         void Reach(int pc, List<OriginSet> stack, OriginSet?[] bindings, int? predecessor = null)
         {
@@ -533,10 +535,18 @@ internal static class PortableDesignationProvenance
                             throw new InvalidDataException("Confined member designation cannot cross a call boundary without an adequate grant.");
                         if (value.Items.Any(o => o.Kind == Kind.Medium && o.Component))
                             throw new InvalidDataException("Common-medium component loans are not admitted yet.");
-                        if (callee.Bindings[i].IsDesignation)
+                        if (PortableTypedFlow.CommonInvocationType(callee.Bindings[i]))
+                        {
+                            if (summary.Access[i] != PortableLoanAccess.None ||
+                                value.Items.Any(o => o.Kind != Kind.Medium || o.Component))
+                                throw new InvalidDataException("Common invocation requires an admitted medium identity, not a local loan.");
+                        }
+                        else if (callee.Bindings[i].IsDesignation)
                             RequireAccess(value, summary.Access[i]);
                     }
-                    if (callee.Result.IsDesignation)
+                    if (PortableTypedFlow.CommonInvocationType(callee.Result))
+                        stack.Add(new OriginSet(new(Kind.Medium, 0)));
+                    else if (callee.Result.IsDesignation)
                     {
                         OriginSet? forwarded = null;
                         foreach (int argument in summary.ReturnArguments)
@@ -560,7 +570,13 @@ internal static class PortableDesignationProvenance
                 case PortableTypedOperation.Jump:
                     Reach(ins.Argument, stack, cells, pc); continue;
                 case PortableTypedOperation.Return:
-                    if (function.Result.IsDesignation)
+                    if (PortableTypedFlow.CommonInvocationType(function.Result))
+                    {
+                        var mediumOrigins = Pop();
+                        if (mediumOrigins.Items.Any(o => o.Kind != Kind.Medium || o.Component))
+                            throw new InvalidDataException("Common return requires an admitted medium identity.");
+                    }
+                    else if (function.Result.IsDesignation)
                     {
                         var origins = Pop();
                         if (origins.Items.Any(x => x.Kind != Kind.Loan))
