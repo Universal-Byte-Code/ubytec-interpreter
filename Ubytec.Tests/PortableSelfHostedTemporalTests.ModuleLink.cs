@@ -331,13 +331,13 @@ public sealed partial class PortableSelfHostedTemporalTests
             ulong InvokeSession(string name, params ulong[] args) =>
                 runtime.Image.Invoke(runtime.AuthorityEntries[name], args.AsSpan());
             const int slotBytes = 8192, stride = 4096 + slotBytes;
-            nint session = Cells(19), owned = Cells(3 * stride / 8),
+            nint session = Cells(22), owned = Cells(3 * stride / 8),
                 closureImages = Cells(30), closureModules = Cells(30), closureProofs = Cells(12),
                 ticket = Cells(8), closureScratch = Cells(7);
             Set(ticket, 7, 1234567);
             Set(closureScratch, 6, 1234567);
-            Set(session, 18, 1234567);
-            Assert.Equal(1UL, InvokeSession("TemporalTypedResidentSessionInit", Address(session), 18,
+            Set(session, 21, 1234567);
+            Assert.Equal(1UL, InvokeSession("TemporalTypedResidentSessionInit", Address(session), 21,
                 91, 3, Address(owned), 3 * stride, slotBytes));
             for (int i = 0; i < 3; i++)
             {
@@ -393,9 +393,64 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(1UL, Current());
             Assert.Equal(2UL, Get(ticket, 4));
             Assert.Equal(5UL, Get(ticket, 5));
+            nint digest = Cells(5), hashScratch = Cells(44);
+            Set(digest, 4, 1234567);
+            ulong Digest(ulong ordinal) => InvokeSession("TemporalTypedResidentSessionDigest",
+                Address(session), 91, ordinal, Address(hashScratch), 352, Address(digest), 32);
+            Assert.Equal(0UL, Digest(3));
+            Assert.Equal(1UL, Digest(5));
+            var digestBytes = new byte[32];
+            Marshal.Copy(digest, digestBytes, 0, 32);
+            Assert.Equal(System.Security.Cryptography.SHA256.HashData(Image(provider)), digestBytes);
+            Assert.Equal(1234567UL, Get(digest, 4));
+
+            ulong PrepareSession() => InvokeSession("TemporalTypedResidentSessionPrepare",
+                Address(session), Address(ticket), 7, Address(closureModules), Address(closureProofs),
+                Address(bindings), Address(selected), Address(pool), 5 + 64 * 9, 64,
+                Address(mapping), 64, Address(layers), 128, Address(run), 16, 1,
+                frameCapacity, individualCapacity, loanCapacity, Address(frames), frameCells,
+                Address(arena), arenaCells, Address(loans), loanCells, Address(operands), operandCells,
+                Address(residences), 16);
+            ulong Finish(ulong abandon = 0) =>
+                InvokeSession("TemporalTypedResidentSessionFinish", Address(session), Address(run), abandon);
+            ulong ContextId() => InvokeSession("TemporalTypedResidentSessionContext", Address(session), Address(run), 1);
+            ulong ResidenceId(ulong depth) => InvokeSession("TemporalTypedResidentSessionFrameIdentity",
+                Address(session), Address(run), 1, depth);
+            Assert.Equal(1UL, PrepareSession());
+            Assert.Equal(1UL, ContextId());
+            Assert.Equal(2UL, ResidenceId(1));
+            Assert.Equal(0UL, Unload(5));
+            Assert.Equal(0UL, Load("extra", provider));
+            Assert.Equal(0UL, LinkSession());
+            Assert.Equal(1UL, Get(ticket, 0));
+            Assert.Equal(2UL, Get(bindings, 0));
+            Assert.Equal(0UL, PrepareSession());
+            Assert.Equal(0UL, Finish());
+            for (int fuel = 0; fuel < 64 && Get(frames, 3) != 0; fuel++)
+            {
+                ulong status = runtime.Image.Invoke(dispatch, step.AsSpan());
+                Assert.Contains(status, new ulong[] { 1, 3, 4 });
+                if (status == 3)
+                    Assert.Equal(5UL, ResidenceId(2));
+            }
+            Assert.Equal(0UL, Get(frames, 3));
+            Assert.Equal(42UL, Get(output, 1));
+            Assert.Equal(1UL, Finish());
+            Assert.Equal(0UL, ContextId());
+            Assert.Equal(0UL, runtime.Image.Invoke(dispatch, step.AsSpan()));
+            Assert.Equal(1UL, Current());
+            Assert.Equal(1UL, PrepareSession());
+            Assert.Equal(2UL, ContextId());
+            Assert.Equal(1UL, Finish(1)); // abort does not recycle the context
+            Assert.Equal(1UL, PrepareSession());
+            Assert.Equal(3UL, ContextId());
+            Assert.Equal(1UL, Finish(1));
+            Assert.Equal(1UL, Unload(5));
+            Assert.Equal(0UL, PrepareSession());
+
             Assert.Equal(1234567UL, Get(ticket, 7));
             Assert.Equal(1234567UL, Get(closureScratch, 6));
-            Assert.Equal(1234567UL, Get(session, 18));
+            Assert.Equal(1234567UL, Get(session, 21));
         }
         finally { foreach (nint p in imageAllocations) Marshal.FreeHGlobal(p); }
     }
@@ -431,13 +486,13 @@ public sealed partial class PortableSelfHostedTemporalTests
         try
         {
             const int slotBytes = 4096, stride = 4096 + slotBytes;
-            nint session = Alloc(16 * 8), storage = Alloc(2 * stride + 1),
+            nint session = Alloc(19 * 8), storage = Alloc(2 * stride + 1),
                 view = Alloc(3 * 8), types = Alloc(64 * 8), functions = Alloc(64 * 8),
                 contracts = Alloc(64 * 8), trusted = Copy(registry);
-            Marshal.WriteInt64(session, 15 * 8, 1234567);
+            Marshal.WriteInt64(session, 18 * 8, 1234567);
             Marshal.WriteByte(storage, 2 * stride, 0xA5);
-            Assert.Equal(15UL, Invoke("TemporalTypedResidentSessionCells", 2));
-            Assert.Equal(1UL, Invoke("TemporalTypedResidentSessionInit", Addr(session), 15,
+            Assert.Equal(18UL, Invoke("TemporalTypedResidentSessionCells", 2));
+            Assert.Equal(1UL, Invoke("TemporalTypedResidentSessionInit", Addr(session), 18,
                 91, 2, Addr(storage), 2 * stride, slotBytes));
             ulong Load(string name, nint input) => Invoke("TemporalTypedResidentSessionLoad",
                 Addr(session), Addr(Copy(Encoding.UTF8.GetBytes(name))), (ulong)Encoding.UTF8.GetByteCount(name),
@@ -469,7 +524,7 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(4UL, Get(session, 5));
             Assert.Equal(2UL * (ulong)image.Length, Get(session, 4));
             Assert.Equal(2UL, Get(session, 6));
-            Assert.Equal(1234567UL, Get(session, 15));
+            Assert.Equal(1234567UL, Get(session, 18));
             Assert.Equal((byte)0xA5, Marshal.ReadByte(storage, 2 * stride));
         }
         finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }

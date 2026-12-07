@@ -802,6 +802,8 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
     // host-issued session identity, capacity, last residence ordinal,
     // total image bytes, revision, live count, storage base, image slot bytes.
     // Rows: residence ordinal (zero vacant), name bytes, image bytes.
+    // Trailing cells: active run pointer, last context ordinal, active ticket.
+    // Session marker 1 idle, 2 executing. Initialization requires fresh storage.
     // Each fixed storage slot owns 4096 name bytes followed by image bytes.
     // A row index is never an identity. The host must not reuse a session ID.
     func TemporalTypedResidentSessionCells(t_uint64 capacity) -> t_uint64
@@ -809,7 +811,7 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         if @capacity == 0 || @capacity > 256;
             return 0;
         end;
-        return 9 + @capacity * 3;
+        return 12 + @capacity * 3;
     }
 
     func TemporalTypedResidentSessionRow(t_uint64 session,t_uint64 index) -> t_uint64 => TemporalCellAddress(@session, 9 + @index * 3);
@@ -959,11 +961,11 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
             t_uint64 i 0 t_uint64 j 0 t_uint64 target 0 t_uint64 prior 0
             t_uint64 priorRow 0 t_uint64 outputRow 0
         }
-        if @ticket == 0 || @ticketExtent == 0;
+        if @session == 0 || TemporalCellGet(@session, 0) != 1 || @ticket == 0 || @ticketExtent == 0;
             return 0;
         end;
         call TemporalCellSet(@ticket, 0, 0);
-        if @session == 0 || TemporalCellGet(@session, 0) != 1 || @images == 0 || @imageExtent < 10 || @scratch == 0 || @view == 0 || @viewExtent < 3 || @ticketExtent < 5;
+        if @images == 0 || @imageExtent < 10 || @scratch == 0 || @view == 0 || @viewExtent < 3 || @ticketExtent < 5;
             return 0;
         end;
         capacity = TemporalCellGet(@session, 2);
@@ -1060,7 +1062,7 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
 
     func TemporalTypedResidentSessionLink(t_uint64 session,t_uint64 entryName,t_uint64 entrySize,t_uint64 images,t_uint64 imageExtent,t_uint64 modules,t_uint64 moduleExtent,t_uint64 ticket,t_uint64 ticketExtent,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 selected,t_uint64 selectedExtent,t_uint64 bindings,t_uint64 bindingExtent,t_uint64 registry,t_uint64 registrySize,t_uint64 proofs,t_uint64 proofExtent,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 workExtent,t_uint64 view,t_uint64 viewExtent) -> t_uint64
     {
-        if @ticket == 0 || @ticketExtent == 0 || @bindings == 0 || @bindingExtent == 0;
+        if @session == 0 || TemporalCellGet(@session, 0) != 1 || @ticket == 0 || @ticketExtent == 0 || @bindings == 0 || @bindingExtent == 0;
             return 0;
         end;
         call TemporalCellSet(@ticket, 0, 0);
@@ -1085,5 +1087,132 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         end;
         t_uint64 count = TemporalCellGet(@ticket, 3);
         return @count != 0 && @count <= TemporalCellGet(@session, 6) && @count <= @ticketExtent - 4 && TemporalCellGet(@ticket, 1) == TemporalCellGet(@session, 1) && TemporalCellGet(@ticket, 2) == TemporalCellGet(@session, 5);
+    }
+
+    func TemporalTypedResidentSessionLease(t_uint64 session) -> t_uint64 => TemporalCellAddress(@session, 9 + TemporalCellGet(@session, 2) * 3);
+
+    // Hash the owned, immutable complete image, not its payload or the
+    // caller's source array. SHA-256 is artifact identity, not a handle.
+    // The full session/ordinal pair still selects the live residence.
+    func TemporalTypedResidentSessionDigest(t_uint64 session,t_uint64 sessionId,t_uint64 ordinal,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        if @session == 0 || @scratch == 0 || @output == 0 || @extent < 32 || @scratchExtent < Sha256ScratchBytes() || @ordinal == 0;
+            return 0;
+        end;
+        t_uint64 marker = TemporalCellGet(@session, 0);
+        if (@marker != 1 && @marker != 2) || @sessionId != TemporalCellGet(@session, 1);
+            return 0;
+        end;
+        t_uint64 i = 0;
+        while @i < TemporalCellGet(@session, 2);
+            t_uint64 row = TemporalTypedResidentSessionRow(@session, @i);
+            if TemporalCellGet(@row, 0) == @ordinal;
+                if !Sha256ModuleImage(TemporalTypedResidentSessionSlot(@session, @i) + 4096, TemporalCellGet(@row, 2), @scratch, @scratchExtent);
+                    return 0;
+                end;
+                t_uint64 j = 0;
+                while @j < 32;
+                    push @output + @j;
+                    push (ShaWordGet(@scratch, @j / 4) >>> ((3 - (@j % 4)) * 8)) & 255;
+                    store t_byte;
+                    ++j;
+                end;
+                return 1;
+            end;
+            ++i;
+        end;
+        return 0;
+    }
+
+    // The session-owned entry locks the catalogue for the entire run.
+    // All buffers including proof/ticket remain private and immutable.
+    // Reserve persistent context ordinals only upon successful preparation.
+    // Existing dispatcher context indices remain local to the batch.
+    func TemporalTypedResidentSessionPrepare(t_uint64 session,t_uint64 ticket,t_uint64 ticketExtent,t_uint64 modules,t_uint64 proofs,t_uint64 bindings,t_uint64 selected,t_uint64 pool,t_uint64 poolExtent,t_uint64 poolCapacity,t_uint64 mapping,t_uint64 mappingExtent,t_uint64 layers,t_uint64 layerExtent,t_uint64 run,t_uint64 runExtent,t_uint64 contexts,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 residences,t_uint64 residenceExtent) -> t_uint64
+    {
+        if !TemporalTypedResidentSessionLinkCurrent(@session, @ticket, @ticketExtent) || @contexts == 0 || @contexts > 128 || @run == 0 || @runExtent < TemporalTypedResidentRunCells();
+            return 0;
+        end;
+        t_uint64 lease = TemporalTypedResidentSessionLease(@session);
+        t_uint64 lastContext = TemporalCellGet(@lease, 1);
+        if TemporalCellGet(@lease, 0) != 0 || @contexts > 0xFFFF_FFFF_FFFF_FFFF - @lastContext;
+            return 0;
+        end;
+        if !TemporalTypedResidentTypeMap(@modules, TemporalCellGet(@ticket, 3), @bindings, @pool, @poolExtent, @poolCapacity, @mapping, @mappingExtent, @layers, @layerExtent);
+            return 0;
+        end;
+        call TemporalCellSet(@session, 0, 2);
+        if TemporalTypedPrepareResidentRun(@modules, @proofs, @bindings, @mapping, @selected, @run, @runExtent, @contexts, @frameCapacity, @individualCapacity, @loanCapacity, @frames, @frameExtent, @arenas, @arenaExtent, @loans, @loanExtent, @operands, @operandExtent, @residences, @residenceExtent) != @contexts;
+            call TemporalCellSet(@session, 0, 1);
+            return 0;
+        end;
+        call TemporalCellSet(@lease, 0, @run);
+        call TemporalCellSet(@lease, 1, @lastContext + @contexts);
+        call TemporalCellSet(@lease, 2, @ticket);
+        return @contexts;
+    }
+
+    func TemporalTypedResidentSessionContext(t_uint64 session,t_uint64 run,t_uint64 context) -> t_uint64
+    {
+        if @session == 0 || TemporalCellGet(@session, 0) != 2 || @run == 0 || TemporalCellGet(@run, 0) != 2 || @context == 0 || @context > TemporalCellGet(@run, 2);
+            return 0;
+        end;
+        t_uint64 lease = TemporalTypedResidentSessionLease(@session);
+        if TemporalCellGet(@lease, 0) != @run;
+            return 0;
+        end;
+        return TemporalCellGet(@lease, 1) - TemporalCellGet(@run, 2) + @context;
+    }
+
+    func TemporalTypedResidentSessionFrameIdentity(t_uint64 session,t_uint64 run,t_uint64 context,t_uint64 depth) -> t_uint64
+    {
+        if TemporalTypedResidentSessionContext(@session, @run, @context) == 0;
+            return 0;
+        end;
+        t_uint64 frames = TemporalTypedMediumContextStorage(@run, @context, 0);
+        if @frames == 0;
+            return 0;
+        end;
+        t_uint64 ordinal = TemporalTypedResidentFrameModule(@run, @context, @frames, @depth);
+        if @ordinal == 0;
+            return 0;
+        end;
+        t_uint64 ticket = TemporalCellGet(TemporalTypedResidentSessionLease(@session), 2);
+        if @ordinal > TemporalCellGet(@ticket, 3);
+            return 0;
+        end;
+        return TemporalCellGet(@ticket, 3 + @ordinal);
+    }
+
+    // Successful completion requires every root to have retired. Abort
+    // explicitly discards private run state, never reuses context IDs.
+    // Invalidate the execution marker before releasing the catalogue.
+    func TemporalTypedResidentSessionFinish(t_uint64 session,t_uint64 run,t_uint64 abandon) -> t_uint64
+    {
+        if @session == 0 || TemporalCellGet(@session, 0) != 2 || @run == 0 || @abandon > 1;
+            return 0;
+        end;
+        t_uint64 lease = TemporalTypedResidentSessionLease(@session);
+        if TemporalCellGet(@lease, 0) != @run;
+            return 0;
+        end;
+        if @abandon == 0;
+            if TemporalCellGet(@run, 0) != 2;
+                return 0;
+            end;
+            t_uint64 context = 1;
+            while @context <= TemporalCellGet(@run, 2);
+                t_uint64 frames = TemporalTypedMediumContextStorage(@run, @context, 0);
+                if @frames == 0 || TemporalCellGet(@frames, 3) != 0;
+                    return 0;
+                end;
+                ++context;
+            end;
+        end;
+        call TemporalCellSet(@run, 0, 0);
+        call TemporalCellSet(@lease, 0, 0);
+        call TemporalCellSet(@lease, 2, 0);
+        call TemporalCellSet(@session, 0, 1);
+        return 1;
     }
 }

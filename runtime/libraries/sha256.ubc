@@ -239,11 +239,20 @@ module (name:"sha256",version:"0.1",author:"Ubytec")
 
     func Sha256(t_uint64 bytes,t_uint64 length,t_uint64 scratch,t_uint64 extent) -> t_uint64
     {
+        if @length > 16_777_216;
+            return 0;
+        end;
+        return Sha256ModuleImage(@bytes, @length, @scratch, @extent);
+    }
+
+    // Complete conventional module images have a separate 64 MiB bound.
+    func Sha256ModuleImage(t_uint64 bytes,t_uint64 length,t_uint64 scratch,t_uint64 extent) -> t_uint64
+    {
         local
         {
             t_uint64 padded 0 t_uint64 offset 0 t_uint64 i 0 t_uint64 j 0 t_uint32 wordValue 0
         }
-        if @extent < Sha256ScratchBytes() || @length > 16_777_216;
+        if @extent < Sha256ScratchBytes() || @length > 67_108_864;
             return 0;
         end;
         padded = ((@length + 72) / 64) * 64;
