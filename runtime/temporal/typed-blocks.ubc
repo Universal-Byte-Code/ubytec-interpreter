@@ -5,13 +5,44 @@ module (name:"temporal_typed_blocks",version:"0.1",author:"Ubytec")
     // Zero denotes a scope that is not a BLOCK.
     func TemporalTypedBlockMark(t_uint64 scope,t_uint64 index) -> t_uint64 => TemporalCellGet(@scope, 257 + @index);
 
+    func TemporalTypedBlockMarkSized(t_uint64 scope,t_uint64 index,t_uint64 capacity) -> t_uint64
+    {
+        t_uint64 offset = TemporalTypedScopeMarkOffset(@capacity, @index);
+        if @scope == 0 || @offset == 0 || TemporalCellGet(@scope, 1) > @capacity || @index >= TemporalCellGet(@scope, 1);
+            return 0;
+        end;
+        return TemporalCellGet(@scope, @offset - 1);
+    }
+
+    func TemporalTypedBlockSetMarkSized(t_uint64 scope,t_uint64 index,t_uint64 capacity,t_uint64 mark) -> t_uint64
+    {
+        t_uint64 offset = TemporalTypedScopeMarkOffset(@capacity, @index);
+        if @scope == 0 || @offset == 0 || TemporalCellGet(@scope, 1) > @capacity || @index >= TemporalCellGet(@scope, 1);
+            return 0;
+        end;
+        if @mark != 0 && ((@mark & 127) == 0 || (@mark & 127) > 65 || @mark > 193);
+            return 0;
+        end;
+        call TemporalCellSet(@scope, @offset - 1, @mark);
+        return 1;
+    }
+
     func TemporalTypedBlockFloor(t_uint64 scope) -> t_uint64
     {
+        return TemporalTypedBlockFloorSized(@scope, 127);
+    }
+
+    // 65 cannot be a valid protected floor; callers must reject it.
+    func TemporalTypedBlockFloorSized(t_uint64 scope,t_uint64 capacity) -> t_uint64
+    {
+        if @scope == 0 || @capacity > 127 || TemporalCellGet(@scope, 1) > @capacity;
+            return 65;
+        end;
         t_uint64 i = 0;
         t_uint64 floor = 0;
         t_uint64 mark = 0;
         while @i < TemporalCellGet(@scope, 1);
-            mark = TemporalTypedBlockMark(@scope, @i);
+            mark = TemporalCellGet(@scope, 3 + @capacity * 2 + @i);
             if (@mark & 128) != 0;
                 t_uint64 prefix = (@mark & 127) - 1;
                 if @prefix > @floor;
@@ -77,14 +108,22 @@ module (name:"temporal_typed_blocks",version:"0.1",author:"Ubytec")
 
     func TemporalTypedBlockCompleteCore(t_uint64 bytes,t_uint64 headerOffset,t_uint64 headerPc,t_uint64 scope,t_uint64 keys,t_uint64 values,t_uint64 height,t_uint64 pool) -> t_uint64
     {
+        return TemporalTypedBlockCompleteSized(@bytes, @headerOffset, @headerPc, @scope, @keys, @values, @height, @pool, 127);
+    }
+
+    func TemporalTypedBlockCompleteSized(t_uint64 bytes,t_uint64 headerOffset,t_uint64 headerPc,t_uint64 scope,t_uint64 keys,t_uint64 values,t_uint64 height,t_uint64 pool,t_uint64 capacity) -> t_uint64
+    {
         local
         {
             t_uint64 i 0 t_uint64 mark 0 t_uint64 inputs 0 t_uint64 resultType 0
             t_uint64 prefix 0 t_uint64 bits 0 t_uint64 canonical 0
         }
+        if @scope == 0 || @capacity > 127 || TemporalCellGet(@scope, 1) > @capacity;
+            return 0;
+        end;
         while @i < TemporalCellGet(@scope, 1);
             if TemporalCellGet(TemporalTypedScopeRow(@scope, @i), 0) == @headerPc + 1;
-                mark = TemporalTypedBlockMark(@scope, @i);
+                mark = TemporalCellGet(@scope, 3 + @capacity * 2 + @i);
                 break;
             end;
             ++i;

@@ -12,6 +12,49 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
         return @capacity * (130 + TemporalTypedScopeCells());
     }
 
+    // Exact payload cells for a single frame with verified maximum height
+    // and lexical capacity. Key/value cell zero remains unused.
+    func TemporalTypedFrameCellsSized(t_uint64 height,t_uint64 lexicalCapacity) -> t_uint64
+    {
+        if @height > 64 || @lexicalCapacity > 127;
+            return 0;
+        end;
+        return 2 * (@height + 1) + TemporalTypedScopeCellsSized(@lexicalCapacity);
+    }
+
+    // Private checked relative layout. Output: cells, keys offset, values
+    // offset, scope offset, marks offset. No mutation on invalid extents.
+    func TemporalTypedFrameLayout(t_uint64 height,t_uint64 lexicalCapacity,t_uint64 extent,t_uint64 layout,t_uint64 layoutExtent) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedFrameCellsSized(@height, @lexicalCapacity);
+        if @layout == 0 || @layoutExtent < 5 || @needed == 0 || @needed > @extent;
+            return 0;
+        end;
+        call TemporalCellSet(@layout, 0, @needed);
+        call TemporalCellSet(@layout, 1, 0);
+        call TemporalCellSet(@layout, 2, @height + 1);
+        call TemporalCellSet(@layout, 3, 2 * (@height + 1));
+        call TemporalCellSet(@layout, 4, 2 * (@height + 1) + 3 + @lexicalCapacity * 2);
+        return 1;
+    }
+
+    // Only the exact certified payload is initialized. Caller owns the
+    // disjoint buffer, its lifetime and the full admission certificate.
+    func TemporalTypedFrameInitSized(t_uint64 frame,t_uint64 extent,t_uint64 height,t_uint64 lexicalCapacity,t_uint64 activation) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedFrameCellsSized(@height, @lexicalCapacity);
+        if @frame == 0 || @needed == 0 || @needed > @extent || @activation == 0;
+            return 0;
+        end;
+        t_uint64 i = 0;
+        while @i < @needed;
+            call TemporalCellSet(@frame, @i, 0);
+            ++i;
+        end;
+        call TemporalTypedScopeInit(TemporalCellAddress(@frame, 2 * (@height + 1)), @activation);
+        return 1;
+    }
+
     func TemporalTypedOperandKeys(t_uint64 operands,t_uint64 depth) -> t_uint64 => TemporalCellAddress(@operands, (@depth - 1) * (130 + TemporalTypedScopeCells()));
 
     func TemporalTypedOperandBits(t_uint64 operands,t_uint64 depth) -> t_uint64 => TemporalCellAddress(TemporalTypedOperandKeys(@operands, @depth), 65);

@@ -1,7 +1,7 @@
 # Current engineering state
 
 Snapshot: 2026-12-07, parent revision
-[cc1d729](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/cc1d72915ff2cb1c3d631704c9d0bc524472a208).
+[fecb3f7](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/fecb3f75fbf4fe5e70af0b836c563da80cacece9).
 This file records checkpoints, not current live CI or a completion percentage.
 Re-read exact branch, PR and test evidence before continuing.
 
@@ -47,11 +47,21 @@ Re-read exact branch, PR and test evidence before continuing.
   conformance in 199.496 s (peak 1,090,789,376 B). This is type/lexical
   evidence, not admission, provenance or a certificate of dynamic resources.
 
+- Capacity-parameterized frame and scope primitives now support exact
+  payload cells 2*h+5+3*d for verified h<=64 and d<=127. Seven new
+  tests cover exact extents, canaries, BLOCK marks, scope retirement and
+  iteration identity, including the original maximum layout. Together
+  with geometry, 13 focused tests passed. Fresh Linux worker job
+  46d72a816b0c4833ad890d2c01b2c461 passed 3,753 tests and TRX conformance
+  (193.132 s, 1,140,592,640 B peak, no OOM). Execution still uses fixed
+  capacity wrappers; no checkpoint wire change or measured runtime savings.
+
 ## Next checkpoint
 
-Implement and validate capacity-parameterized physical frame/scope
-addressing with checked extents and exact legacy-layout equivalence.
-Then bind immutable geometry to successful full admission and use it in
-a variable-sized activation arena, preserving call/return, dynamic
-scope identity, retirement, quotas and resource failure semantics.
-No runtime layout or virtual cell size has changed yet.
+Introduce a private variable-frame LIFO arena with checked extents,
+non-reused activation identities and transactional preflight. Bind
+immutable geometry to full admission before switching execution;
+preserve existing logical frame quotas and distinguish host physical
+storage exhaustion. Keep checkpoint representation stable via explicit
+projection/reconstruction; do not use physical addresses as identities.
+No runtime execution layout or virtual cell size has changed yet.
