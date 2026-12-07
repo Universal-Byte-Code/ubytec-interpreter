@@ -2,6 +2,47 @@
  
 The implementation language of the runtime is Ubytec. The existing C# temporal reference is retained as an executable oracle, not a dependency of the native scheduler. Compose the files in `sources.txt` with `TemporalRuntimeSource.Compose`, then compile the resulting source via the normal semantic source -> indexed UBCM -> x64 pipeline. No Python, additional opcode encoding, or C# turn callback is involved in native execution.
 
+## Architecture decision: 64-bit virtual evaluation cells (2026-12-07)
+
+Accepted design; normative companion: [virtual evaluation cells and target lowering](https://github.com/Universal-Byte-Code/schema/blob/03adafb73bb6a6e912f3dba9aa4c1d9f3615826c/docs/indexed-executable-v0.md#virtual-evaluation-cells-and-target-lowering).
+
+Keep the abstract evaluation stack at a fixed 64-bit virtual cell width across
+architectures. The virtual cell is not a host machine word or a physical
+storage size for all language types. The current scalar intermediate domain,
+type/canonicalization boundaries, identities, protected prefixes, operand order,
+byte offsets and portable ABI are unchanged. The native typed dispatcher uses
+parallel 65-u64 rows for exact type keys and payload bits; the managed runtime
+may use its own backing.
+
+For future targets, lower each virtual cell to a suitable representation of
+native words: for example two 32-bit words on 32-bit hardware, four 16-bit
+words on 16-bit hardware, or one 64-bit word on 64-bit hardware. Preserve
+exact arithmetic, carry/borrow, sign/zero extension, shifts, signed/unsigned
+interpretation, faults, canonical wire byte order and virtual offsets.
+Preserve atomicity wherever the semantic memory/authority contract requires
+it; do not make split updates observable as partially published state.
+Physical word order and alignment are backend choices. Do not equate guest
+designation bits with host addresses.
+
+A target-aware TJIT may use verified range/bit-width analysis, type and
+value-flow knowledge, register allocation and materialization elision to
+operate on fewer native words or narrower machine instructions. The proof
+must cover intermediate values, wraparound, traps, access/authority,
+confidentiality, fuel, committed effects and causal history; guarded
+specialization requires correct fallback without partial publication.
+Neither a narrow declared type nor a successful run on one input is proof.
+The portable artifact, virtual stack indices and observable semantics MUST
+remain identical across equivalent admitted profiles. Host raw-memory and
+ABI observability impose their additional constraints.
+
+Arrays, aggregates, persistent storage and journal codecs may use compact
+physical layouts independently of virtual stack cells. Wider future operands
+(e.g. Int128/UInt128) may span fixed cells as one indivisible semantic operand
+after their complete type, stack effect, ABI, verification and execution
+contracts are defined. No such admission or new hardware backend is claimed
+by this decision. Cross-target tests and profiling are required before
+selecting optimized word representations. See the [benchmark rationale](../../benchmarks/performance/README.md#virtual-cell-width-decision).
+
 ## Temporal topology versus committed occurrence admission
 
 The runtime must distinguish three layers:

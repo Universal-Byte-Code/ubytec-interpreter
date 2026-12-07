@@ -2,6 +2,48 @@
 
 Purpose: measure the implementation, then decide which costs are inherent to the admitted semantic contract and which are avoidable. Exact revision, environment, commands, raw samples and correctness are required. No fixed latency thresholds on shared CI runners.
 
+## Virtual cell width decision
+
+Decision accepted 2026-12-07: retain 64-bit virtual evaluation cells and specialize
+physical representation by target rather than vary the virtual contract.
+[Normative specification](https://github.com/Universal-Byte-Code/schema/blob/03adafb73bb6a6e912f3dba9aa4c1d9f3615826c/docs/indexed-executable-v0.md#virtual-evaluation-cells-and-target-lowering).
+For a value requiring w bits and a fixed physical word width c, the minimum
+whole-word payload is (c/8) * ceil(w/c) bytes. Current scalar intermediates
+require the exact 64-bit domain even for narrow declared types. For c = 8, 16,
+32 or 64, the payload remains eight bytes; 64 needs one word on a 64-bit target.
+A 128-bit backing requires 16 bytes per ordinary 64-bit scalar unless packed.
+This is a representation model, not measured cycle optimality. Future wider
+types and guarded narrow specialization require separate semantic proof.
+
+Exact reviewed profiling evidence:
+[managed profile 47824378223](https://github.com/Universal-Byte-Code/ubytec-interpreter/actions/runs/47824378223)
+at interpreter 4cfd2971; shallow (8) and deep (128) stack-movement loads
+produce 55,289 and 55,409 events. Median allocated bytes over seven samples:
+1,786,192 and 3,546,544; additional live heap after full collection with
+the result held: 572,216 and 588,536 bytes (three identical readings each).
+The difference is 16,320 retained bytes, not a pure measurement of cell
+storage or the causal effect of cell width. Maximum observed process peak
+working sets: 109,060,096 and 120,627,200 bytes. All include runtime/harness
+overheads. This does not establish that deep stacks are generally cheap.
+
+[Self-hosted program baseline 47820913324](https://github.com/Universal-Byte-Code/ubytec-interpreter/actions/runs/47820913324)
+at b6912546; paged optimized matrix 4x4 reserves 4,113,456 bytes and produces
+3,603 events. The current typed harness reserves 1,028 u64 operand/scope
+cells for two activation slots (8,224 bytes); per slot, 65 value words +
+65 type-key words + 384 lexical-scope words = 4,112 bytes. Value payload
+is 520 bytes, or about 12.65% of that per-activation reservation. Larger
+journal/harness buffers dominate the example; total reserved extent is not
+RSS, live heap or exclusively guest runtime storage.
+
+Future measurement must isolate peak live evaluation bytes, reserved versus
+resident extent, native instruction count/cycles, cache/TLB traffic, register
+spills, memory bandwidth, atomicity costs and deoptimization/replay. Compare
+64-bit virtual cells lowered to target words, exact narrow specialization and
+full-width fallback using identical portable artifacts and observable semantics.
+Use measured live width distributions, not declared storage types as a proxy
+for required intermediate width. No alternative cell-width benchmark or
+32-bit target performance result is asserted here.
+
 ## First automated baseline
 
 - Native same-process scalar recurrence and byte reduction: UBC legacy source x64 reference and existing optimization switches vs GCC/Clang -O3 -march=native and rustc opt-level=3 target-cpu=native. Full uint64 checksums on every invocation; independent oracle outside measured interval. Rotate backend order, warmups, raw samples, median/p95, working-set sizes. These are trusted host exports, not the protected or portable executor. Compile-to-assembly, assemble, object compile and link measured separately; compare end-to-end sums only with matching stages. Process RSS includes the harness and input; it is not per-function memory. perf stat/record is best-effort on shared CI and measures whole harness including oracle; use symbol attribution, never call aggregate counters pure kernel counters. Preserve assembly for inspection.

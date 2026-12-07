@@ -6,7 +6,7 @@ and are available through OpcodeFactory and ASTCompiler.Parse. Extension group
 
 ## Evaluation stack contract
 
-Each cell occupies eight bytes on the CPU stack. In the notation below the
+Each **virtual evaluation cell is exactly 64 bits** (eight virtual bytes), independent of the target's native word width. The current Linux x86-64 backend materializes each cell as eight bytes on the CPU stack. Future target lowerings may use multiple native words or elide materialization under the exact observable contract; this does not change virtual stack indices or byte offsets. See the [normative architecture decision](https://github.com/Universal-Byte-Code/schema/blob/03adafb73bb6a6e912f3dba9aa4c1d9f3615826c/docs/indexed-executable-v0.md#virtual-evaluation-cells-and-target-lowering). In the notation below the
 rightmost value is the top; index zero refers to that value. Instructions require
 enough existing cells; this backend does not insert runtime bounds checks.
 Integers wrap modulo 2^64. Binary operands are consumed as left, right.

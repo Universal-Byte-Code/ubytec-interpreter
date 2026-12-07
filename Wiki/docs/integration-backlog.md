@@ -19,6 +19,21 @@ wire encodings before defining semantic operands, verification and lifecycle.
 Close work with exact-head CI, positive/negative tests, and differential
 evidence where multiple implementations exist.
 
+### Target-independent evaluation stack
+
+- [x] Architecture decision: fixed 64-bit virtual evaluation cells; see the [companion specification](https://github.com/Universal-Byte-Code/schema/blob/03adafb73bb6a6e912f3dba9aa4c1d9f3615826c/docs/indexed-executable-v0.md#virtual-evaluation-cells-and-target-lowering) and [runtime architecture](../../runtime/temporal/README.md#architecture-decision-64-bit-virtual-evaluation-cells-2026-12-07).
+- [ ] Future target-aware physical word lowering (8/16/32-bit targets, or wider
+  register lanes), exact carry/borrow and fault semantics, virtual offsets,
+  explicit host ABI obligations and required atomicity. Establish portable
+  cross-target differential fixtures before claiming support.
+- [ ] TJIT specialization using verified bit-width/range and value-flow analysis;
+  retain full-width fallback and exact fuel, authority, confidentiality and
+  temporal/publication semantics. Benchmark physical strategies on actual
+  hardware or separately identified emulation.
+- [ ] Define multi-cell indivisible semantic operands for 128-bit and wider
+  types where appropriate; no change to existing scalar cells or silent
+  admission of currently unsupported types.
+
 ## P0: consolidation and language
 
 - [ ] Review interpreter PR #54 and schema PR #14 together; review interpreter
