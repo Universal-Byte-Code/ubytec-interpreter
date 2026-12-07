@@ -389,7 +389,20 @@ public sealed partial class PortableSelfHostedTemporalTests
     // Exercise the same independently admitted typed-medium image in managed
     // serial/parallel and the native UBC scheduler. The unused medium is an
     // explicit harness requirement, not a guest grant or a different opcode.
-    private static void AssertNativeTypedInline(string source, ulong expected, PrimitiveType resultType)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NativeMediumAdmissionBindsExactGeometryAndSafeArenaBudget(bool recursive)
+    {
+        string source = recursive
+            ? TypedInlineSource("return Recurse(2);", PrimitiveType.Int64,
+                "func Recurse(t_int64 n) -> t_int64 { if @n == 0; return 42; end; return Recurse(@n - 1); }")
+            : TypedInlineSource("add Sum(10, Twice(5)), Sum(11, 11); return;", PrimitiveType.Int64,
+                "func Twice(t_int64 n) -> t_int64 { return @n * 2; } func Sum(t_int64 a, t_int64 b) -> t_int64 { return @a + @b; }");
+        AssertNativeTypedInline(source, 42, PrimitiveType.Int64, verifyGeometry: true);
+    }
+
+    private static void AssertNativeTypedInline(string source, ulong expected, PrimitiveType resultType, bool verifyGeometry = false)
     {
         var batch = PortableTypedProcessSource.Compile("process Root = Main\n" + source);
         var original = PortableTypedBinary.DecodeModule(batch.Image);
@@ -443,9 +456,67 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Addr(table), 11, Addr(dynamicTable), 20, Addr(queue), 1, 1, 1, 1,
                 Addr(sites), (ulong)siteCells, Addr(pool), 4096, 256, Addr(layers), 128, Addr(work), 16,
                 Addr(flow), (ulong)flowCells, Addr(origins), (ulong)originCells, Addr(effects), 128, Addr(receipt), 18));
+            nint geometry = 0;
+            int geometryCells = 14 + 6 * plan.Functions.Count;
+            if (verifyGeometry)
+            {
+                geometry = Alloc(geometryCells + 1);
+                int poolCells = checked((int)(5 + Read(pool, 3) + 9 * Read(pool, 1)));
+                nint scratchPool = Alloc(poolCells);
+                long[] beforePool = new long[poolCells], afterPool = new long[poolCells];
+                long[] beforeReceipt = new long[18], afterReceipt = new long[18];
+                Marshal.Copy(pool, beforePool, 0, poolCells);
+                Marshal.Copy(receipt, beforeReceipt, 0, 18);
+                Marshal.Copy(Enumerable.Repeat(123456L, geometryCells + 1).ToArray(), 0, geometry, geometryCells + 1);
+                ulong Build(nint target, int targetCells, nint scratch, int scratchCells, int proofCells) =>
+                    Invoke("MediumGeometryBuild", Addr(receipt), 18, Addr(flow), (ulong)proofCells,
+                        Addr(scratch), (ulong)scratchCells, Addr(target), (ulong)targetCells);
+                ulong Bound() => Invoke("MediumGeometryBound", Addr(receipt), 18, Addr(geometry), (ulong)geometryCells);
+                Assert.Equal(0UL, Build(geometry, geometryCells - 1, scratchPool, poolCells, flowCells));
+                Assert.Equal(123456UL, Read(geometry, 0));
+                Assert.Equal(0UL, Build(geometry, geometryCells, pool, poolCells, flowCells));
+                Assert.Equal(0UL, Build(receipt, geometryCells, scratchPool, poolCells, flowCells));
+                Assert.Equal(1UL, Build(geometry, geometryCells, scratchPool, poolCells, flowCells));
+                Assert.Equal(1UL, Bound());
+                ulong maxCells = 0;
+                for (int fn = 0; fn < plan.Functions.Count; ++fn)
+                {
+                    var function = plan.Functions[fn];
+                    var managedFlow = PortableTypedFlow.Verify(plan.Functions, fn, maxStack: 64);
+                    int height = managedFlow.Values.Max(state => state.Count);
+                    int reachableDepth = managedFlow.Keys.Max(pc => (function.Lexical?.Paths[pc].Count ?? 1) - 1);
+                    int structuralDepth = function.Lexical?.Paths.Max(path => path.Count - 1) ?? 0;
+                    int row = 14 + fn * 6;
+                    ulong frameSize = (ulong)(2 * height + 5 + 3 * structuralDepth);
+                    Assert.Equal((ulong)height, Read(geometry, row));
+                    Assert.Equal((ulong)reachableDepth, Read(geometry, row + 1));
+                    Assert.Equal((ulong)structuralDepth, Read(geometry, row + 2));
+                    Assert.Equal((ulong)function.Bindings.Count, Read(geometry, row + 3));
+                    Assert.Equal((ulong)managedFlow.Count, Read(geometry, row + 4));
+                    Assert.Equal(frameSize, Read(geometry, row + 5));
+                    maxCells = Math.Max(maxCells, frameSize);
+                }
+                Assert.Equal(maxCells, Read(geometry, 9));
+                Assert.Equal(6UL + 128 * (5UL + maxCells),
+                    Invoke("MediumGeometryArenaCells", Addr(receipt), 18, Addr(geometry), (ulong)geometryCells, 128));
+                Assert.Equal(0UL, Invoke("MediumGeometryArenaCells", Addr(receipt), 18, Addr(geometry), (ulong)geometryCells, 129));
+                Marshal.WriteInt64(receipt, 3 * 8, beforeReceipt[3] ^ 1);
+                Assert.Equal(0UL, Bound());
+                Marshal.WriteInt64(receipt, 3 * 8, beforeReceipt[3]);
+                Assert.Equal(0UL, Build(geometry, geometryCells, scratchPool, poolCells, 1));
+                Assert.Equal(0UL, Bound());
+                Assert.Equal(1UL, Build(geometry, geometryCells, scratchPool, poolCells, flowCells));
+                Marshal.Copy(pool, afterPool, 0, poolCells);
+                Marshal.Copy(receipt, afterReceipt, 0, 18);
+                Assert.Equal(beforePool, afterPool);
+                Assert.Equal(beforeReceipt, afterReceipt);
+                Assert.Equal(123456UL, Read(geometry, geometryCells));
+            }
             Assert.Equal(1UL, Invoke("PrepareMediumBatch", Addr(receipt), 18, Addr(run), 11,
                 frameCapacity, individualCapacity, loanCapacity, Addr(frames), frameCells,
                 Addr(arena), arenaCells, Addr(loans), loanCells, Addr(operands), operandCells));
+            if (verifyGeometry)
+                Assert.Equal(1UL, Invoke("MediumGeometryBound", Addr(receipt), 18, Addr(geometry), (ulong)geometryCells));
             ulong count = Invoke("ScheduleMedium", Addr(run), fuel, Addr(states), 11, Addr(scalarQueue), 12,
                 1, Addr(effect), 24, Addr(events), 39 * capacity);
             Assert.InRange(count, 1UL, (ulong)capacity);

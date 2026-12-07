@@ -371,6 +371,157 @@ module (name:"temporal_typed_medium_wire",version:"0.1",author:"Ubytec")
         return 1;
     }
 
+    // Private geometry sidecar to an immutable medium admission. Header:
+    // marker, receipt, bytes, length, digest[4], function count, max frame
+    // cells, type/function/site/pool identities. Rows are the five flow
+    // geometry cells plus exact payload extent. All regions are trusted
+    // private storage, not guest data; lifetime is tied to this admission.
+    // No new authority or execution receipt is issued by this projection.
+    func TemporalTypedMediumGeometryCells(t_uint64 functionCount) -> t_uint64
+    {
+        if @functionCount == 0 || @functionCount > 4096;
+            return 0;
+        end;
+        return 14 + @functionCount * 6;
+    }
+
+    func TemporalTypedMediumGeometryRow(t_uint64 geometry,t_uint64 fn) -> t_uint64 => TemporalCellAddress(@geometry, 14 + @fn * 6);
+
+    // Check address arithmetic before using cell-based range checks.
+    func TemporalTypedMediumGeometryRange(t_uint64 rangeStart,t_uint64 cells) -> t_uint64
+    {
+        return @rangeStart != 0 && @rangeStart % 8 == 0 && @cells != 0 && @cells <= (0xFFFF_FFFF_FFFF_FFFFUL - @rangeStart) / 8;
+    }
+
+    // Only private scratch and the unpublished sidecar may be written.
+    // The caller must also keep every other admission region disjoint
+    // (effects, topology, grants, relation tables and transport buffers).
+    func TemporalTypedMediumGeometryBuild(t_uint64 receipt,t_uint64 receiptExtent,t_uint64 flow,t_uint64 flowExtent,t_uint64 scratchPool,t_uint64 scratchExtent,t_uint64 geometry,t_uint64 geometryExtent) -> t_uint64
+    {
+        if @receiptExtent < 18 || !TemporalTypedMediumGeometryRange(@receipt, 18) || TemporalCellGet(@receipt, 0) != 3;
+            return 0;
+        end;
+        t_uint64 bytes = TemporalCellGet(@receipt, 1);
+        t_uint64 length = TemporalCellGet(@receipt, 2);
+        t_uint64 types = TemporalCellGet(@receipt, 7);
+        t_uint64 functions = TemporalCellGet(@receipt, 8);
+        t_uint64 sites = TemporalCellGet(@receipt, 9);
+        t_uint64 pool = TemporalCellGet(@receipt, 15);
+        if @bytes == 0 || @length < 16 || @length > 16_777_216 || @types == 0 || @functions == 0 || @sites == 0 || @pool == 0;
+            return 0;
+        end;
+        t_uint64 count = TemporalCellGet(@functions, 0);
+        t_uint64 typeCount = TemporalCellGet(@types, 3);
+        t_uint64 needed = TemporalTypedMediumGeometryCells(@count);
+        t_uint64 siteCells = TemporalTypedSiteCells(@count, TemporalCellGet(@functions, 1));
+        t_uint64 poolCells = TemporalTypedInternCells(TemporalCellGet(@pool, 1), TemporalCellGet(@pool, 3));
+        t_uint64 internCount = TemporalCellGet(@pool, 2);
+        if @needed == 0 || @siteCells == 0 || @poolCells == 0 || @typeCount == 0 || @typeCount > 8192 || TemporalCellGet(@types, 0) != 20 || TemporalCellGet(@types, 2) != @count || TemporalCellGet(@sites, 0) != @count || TemporalCellGet(@sites, 1) != TemporalCellGet(@functions, 1) || TemporalCellGet(@pool, 0) != 1 || TemporalCellGet(@pool, 3) != @typeCount || @internCount == 0 || @internCount > TemporalCellGet(@pool, 1);
+            return 0;
+        end;
+        if @geometryExtent < @needed || @scratchExtent < @poolCells || !TemporalTypedMediumGeometryRange(@geometry, @geometryExtent) || !TemporalTypedMediumGeometryRange(@flow, @flowExtent) || !TemporalTypedMediumGeometryRange(@scratchPool, @scratchExtent) || !TemporalTypedJournalDisjoint(@geometry, @geometryExtent, @flow, @flowExtent) || !TemporalTypedJournalDisjoint(@geometry, @geometryExtent, @scratchPool, @scratchExtent) || !TemporalTypedJournalDisjoint(@flow, @flowExtent, @scratchPool, @scratchExtent);
+            return 0;
+        end;
+        // Byte image need not be cell aligned. Round its accessed extent
+        // upward only for conservative non-aliasing; no padded read.
+        t_uint64 imageCells = (@length + 7) / 8;
+        t_uint64 k = 0;
+        while @k < 3;
+            t_uint64 rangeStart = @geometry;
+            t_uint64 cells = @geometryExtent;
+            if @k == 1;
+                rangeStart = @flow;
+                cells = @flowExtent;
+            end;
+            if @k == 2;
+                rangeStart = @scratchPool;
+                cells = @scratchExtent;
+            end;
+            if !TemporalTypedJournalDisjoint(@rangeStart, @cells, @receipt, 18) || !TemporalTypedJournalDisjoint(@rangeStart, @cells, @bytes, @imageCells) || !TemporalTypedJournalDisjoint(@rangeStart, @cells, @types, 5 + @typeCount * 4) || !TemporalTypedJournalDisjoint(@rangeStart, @cells, @functions, 3 + @count * 8) || !TemporalTypedJournalDisjoint(@rangeStart, @cells, @sites, @siteCells) || !TemporalTypedJournalDisjoint(@rangeStart, @cells, @pool, @poolCells);
+                return 0;
+            end;
+            ++k;
+        end;
+        // Invalidate before any new proof. A failed recomputation cannot
+        // leave a previously published geometry visible under this receipt.
+        call TemporalCellSet(@geometry, 0, 0);
+        call TemporalTypedFlowCopy(@pool, @scratchPool, @poolCells);
+        t_uint64 fn = 0;
+        t_uint64 maxCells = 0;
+        while @fn < @count;
+            t_uint64 row = TemporalTypedMediumGeometryRow(@geometry, @fn);
+            if !TemporalTypedFlowGeometry(@bytes, @length, @types, @functions, @sites, @fn, @flow, @flowExtent, @scratchPool, @row, 5) || TemporalCellGet(@scratchPool, 2) != @internCount;
+                return 0;
+            end;
+            // Keep the structural lexical bound for initial integration;
+            // instruction-boundary height comes from the reachable proof.
+            t_uint64 frameCells = TemporalTypedFrameCellsSized(TemporalCellGet(@row, 0), TemporalCellGet(@row, 2));
+            if @frameCells == 0;
+                return 0;
+            end;
+            call TemporalCellSet(@row, 5, @frameCells);
+            if @frameCells > @maxCells;
+                maxCells = @frameCells;
+            end;
+            ++fn;
+        end;
+        call TemporalCellSet(@geometry, 1, @receipt);
+        call TemporalCellSet(@geometry, 2, @bytes);
+        call TemporalCellSet(@geometry, 3, @length);
+        k = 0;
+        while @k < 4;
+            call TemporalCellSet(@geometry, 4 + @k, TemporalCellGet(@receipt, 3 + @k));
+            ++k;
+        end;
+        call TemporalCellSet(@geometry, 8, @count);
+        call TemporalCellSet(@geometry, 9, @maxCells);
+        call TemporalCellSet(@geometry, 10, @types);
+        call TemporalCellSet(@geometry, 11, @functions);
+        call TemporalCellSet(@geometry, 12, @sites);
+        call TemporalCellSet(@geometry, 13, @pool);
+        call TemporalCellSet(@geometry, 0, 1);
+        return 1;
+    }
+
+    // Sidecar binding is exact within the trusted immutable admission
+    // lifetime, not a cryptographic capability or guest-supplied proof.
+    // Marker 4 permits use after the one-shot preparation consumes 3.
+    func TemporalTypedMediumGeometryBound(t_uint64 receipt,t_uint64 receiptExtent,t_uint64 geometry,t_uint64 geometryExtent) -> t_uint64
+    {
+        if @receiptExtent < 18 || @geometryExtent < 14 || !TemporalTypedMediumGeometryRange(@receipt, 18) || !TemporalTypedMediumGeometryRange(@geometry, @geometryExtent) || (TemporalCellGet(@receipt, 0) != 3 && TemporalCellGet(@receipt, 0) != 4) || TemporalCellGet(@geometry, 0) != 1;
+            return 0;
+        end;
+        t_uint64 count = TemporalCellGet(@geometry, 8);
+        t_uint64 needed = TemporalTypedMediumGeometryCells(@count);
+        if @needed == 0 || @needed > @geometryExtent || TemporalCellGet(@geometry, 1) != @receipt || TemporalCellGet(@geometry, 2) != TemporalCellGet(@receipt, 1) || TemporalCellGet(@geometry, 3) != TemporalCellGet(@receipt, 2) || TemporalCellGet(@geometry, 10) != TemporalCellGet(@receipt, 7) || TemporalCellGet(@geometry, 11) != TemporalCellGet(@receipt, 8) || TemporalCellGet(@geometry, 12) != TemporalCellGet(@receipt, 9) || TemporalCellGet(@geometry, 13) != TemporalCellGet(@receipt, 15);
+            return 0;
+        end;
+        t_uint64 k = 0;
+        while @k < 4;
+            if TemporalCellGet(@geometry, 4 + @k) != TemporalCellGet(@receipt, 3 + @k);
+                return 0;
+            end;
+            ++k;
+        end;
+        return 1;
+    }
+
+    // Worst case for all call sequences, including recursive SCCs:
+    // every logical activation may be the largest admitted function.
+    // No physical shortage is possible under the existing depth quota
+    // if this many cells are available (including the arena directory).
+    func TemporalTypedMediumGeometryArenaCells(t_uint64 receipt,t_uint64 receiptExtent,t_uint64 geometry,t_uint64 geometryExtent,t_uint64 frameCapacity) -> t_uint64
+    {
+        if !TemporalTypedMediumGeometryBound(@receipt, @receiptExtent, @geometry, @geometryExtent) || @frameCapacity == 0 || @frameCapacity > 128;
+            return 0;
+        end;
+        t_uint64 maxCells = TemporalCellGet(@geometry, 9);
+        if @maxCells < 5 || @maxCells > 514;
+            return 0;
+        end;
+        return TemporalTypedFrameArenaCells(@frameCapacity, @frameCapacity * @maxCells);
+    }
+
     // Private prepared batch view: marker, consumed receipt, contexts,
     // frame base/stride, arena base/stride, loan base/stride,
     // operand base/stride. All four arrays have disjoint context slices.

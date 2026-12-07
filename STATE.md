@@ -1,7 +1,7 @@
 # Current engineering state
 
 Snapshot: 2026-12-07, parent revision
-[35a16aa](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/35a16aade4524034ed6776328d87d07d162535f7).
+[31a1b81](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/31a1b81d2f6607a9da7518a390abb6e0766d56a5).
 This file records checkpoints, not current live CI or a completion percentage.
 Re-read exact branch, PR and test evidence before continuing.
 
@@ -65,13 +65,22 @@ Re-read exact branch, PR and test evidence before continuing.
   and TRX conformance (190.858 s, 1,083,527,168 B peak, no OOM).
   This is not yet a switched execution path or a runtime memory benchmark.
 
+- Medium v20 geometry sidecar bound to full immutable admission, digest
+  and exact directories. Proof recomputation uses a private interner clone
+  and cannot extend the admitted type set. Conservative payload budget is
+  maximum per-function frame cells times the existing logical depth quota.
+  Nested and recursive source cases match managed proof; reject overlap,
+  insufficient scratch and mismatched digest. 11 focused tests passed.
+  Uncached standard worker job 631a114b470549b397daae0ecc1babdf passed
+  3,758 tests and TRX conformance (194.587 s, 1,124,134,912 B peak, no OOM).
+  This trusted sidecar is not guest authority or a new wire certificate.
+
 ## Next checkpoint
 
-Bind per-function geometry to the immutable fully admitted medium v20
-receipt, reusing exact interned type proof in private scratch. Derive a
-conservative payload budget equal to maximum certified frame cells times
-the existing logical depth quota, so any call sequence fits. Integrate
-arena access in dispatch, call/return, preparation, effects and
-checkpoint projection/reconstruction before enabling compact execution.
-Keep other profiles unchanged until independently verified. No virtual
-cell size or checkpoint wire format has changed.
+Integrate checked frame address resolution and sized scope operations in
+medium dispatch, calls/returns, preparation, effects and checkpoint
+projection/reconstruction before enabling compact execution. Preserve
+resident and legacy paths; verify fixed/compact differential ledgers,
+resources and recovery. No virtual cell size or checkpoint wire format
+has changed. The worker now also advertises an opt-in heavy 2,800 MiB
+profile; ordinary validation remains standard 2,200 MiB.
