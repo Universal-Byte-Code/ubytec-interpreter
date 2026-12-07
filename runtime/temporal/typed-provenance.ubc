@@ -47,7 +47,44 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         return @result;
     }
 
-    func TemporalTypedOriginComponent(t_uint64 value) -> t_uint64 => (@value & 0x0800_1000_2000_4000UL) != 0;
+    // Inline sets keep the original one-cell representation. Wide sets
+    // use a tagged private pointer to immutable sorted tokens terminated
+    // by zero; no such pointer is an operand, wire value or runtime handle.
+    func TemporalTypedOriginWide(t_uint64 value) -> t_uint64 => (@value & 0x8000_0000_0000_0000UL) != 0;
+
+    func TemporalTypedOriginToken(t_uint64 value) -> t_uint64
+    {
+        if TemporalTypedOriginWide(@value);
+            return TemporalCellGet(@value & 0x7FFF_FFFF_FFFF_FFFFUL, 0);
+        end;
+        return @value & 32767;
+    }
+
+    func TemporalTypedOriginNext(t_uint64 value) -> t_uint64
+    {
+        if TemporalTypedOriginWide(@value);
+            t_uint64 next = TemporalCellAddress(@value & 0x7FFF_FFFF_FFFF_FFFFUL, 1);
+            if TemporalCellGet(@next, 0) == 0;
+                return 0;
+            end;
+            return @next | 0x8000_0000_0000_0000UL;
+        end;
+        return @value >>> 15;
+    }
+
+    func TemporalTypedOriginComponent(t_uint64 value) -> t_uint64
+    {
+        if !TemporalTypedOriginWide(@value);
+            return (@value & 0x0800_1000_2000_4000UL) != 0;
+        end;
+        while @value != 0;
+            if (TemporalTypedOriginToken(@value) & 16384) != 0;
+                return 1;
+            end;
+            value = TemporalTypedOriginNext(@value);
+        end;
+        return 0;
+    }
 
     // Derive every direct parent alternative. A second selection is
     // not yet admitted by the fixed-array leaf profile.
@@ -81,13 +118,155 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         return TemporalTypedOriginUnion(@left, @right);
     }
 
+    // Arena: extent, occupied cells, comparison budget, then a reusable
+    // 64-cell merge buffer and variable-length immutable rows. Small
+    // programs need only the three header cells, not the merge buffer.
+    func TemporalTypedOriginArenaInit(t_uint64 arena,t_uint64 extent) -> t_uint64
+    {
+        if @arena == 0 || @extent < 3;
+            return 0;
+        end;
+        call TemporalCellSet(@arena, 0, @extent);
+        call TemporalCellSet(@arena, 1, 67);
+        call TemporalCellSet(@arena, 2, 1_000_000);
+        return 1;
+    }
+
+    // Intern exact contents so fixed-point equality is identity equality.
+    // Charge each comparison and reserve only the actual token count.
+    // A full workspace rejects instead of widening provenance.
+    func TemporalTypedOriginPublish(t_uint64 arena,t_uint64 count) -> t_uint64
+    {
+        local
+        {
+            t_uint64 extent 0 t_uint64 used 0 t_uint64 cursor 67
+            t_uint64 length 0 t_uint64 i 0 t_uint64 equal 0 t_uint64 budget 0
+            t_uint64 row 0 t_uint64 result 0
+        }
+        if @count < 5 || @count > 64 || @arena == 0;
+            return 0;
+        end;
+        extent = TemporalCellGet(@arena, 0);
+        used = TemporalCellGet(@arena, 1);
+        budget = TemporalCellGet(@arena, 2);
+        if @extent < 67 || @used < 67 || @used > @extent;
+            return 0;
+        end;
+        while @cursor < @used;
+            length = TemporalCellGet(@arena, @cursor);
+            if @length < 5 || @length > 64 || @used - @cursor < @length + 2 || @budget < @length + 1;
+                return 0;
+            end;
+            budget = @budget - @length - 1;
+            call TemporalCellSet(@arena, 2, @budget);
+            if @length == @count;
+                i = 0;
+                equal = 1;
+                while @i < @count && @equal != 0;
+                    equal = TemporalCellGet(@arena, @cursor + 1 + @i) == TemporalCellGet(@arena, 3 + @i);
+                    ++i;
+                end;
+                if @equal != 0;
+                    return TemporalCellAddress(@arena, @cursor + 1) | 0x8000_0000_0000_0000UL;
+                end;
+            end;
+            cursor = @cursor + @length + 2;
+        end;
+        if @extent - @used < @count + 2;
+            return 0;
+        end;
+        row = TemporalCellAddress(@arena, @used);
+        result = TemporalCellAddress(@row, 1);
+        if TemporalTypedOriginWide(@result);
+            return 0;
+        end;
+        call TemporalCellSet(@row, 0, @count);
+        i = 0;
+        while @i < @count;
+            call TemporalCellSet(@row, 1 + @i, TemporalCellGet(@arena, 3 + @i));
+            ++i;
+        end;
+        call TemporalCellSet(@row, @count + 1, 0);
+        call TemporalCellSet(@arena, 1, @used + @count + 2);
+        return @result | 0x8000_0000_0000_0000UL;
+    }
+
+    func TemporalTypedOriginJoinWide(t_uint64 arena,t_uint64 left,t_uint64 right) -> t_uint64
+    {
+        local
+        {
+            t_uint64 result 0 t_uint64 count 0 t_uint64 first 0
+            t_uint64 second 0 t_uint64 chosen 0 t_uint64 base 0
+        }
+        if @left == @right;
+            return @left;
+        end;
+        if @left <= 1 || @right <= 1;
+            return 0;
+        end;
+        if !TemporalTypedOriginWide(@left) && !TemporalTypedOriginWide(@right);
+            result = TemporalTypedOriginJoin(@left, @right);
+            if @result != 0;
+                return @result;
+            end;
+        end;
+        if @arena == 0 || TemporalCellGet(@arena, 0) < 67;
+            return 0;
+        end;
+        while @left != 0 || @right != 0;
+            if @count == 64;
+                return 0;
+            end;
+            first = TemporalTypedOriginToken(@left);
+            second = TemporalTypedOriginToken(@right);
+            if @left != 0 && (@right == 0 || @first < @second);
+                chosen = @first;
+                left = TemporalTypedOriginNext(@left);
+            else;
+                chosen = @second;
+                right = TemporalTypedOriginNext(@right);
+                if @left != 0 && @first == @second;
+                    left = TemporalTypedOriginNext(@left);
+                end;
+            end;
+            base = @chosen & 16383;
+            if @base < 2 || @base > 8194 || ((@chosen & 16384) != 0 && @base >= 8194);
+                return 0;
+            end;
+            call TemporalCellSet(@arena, 3 + @count, @chosen);
+            ++count;
+        end;
+        return TemporalTypedOriginPublish(@arena, @count);
+    }
+
+    func TemporalTypedOriginDeriveWide(t_uint64 arena,t_uint64 value) -> t_uint64
+    {
+        if !TemporalTypedOriginWide(@value);
+            return TemporalTypedOriginDerive(@value);
+        end;
+        if @arena == 0 || TemporalCellGet(@arena, 0) < 67 || TemporalTypedOriginComponent(@value);
+            return 0;
+        end;
+        t_uint64 count = 0;
+        while @value != 0;
+            t_uint64 origin = TemporalTypedOriginToken(@value);
+            if @count == 64 || (!TemporalTypedOriginLocal(@origin) && !TemporalTypedOriginLoan(@origin));
+                return 0;
+            end;
+            call TemporalCellSet(@arena, 3 + @count, @origin + 16384);
+            ++count;
+            value = TemporalTypedOriginNext(@value);
+        end;
+        return TemporalTypedOriginPublish(@arena, @count);
+    }
+
     func TemporalTypedOriginDirect(t_uint64 current,t_uint64 codeValue,t_uint64 bindings) -> t_uint64
     {
         if @codeValue == 0;
             return 0;
         end;
         while @codeValue != 0;
-            t_uint64 origin = @codeValue & 16383;
+            t_uint64 origin = TemporalTypedOriginToken(@codeValue) & 16383;
             if TemporalTypedOriginLocal(@origin);
                 t_uint64 bindingIndex = @origin - 2;
                 if @bindingIndex >= @bindings || TemporalCellGet(@current, 65 + @bindingIndex) == 0;
@@ -98,7 +277,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                     return 0;
                 end;
             end;
-            codeValue = @codeValue >>> 15;
+            codeValue = TemporalTypedOriginNext(@codeValue);
         end;
         return 1;
     }
@@ -110,7 +289,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         if @count == 0 || @count > 4096 || @bindings > 4096;
             return 0;
         end;
-        t_uint64 needed = (@count + 2) * (65 + @bindings) + @count * 2 + 1;
+        t_uint64 needed = (@count + 2) * (65 + @bindings) + @count * 2 + 4;
         if @needed > 1_000_000;
             return 0;
         end;
@@ -140,14 +319,14 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
     func TemporalTypedOriginSurvives(t_uint64 bytes,t_uint64 lexical,t_uint64 owners,t_uint64 fromPc,t_uint64 toPc,t_uint64 codeValue,t_uint64 bindings) -> t_uint64
     {
         while @codeValue != 0;
-            t_uint64 origin = @codeValue & 16383;
+            t_uint64 origin = TemporalTypedOriginToken(@codeValue) & 16383;
             if TemporalTypedOriginLocal(@origin);
                 t_uint64 bindingIndex = @origin - 2;
                 if @bindingIndex >= @bindings || TemporalTypedOriginRetired(@bytes, @lexical, @fromPc, @toPc, TemporalReadU32(@bytes, @owners + @bindingIndex * 4));
                     return 0;
                 end;
             end;
-            codeValue = @codeValue >>> 15;
+            codeValue = TemporalTypedOriginNext(@codeValue);
         end;
         return 1;
     }
@@ -210,7 +389,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                     previous = TemporalCellGet(@row, @i);
                     incoming = TemporalCellGet(@current, @i);
                     if @previous != @incoming;
-                        merged = TemporalTypedOriginJoin(@previous, @incoming);
+                        merged = TemporalTypedOriginJoinWide(TemporalCellAddress(@queue, @count * 2 + 1), @previous, @incoming);
                         if @merged == 0;
                             return 0;
                         end;
@@ -257,7 +436,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
             return 0;
         end;
         while @codeValue != 0;
-            t_uint64 origin = @codeValue & 16383;
+            t_uint64 origin = TemporalTypedOriginToken(@codeValue) & 16383;
             if TemporalTypedOriginLocal(@origin);
                 t_uint64 typeRow = TemporalTypedTypeRow(@types, TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + (@origin - 2) * 4));
                 t_uint64 flags = TemporalReadU32(@bytes, TemporalCellGet(@typeRow, 0) + TemporalCellGet(@typeRow, 1) - 4);
@@ -265,7 +444,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                     return 0;
                 end;
             end;
-            codeValue = @codeValue >>> 15;
+            codeValue = TemporalTypedOriginNext(@codeValue);
         end;
         return 1;
     }
@@ -338,14 +517,14 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
             return 0;
         end;
         while @codeValue != 0;
-            t_uint64 origin = @codeValue & 16383;
+            t_uint64 origin = TemporalTypedOriginToken(@codeValue) & 16383;
             if TemporalTypedOriginLoan(@origin);
                 if @origin - 4098 >= TemporalCellGet(@row, 0);
                     return 0;
                 end;
                 call TemporalTypedEffectAdd(@effects, @fn, @origin - 4098, @mask);
             end;
-            codeValue = @codeValue >>> 15;
+            codeValue = TemporalTypedOriginNext(@codeValue);
         end;
         return 1;
     }
@@ -384,7 +563,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         local
         {
             t_uint64 row 0 t_uint64 count 0 t_uint64 bindings 0 t_uint64 stride 0 t_uint64 needed 0
-            t_uint64 current 0 t_uint64 outgoing 0 t_uint64 queue 0 t_uint64 lexical 0 t_uint64 owners 0
+            t_uint64 current 0 t_uint64 outgoing 0 t_uint64 queue 0 t_uint64 lexical 0 t_uint64 owners 0 t_uint64 originArena 0
             t_uint64 i 0 t_uint64 pc 0 t_uint64 head 0 t_uint64 tail 0 t_uint64 nextTail 0
             t_uint64 height 0 t_uint64 offset 0 t_uint64 op 0 t_uint64 codeValue 0 t_uint64 targetOrigin 0
             t_uint64 bindingIndex 0 t_uint64 key 0 t_uint64 arity 0 t_uint64 calleeRow 0 t_uint64 target 0
@@ -410,6 +589,10 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         current = TemporalTypedOriginRow(@work, @stride, @count);
         outgoing = TemporalTypedOriginRow(@work, @stride, @count + 1);
         queue = TemporalTypedOriginRow(@work, @stride, @count + 2);
+        originArena = TemporalCellAddress(@queue, @count * 2 + 1);
+        if !TemporalTypedOriginArenaInit(@originArena, @extent - @needed + 3);
+            return 0;
+        end;
         while @i < @count;
             call TemporalCellSet(TemporalTypedOriginRow(@work, @stride, @i), 0, 0);
             call TemporalCellSet(@queue, @count + @i, 0);
@@ -485,18 +668,18 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                     remaining = TemporalCellGet(@current, @height - 1);
                     while @remaining != 0;
                         mask = 4;
-                        if (@remaining & 16384) != 0;
+                        if (TemporalTypedOriginToken(@remaining) & 16384) != 0;
                             if @pool != 0;
                                 return 0;
                             end;
                             mask = 8;
                         end;
-                        origin = @remaining & 16383;
+                        origin = TemporalTypedOriginToken(@remaining) & 16383;
                         if !TemporalTypedOriginLoan(@origin) || @origin - 4098 >= TemporalCellGet(@row, 0);
                             return 0;
                         end;
                         call TemporalTypedEffectAdd(@effects, @fn, @origin - 4098, @mask);
-                        remaining = @remaining >>> 15;
+                        remaining = TemporalTypedOriginNext(@remaining);
                     end;
                 end;
                 continue;
@@ -536,7 +719,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                 if TemporalTypedOriginComponent(@codeValue) || !TemporalTypedOriginDirect(@current, @codeValue, @bindings);
                     return 0;
                 end;
-                candidate = TemporalTypedOriginDerive(@codeValue);
+                candidate = TemporalTypedOriginDeriveWide(@originArena, @codeValue);
                 if @candidate == 0;
                     return 0;
                 end;
@@ -562,8 +745,8 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                     remaining = @codeValue;
                     merged = 0;
                     while @remaining != 0;
-                        origin = @remaining & 16383;
-                        if (@remaining & 16384) != 0;
+                        origin = TemporalTypedOriginToken(@remaining) & 16383;
+                        if (TemporalTypedOriginToken(@remaining) & 16384) != 0;
                             candidate = 1;
                         else;
                             if TemporalTypedOriginLocal(@origin);
@@ -579,12 +762,12 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                         if @merged == 0;
                             merged = @candidate;
                         else;
-                            merged = TemporalTypedOriginJoin(@merged, @candidate);
+                            merged = TemporalTypedOriginJoinWide(@originArena, @merged, @candidate);
                         end;
                         if @merged == 0;
                             return 0;
                         end;
-                        remaining = @remaining >>> 15;
+                        remaining = TemporalTypedOriginNext(@remaining);
                     end;
                     call TemporalCellSet(@current, @height - 1, @merged);
                 end;
@@ -613,22 +796,22 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                         end;
                         remaining = @targetOrigin;
                         while @remaining != 0;
-                            origin = @remaining & 16383;
-                            if (@remaining & 16384) != 0 || TemporalTypedOriginLoan(@origin);
+                            origin = TemporalTypedOriginToken(@remaining) & 16383;
+                            if (TemporalTypedOriginToken(@remaining) & 16384) != 0 || TemporalTypedOriginLoan(@origin);
                                 if @codeValue != 1;
                                     return 0;
                                 end;
                             else;
                                 candidate = @codeValue;
                                 if @targetOrigin >= 32768;
-                                    candidate = TemporalTypedOriginJoin(TemporalCellGet(@current, 65 + @origin - 2), @codeValue);
+                                    candidate = TemporalTypedOriginJoinWide(@originArena, TemporalCellGet(@current, 65 + @origin - 2), @codeValue);
                                     if @candidate == 0;
                                         return 0;
                                     end;
                                 end;
                                 call TemporalCellSet(@current, 65 + @origin - 2, @candidate);
                             end;
-                            remaining = @remaining >>> 15;
+                            remaining = TemporalTypedOriginNext(@remaining);
                         end;
                     end;
                     height = @height - 2;
@@ -743,14 +926,14 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                         if @pool != 0 || !TemporalTypedOriginDirect(@current, @codeValue, @bindings);
                             return 0;
                         end;
-                        candidate = TemporalTypedOriginDerive(@codeValue);
+                        candidate = TemporalTypedOriginDeriveWide(@originArena, @codeValue);
                         if @candidate == 0;
                             return 0;
                         end;
                         if @forwarded == 0;
                             forwarded = @candidate;
                         else;
-                            forwarded = TemporalTypedOriginJoin(@forwarded, @candidate);
+                            forwarded = TemporalTypedOriginJoinWide(@originArena, @forwarded, @candidate);
                             if @forwarded == 0;
                                 return 0;
                             end;
@@ -760,7 +943,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                         if @forwarded == 0;
                             forwarded = @codeValue;
                         else;
-                            forwarded = TemporalTypedOriginJoin(@forwarded, @codeValue);
+                            forwarded = TemporalTypedOriginJoinWide(@originArena, @forwarded, @codeValue);
                             if @forwarded == 0;
                                 return 0;
                             end;

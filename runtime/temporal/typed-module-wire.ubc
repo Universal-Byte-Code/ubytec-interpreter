@@ -1212,14 +1212,14 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
     // expanded. Depth/extent/leaves bound recursion and all arithmetic.
     func TemporalTypedAggregateMeasure(t_uint64 bytes,t_uint64 size,t_uint64 cursor,t_uint64 depth) -> t_uint64
     {
-        if @bytes == 0 || @size > 4194304 || @depth > 32 || @cursor > @size || @size - @cursor < 8;
-            return 0;
-        end;
         local
         {
             t_uint64 tag 0 t_uint64 count 0 t_uint64 next 0 t_uint64 child 0
             t_uint64 leaves 0 t_uint64 compounds 0 t_uint64 i 0
         }
+        if @bytes == 0 || @size > 4194304 || @depth > 32 || @cursor > @size || @size - @cursor < 8;
+            return 0;
+        end;
         tag = TemporalReadU32(@bytes, @cursor);
         if @tag == 0;
             count = TemporalReadU32(@bytes, @cursor + 4);
@@ -1286,9 +1286,6 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
     // with identical cell intervals. Output is untouched on rejection.
     func TemporalTypedTrustedAggregateSubtree(t_uint64 bytes,t_uint64 size,t_uint64 trusted,t_uint64 trustedSize,t_uint64 ordinal,t_uint64 output,t_uint64 extent) -> t_uint64
     {
-        if @bytes == 0 || @trusted == 0 || @output == 0 || @extent < 6 || @size == 0 || @size > 4194304 || @size != @trustedSize;
-            return 0;
-        end;
         local
         {
             t_uint64 i 0 t_uint64 cursor 0 t_uint64 remaining 0 t_uint64 leafOffset 0
@@ -1296,6 +1293,9 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
             t_uint64 count 0 t_uint64 childCompounds 0 t_uint64 childLeaves 0
             t_uint64 index 0 t_uint64 found 0 t_uint64 depth 0
         }
+        if @bytes == 0 || @trusted == 0 || @output == 0 || @extent < 6 || @size == 0 || @size > 4194304 || @size != @trustedSize;
+            return 0;
+        end;
         while @i < @size;
             if TemporalAuthorityReadByte(@bytes, @i) != TemporalAuthorityReadByte(@trusted, @i);
                 return 0;

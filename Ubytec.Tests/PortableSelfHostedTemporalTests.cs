@@ -1842,6 +1842,55 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeWideOriginSetsReachManagedLimitAndRemainCanonical()
+    {
+        var runtime = NativeRuntime.Value;
+        ulong Invoke(string name, params ulong[] args) =>
+            runtime.Image.Invoke(runtime.AuthorityEntries[name], args.AsSpan());
+        const int extent = 8192;
+        nint arena = Marshal.AllocHGlobal((extent + 1) * 8);
+        try
+        {
+            ulong address = unchecked((ulong)(nuint)arena);
+            Marshal.WriteInt64(arena, extent * 8, 1234567);
+            Assert.Equal(1UL, Invoke("TemporalTypedOriginArenaInit", address, extent));
+            ulong Union(ulong a, ulong b) => Invoke("TemporalTypedOriginJoinWide", address, a, b);
+            ulong set = 4098;
+            for (ulong i = 1; i < 64; i++)
+            {
+                set = Union(set, 4098 + i);
+                Assert.NotEqual(0UL, set);
+            }
+            ulong forward = set;
+            Assert.Equal(0UL, Union(set, 4162));
+            Assert.Equal(set, Union(set, 4129));
+            Assert.Equal(set, Union(4129, set));
+            ulong cursor = set;
+            for (ulong i = 0; i < 64; i++)
+            {
+                Assert.Equal(4098 + i, Invoke("TemporalTypedOriginToken", cursor));
+                cursor = Invoke("TemporalTypedOriginNext", cursor);
+            }
+            Assert.Equal(0UL, cursor);
+            // Derive an entire wide set; a mixed join retains per-token
+            // derivation and reuses the canonical record on repetition.
+            ulong derived = Invoke("TemporalTypedOriginDeriveWide", address, set);
+            Assert.NotEqual(0UL, derived);
+            Assert.Equal(1UL, Invoke("TemporalTypedOriginComponent", derived));
+            Assert.Equal(0UL, Invoke("TemporalTypedOriginDeriveWide", address, derived));
+            Assert.Equal(0UL, Union(set, derived));
+            Assert.Equal(forward, Union(forward, 4098));
+            ulong mixed = 4098;
+            for (ulong i = 1; i < 8; i++) mixed = Union(mixed, 4098 + i + 16384);
+            Assert.NotEqual(0UL, mixed);
+            Assert.Equal(1UL, Invoke("TemporalTypedOriginComponent", mixed));
+            Assert.Equal(mixed, Union(4098 + 16384 + 7, mixed));
+            Assert.Equal(1234567L, Marshal.ReadInt64(arena, extent * 8));
+        }
+        finally { Marshal.FreeHGlobal(arena); }
+    }
+
+    [Fact]
     public void NativeOriginSetsUnionCanonicalAndRetireEveryPossibleLocal()
     {
         var runtime = NativeRuntime.Value;
