@@ -559,4 +559,100 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@selected, 1, @rootFunction);
         return 1;
     }
+
+    // Shared type DAG with independent wire maps. Header: published,
+    // module count, pool address; one (offset, count) row per module,
+    // followed by the concatenated local wire-index projections.
+    // Requires immutable, privately proven modules and disjoint storage.
+    func TemporalTypedResidentTypeCells(t_uint64 modules,t_uint64 count,t_uint64 bindings) -> t_uint64
+    {
+        if @modules == 0 || @bindings == 0 || TemporalCellGet(@bindings, 0) != 2 || @count == 0 || @count > 256;
+            return 0;
+        end;
+        t_uint64 cells = 3 + @count * 2;
+        t_uint64 m = 0;
+        while @m < @count;
+            t_uint64 types = TemporalCellGet(TemporalTypedModuleLinkRow(@modules, @m), 4);
+            t_uint64 amount = TemporalCellGet(@types, 3);
+            if @amount == 0 || @amount > 8192;
+                return 0;
+            end;
+            cells = @cells + @amount;
+            ++m;
+        end;
+        return @cells;
+    }
+
+    func TemporalTypedResidentTypeMap(t_uint64 modules,t_uint64 count,t_uint64 bindings,t_uint64 pool,t_uint64 poolExtent,t_uint64 capacity,t_uint64 mapping,t_uint64 mappingExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 needed 0 t_uint64 m 0 t_uint64 i 0 t_uint64 start 0
+            t_uint64 moduleRow 0 t_uint64 types 0 t_uint64 bytes 0 t_uint64 length 0
+            t_uint64 amount 0 t_uint64 row 0 t_uint64 offset 0 t_uint64 size 0
+            t_uint64 identity 0
+        }
+        if @mapping == 0 || @mappingExtent == 0 || @pool == 0 || @poolExtent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@mapping, 0, 0);
+        call TemporalCellSet(@pool, 0, 0);
+        needed = TemporalTypedResidentTypeCells(@modules, @count, @bindings);
+        if @needed == 0 || @needed > @mappingExtent || @scratch == 0 || @scratchExtent < 128;
+            return 0;
+        end;
+        if !TemporalTypedInternEmpty(@pool, @poolExtent, @capacity, 0);
+            return 0;
+        end;
+        start = 3 + @count * 2;
+        while @m < @count;
+            moduleRow = TemporalTypedModuleLinkRow(@modules, @m);
+            types = TemporalCellGet(@moduleRow, 4);
+            bytes = TemporalCellGet(@moduleRow, 2);
+            length = TemporalCellGet(@moduleRow, 3);
+            amount = TemporalCellGet(@types, 3);
+            call TemporalCellSet(@mapping, 3 + @m * 2, @start);
+            call TemporalCellSet(@mapping, 4 + @m * 2, @amount);
+            i = 0;
+            while @i < @amount;
+                row = TemporalTypedTypeRow(@types, @i);
+                offset = TemporalCellGet(@row, 0);
+                size = TemporalCellGet(@row, 1);
+                if @offset > @length || @size > @length - @offset;
+                    call TemporalCellSet(@pool, 0, 0);
+                    return 0;
+                end;
+                identity = TemporalTypedInternDescriptor(@pool, @bytes + @offset, @size, @scratch, @scratchExtent);
+                if @identity == 0;
+                    call TemporalCellSet(@pool, 0, 0);
+                    return 0;
+                end;
+                call TemporalCellSet(@mapping, @start + @i, @identity);
+                ++i;
+            end;
+            start = @start + @amount;
+            ++m;
+        end;
+        call TemporalCellSet(@mapping, 1, @count);
+        call TemporalCellSet(@mapping, 2, @pool);
+        call TemporalCellSet(@mapping, 0, 1);
+        return 1;
+    }
+
+    // A wire index alone has no meaning outside its residence. Both
+    // arguments select the shared exact type key used by operands/loans.
+    func TemporalTypedResidentWire(t_uint64 mapping,t_uint64 moduleIndex,t_uint64 wireIndex) -> t_uint64
+    {
+        if @mapping == 0 || TemporalCellGet(@mapping, 0) != 1 || @moduleIndex >= TemporalCellGet(@mapping, 1);
+            return 0;
+        end;
+        if @wireIndex >= TemporalCellGet(@mapping, 4 + @moduleIndex * 2);
+            return 0;
+        end;
+        t_uint64 identity = TemporalCellGet(@mapping, TemporalCellGet(@mapping, 3 + @moduleIndex * 2) + @wireIndex);
+        if !TemporalTypedInternValid(TemporalCellGet(@mapping, 2), @identity);
+            return 0;
+        end;
+        return @identity;
+    }
 }

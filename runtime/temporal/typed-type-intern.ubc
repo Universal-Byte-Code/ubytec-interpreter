@@ -170,6 +170,30 @@ module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
         return @identity;
     }
 
+    // Shared initialization also supports a zero-wire DAG. Resident
+    // modules then keep their independent wire-index projections outside
+    // this pool; exact node IDs are shared across the linked image set.
+    func TemporalTypedInternEmpty(t_uint64 pool,t_uint64 extent,t_uint64 capacity,t_uint64 wireCount) -> t_uint64
+    {
+        if @pool == 0 || @extent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@pool, 0, 0);
+        t_uint64 needed = TemporalTypedInternCells(@capacity, @wireCount);
+        if @needed == 0 || @needed > @extent;
+            return 0;
+        end;
+        t_uint64 i = 0;
+        while @i < @needed;
+            call TemporalCellSet(@pool, @i, 0);
+            ++i;
+        end;
+        call TemporalCellSet(@pool, 1, @capacity);
+        call TemporalCellSet(@pool, 3, @wireCount);
+        call TemporalCellSet(@pool, 0, 1);
+        return 1;
+    }
+
     // Import every wire entry and its recursive suffixes. A failed
     // import invalidates the entire pool; no partially admitted map.
     // Input directory must be the private result of domain preflight.
@@ -192,14 +216,9 @@ module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
         if @count == 0 || @needed == 0 || @needed > @extent || TemporalCellGet(@types, 0) != 20;
             return 0;
         end;
-        while @i < @needed;
-            call TemporalCellSet(@pool, @i, 0);
-            ++i;
+        if !TemporalTypedInternEmpty(@pool, @extent, @capacity, @count);
+            return 0;
         end;
-        call TemporalCellSet(@pool, 1, @capacity);
-        call TemporalCellSet(@pool, 3, @count);
-        call TemporalCellSet(@pool, 0, 1);
-        i = 0;
         while @i < @count;
             row = TemporalTypedTypeRow(@types, @i);
             offset = TemporalCellGet(@row, 0);

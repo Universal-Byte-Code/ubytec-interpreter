@@ -232,6 +232,51 @@ public sealed partial class PortableSelfHostedTemporalTests
             Set(images, 12, original);
             Assert.Equal(1UL, Prove(names[0]));
             Assert.Equal(original, Get(images, 12));
+            // Shared exact type identities across independently sorted
+            // wire tables (provider contains an extra UInt64 scalar).
+            nint pool = Cells(5 + 64 * 9 + 1), mapping = Cells(65), layers = Cells(128);
+            Set(pool, 5 + 64 * 9, 1234567);
+            Set(mapping, 64, 1234567);
+            int mapEntry = runtime.AuthorityEntries["TemporalTypedResidentTypeMap"];
+            int wireEntry = runtime.AuthorityEntries["TemporalTypedResidentWire"];
+            ulong BuildMap(ulong capacity = 64, ulong mapExtent = 64)
+            {
+                ulong[] args = [Address(projected), 2, Address(bindings), Address(pool), 5 + 64 * 9,
+                    capacity, Address(mapping), mapExtent, Address(layers), 128];
+                return runtime.Image.Invoke(mapEntry, args.AsSpan());
+            }
+            ulong Key(ulong m, ulong index)
+            {
+                ulong[] args = [Address(mapping), m, index];
+                return runtime.Image.Invoke(wireEntry, args.AsSpan());
+            }
+            Assert.Equal(0UL, BuildMap(mapExtent: 7));
+            Assert.Equal(0UL, Key(0, 0));
+            Assert.Equal(0UL, BuildMap(capacity: 1));
+            Assert.Equal(0UL, Get(pool, 0));
+            Assert.Equal(0UL, Key(0, 0));
+            Assert.Equal(1UL, BuildMap());
+            nint consumerTypes = unchecked((nint)(nuint)Get(projected, 4));
+            nint providerTypes = unchecked((nint)(nuint)Get(projected, 14));
+            int FindType(nint types, PrimitiveType primitive, int depth)
+            {
+                for (int i = 0; i < (int)Get(types, 3); i++)
+                    if (Get(types, 5 + i * 4 + 2) == (ulong)primitive &&
+                        Get(types, 5 + i * 4 + 3) == (ulong)depth)
+                        return i;
+                throw new InvalidOperationException("Type not present in the fixture.");
+            }
+            int left = FindType(consumerTypes, PrimitiveType.Int64, 1);
+            int right = FindType(providerTypes, PrimitiveType.Int64, 1);
+            ulong designationKey = Key(0, (ulong)left);
+            Assert.NotEqual(0UL, designationKey);
+            Assert.Equal(designationKey, Key(1, (ulong)right));
+            Assert.NotEqual(designationKey, Key(0, (ulong)FindType(consumerTypes, PrimitiveType.Int64, 0)));
+            Assert.NotEqual(designationKey, Key(1, (ulong)FindType(providerTypes, PrimitiveType.UInt64, 0)));
+            Assert.Equal(0UL, Key(2, 0));
+            Assert.Equal(0UL, Key(0, Get(consumerTypes, 3)));
+            Assert.Equal(1234567UL, Get(pool, 5 + 64 * 9));
+            Assert.Equal(1234567UL, Get(mapping, 64));
             Assert.Equal(1234567UL, Get(projected, 20));
             Assert.Equal(1234567UL, Get(bindings, 6));
             Assert.Equal(1234567UL, Get(selected, 2));
