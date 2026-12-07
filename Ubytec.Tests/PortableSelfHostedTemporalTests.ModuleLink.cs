@@ -747,6 +747,114 @@ public sealed partial class PortableSelfHostedTemporalTests
         finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NativeResidentComponentInstructionsPreserveParentAndPath(bool useDynamic)
+    {
+        var scalar = new PortableEntityTypeEntry(PrimitiveType.Int32, TypeModifiers.None, 0);
+        var contract = PortableAggregateContract.Bind(
+            StaticStorageLayout.ArrayOf(StaticStorageLayout.Scalar(new(PrimitiveType.Int32), 8), 2),
+            new NominalTypeCatalog([]), new Dictionary<Guid, NominalTypeUse>());
+        var arrayType = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(contract.Fingerprint));
+        PortableTypedInstruction Push(ulong value) => new(Op.Push, LiteralType: scalar, LiteralBits: value);
+        PortableTypedInstruction Pack() => new(Op.Pack, LiteralType: arrayType, AggregateContract: contract);
+        PortableTypedInstruction Project(int index) => new(Op.Project, index, LiteralType: arrayType, AggregateContract: contract);
+        var designation = arrayType.Designate();
+        var voidType = new PortableEntityTypeEntry(PrimitiveType.Void, TypeModifiers.None, 0);
+        PortableTypedInstruction Select(int index) => new(Op.SelectElement, index, LiteralType: arrayType, AggregateContract: contract);
+        PortableTypedInstruction Dynamic() => new(Op.SelectElementDynamic, LiteralType: arrayType, AggregateContract: contract);
+        PortableTypedInstruction[] selection = useDynamic ? [Push(1), Dynamic()] : [Select(1)];
+        var consumer = new PortableTypedBinaryPlan(0,
+            [new([arrayType], 0, scalar,
+                [Push(17), Push(42), Pack(), new(Op.Initialize, 0), new(Op.Designate, 0),
+                 new(Op.Call, 1), new(Op.Designate, 0), Select(1), new(Op.Evaluate), new(Op.Return)]),
+             new([designation], 1, voidType, [new(Op.Trap)])],
+            [new(1, "provider", "change", new([PortableLoanAccess.Read | PortableLoanAccess.Write], []))], []);
+        var provider = new PortableTypedBinaryPlan(PortableTypedBinary.NoEntry,
+            [new([designation, scalar], 1, voidType,
+                [new(Op.Designate, 0), new(Op.Evaluate), Select(1), new(Op.Evaluate), new(Op.Initialize, 1),
+                 new(Op.Designate, 0), new(Op.Evaluate), .. selection, Push(73), new(Op.Store),
+                 new(Op.Return)])], [], [new("change", 0)]);
+        byte[] Image(PortableTypedBinaryPlan plan)
+        {
+            byte[] ast = PortableBinaryCodec.Encode(new(0, 0,
+                [new((ushort)PortableModuleSectionKind.SemanticAst, PortableModuleSectionFlags.Critical, "{}"u8.ToArray())], null));
+            return PortableTypedBinary.EncodeModule(ast, plan);
+        }
+        var runtime = NativeRuntime.Value;
+        var allocations = new List<nint>();
+        nint Cells(int count)
+        {
+            nint p = Marshal.AllocHGlobal(checked(count * 8));
+            allocations.Add(p);
+            return p;
+        }
+        ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+        void Set(nint p, int i, ulong value) => Marshal.WriteInt64(p, i * 8, unchecked((long)value));
+        ulong Get(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+        nint Copy(byte[] bytes)
+        {
+            nint p = Cells((bytes.Length + 7) / 8);
+            Marshal.Copy(bytes, 0, p, bytes.Length);
+            return p;
+        }
+        ulong Invoke(string name, params ulong[] args) =>
+            runtime.Image.Invoke(runtime.AuthorityEntries[name], args.AsSpan());
+        try
+        {
+            var supplied = new PortableLinkInput[] { new("consumer", Image(consumer)), new("provider", Image(provider)) };
+            var reference = PortableTypedReference.RunModules(supplied, "consumer");
+            Assert.Equal(73L, reference.Value!.Value.Bits);
+            nint images = Cells(20), modules = Cells(20), bindings = Cells(6), proofs = Cells(8),
+                selected = Cells(2), view = Cells(3), flow = Cells(8192), work = Cells(8192);
+            for (int i = 0; i < supplied.Length; i++)
+            {
+                byte[] name = Encoding.UTF8.GetBytes(supplied[i].Module);
+                byte[] image = supplied[i].Image;
+                ulong[] row = [Addr(Copy(name)), (ulong)name.Length, Addr(Copy(image)), (ulong)image.Length,
+                    Addr(Cells(128)), 128, Addr(Cells(64)), 64, Addr(Cells(64)), 64];
+                for (int j = 0; j < row.Length; j++) Set(images, i * 10 + j, row[j]);
+                ulong[] proofRow = [Addr(Cells(128)), 128, Addr(Cells(128)), 128];
+                for (int j = 0; j < proofRow.Length; j++) Set(proofs, i * 4 + j, proofRow[j]);
+            }
+            byte[] registry = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+            Assert.Equal(1UL, Invoke("TemporalTypedProveConventionalImages", Addr(images), 20, 2,
+                Addr(modules), 20, Addr(Copy("consumer"u8.ToArray())), 8, Addr(selected), 2,
+                Addr(bindings), 6, Addr(Copy(registry)), (ulong)registry.Length, Addr(proofs), 8,
+                Addr(flow), 8192, Addr(work), 8192, Addr(view), 3));
+            nint pool = Cells(5 + 64 * 9), mapping = Cells(64), layers = Cells(128);
+            Assert.Equal(1UL, Invoke("TemporalTypedResidentTypeMap", Addr(modules), 2, Addr(bindings),
+                Addr(pool), 5 + 64 * 9, 64, Addr(mapping), 64, Addr(layers), 128));
+            const ulong fc = 8, ic = 32, lc = 32;
+            ulong fs = Invoke("TemporalTypedActivationCells", fc), ars = Invoke("TemporalTypedIndividualCells", ic),
+                ls = Invoke("TemporalTypedLoanCells", lc), os = Invoke("TemporalTypedOperandCells", fc);
+            nint run = Cells(16), frames = Cells((int)fs), arena = Cells((int)ars),
+                ledger = Cells((int)ls), operands = Cells((int)os), sidecar = Cells(19),
+                output = Cells(2), values = Cells(39), componentTable = Cells(3 + 8 * 3 + 1);
+            Set(sidecar, 18, 1234567);
+            Set(values, 38, 1234567);
+            Set(componentTable, 27, 1234567);
+            Assert.Equal(1UL, Invoke("TemporalTypedPrepareResidentComponentRun", Addr(modules), Addr(proofs),
+                Addr(bindings), Addr(mapping), Addr(selected), Addr(run), 16, 1, fc, ic, lc,
+                Addr(frames), fs, Addr(arena), ars, Addr(ledger), ls, Addr(operands), os, Addr(sidecar), 18,
+                Addr(values), 38, 8, 16, Addr(componentTable), 27, 8));
+            for (int fuel = 0; fuel < 96 && Get(frames, 3) != 0; fuel++)
+            {
+                ulong status = Invoke("TemporalTypedInternedDispatch", Addr(run), 1, Addr(output), 2);
+                Assert.Contains(status, new ulong[] { 1, 3, 4 });
+            }
+            Assert.Equal(0UL, Get(frames, 3));
+            Assert.Equal(73UL, Get(output, 1));
+            Assert.Equal(1UL, Get(componentTable, 2));
+            Assert.Equal(2UL, Get(values, 3));
+            Assert.Equal(1234567UL, Get(sidecar, 18));
+            Assert.Equal(1234567UL, Get(values, 38));
+            Assert.Equal(1234567UL, Get(componentTable, 27));
+        }
+        finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }
+    }
+
     [Fact]
     public void NativeResidentSessionOwnsSnapshotsAndNeverReusesOrdinals()
     {
