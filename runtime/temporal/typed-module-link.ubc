@@ -796,4 +796,152 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@run, 0, 2);
         return @contexts;
     }
+
+    // Persistent session catalogue. All backing storage is private and
+    // owned for the lifetime of the session. Header: live marker,
+    // host-issued session identity, capacity, last residence ordinal,
+    // total image bytes, revision, live count, storage base, image slot bytes.
+    // Rows: residence ordinal (zero vacant), name bytes, image bytes.
+    // Each fixed storage slot owns 4096 name bytes followed by image bytes.
+    // A row index is never an identity. The host must not reuse a session ID.
+    func TemporalTypedResidentSessionCells(t_uint64 capacity) -> t_uint64
+    {
+        if @capacity == 0 || @capacity > 256;
+            return 0;
+        end;
+        return 9 + @capacity * 3;
+    }
+
+    func TemporalTypedResidentSessionRow(t_uint64 session,t_uint64 index) -> t_uint64 => TemporalCellAddress(@session, 9 + @index * 3);
+
+    func TemporalTypedResidentSessionSlot(t_uint64 session,t_uint64 index) -> t_uint64 => TemporalCellGet(@session, 7) + @index * (4096 + TemporalCellGet(@session, 8));
+
+    func TemporalTypedResidentSessionInit(t_uint64 session,t_uint64 extent,t_uint64 sessionId,t_uint64 capacity,t_uint64 storage,t_uint64 storageBytes,t_uint64 slotBytes) -> t_uint64
+    {
+        if @session == 0 || @extent == 0;
+            return 0;
+        end;
+        t_uint64 needed = TemporalTypedResidentSessionCells(@capacity);
+        if @needed == 0 || @needed > @extent || @sessionId == 0 || @storage == 0 || @slotBytes < 16 || @slotBytes > 67_108_864 || @capacity > @storageBytes / (4096 + @slotBytes);
+            return 0;
+        end;
+        t_uint64 i = 0;
+        while @i < @needed;
+            call TemporalCellSet(@session, @i, 0);
+            ++i;
+        end;
+        call TemporalCellSet(@session, 1, @sessionId);
+        call TemporalCellSet(@session, 2, @capacity);
+        call TemporalCellSet(@session, 7, @storage);
+        call TemporalCellSet(@session, 8, @slotBytes);
+        call TemporalCellSet(@session, 0, 1);
+        return 1;
+    }
+
+    // One-based physical slot for a live symbolic name, zero if absent.
+    // The slot is private and must not escape as a residence handle.
+    func TemporalTypedResidentSessionFind(t_uint64 session,t_uint64 name,t_uint64 nameSize) -> t_uint64
+    {
+        if @session == 0 || TemporalCellGet(@session, 0) != 1 || !TemporalTypedModuleValidName(@name, @nameSize);
+            return 0;
+        end;
+        t_uint64 i = 0;
+        while @i < TemporalCellGet(@session, 2);
+            t_uint64 row = TemporalTypedResidentSessionRow(@session, @i);
+            if TemporalCellGet(@row, 0) != 0 && TemporalTypedModuleCompare(TemporalTypedResidentSessionSlot(@session, @i), TemporalCellGet(@row, 1), @name, @nameSize) == 0;
+                return @i + 1;
+            end;
+            ++i;
+        end;
+        return 0;
+    }
+
+    func TemporalTypedResidentCopyBytes(t_uint64 destination,t_uint64 source,t_uint64 size) -> t_void
+    {
+        t_uint64 i = 0;
+        while @i < @size;
+            push @destination + @i;
+            call TemporalAuthorityReadByte(@source, @i);
+            store t_byte;
+            ++i;
+        end;
+        return;
+    }
+
+    // Structural admission of an owned snapshot. An unresolved import
+    // may be loaded: actual cross-module proof is required at link time.
+    // A failed load changes no live row, ordinal, revision or byte count.
+    // Scratch and input buffers must be disjoint from all session storage.
+    func TemporalTypedResidentSessionLoad(t_uint64 session,t_uint64 name,t_uint64 nameSize,t_uint64 image,t_uint64 imageSize,t_uint64 view,t_uint64 viewExtent,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 contracts,t_uint64 contractExtent,t_uint64 registry,t_uint64 registrySize) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 slot 0 t_uint64 ordinal 0
+            t_uint64 revision 0 t_uint64 snapshot 0
+        }
+        if @session == 0 || TemporalCellGet(@session, 0) != 1 || !TemporalTypedModuleValidName(@name, @nameSize) || @image == 0 || @imageSize > TemporalCellGet(@session, 8);
+            return 0;
+        end;
+        if @imageSize > 67_108_864 - TemporalCellGet(@session, 4) || TemporalCellGet(@session, 6) >= TemporalCellGet(@session, 2);
+            return 0;
+        end;
+        ordinal = TemporalCellGet(@session, 3);
+        revision = TemporalCellGet(@session, 5);
+        if @ordinal == 0xFFFF_FFFF_FFFF_FFFF || @revision == 0xFFFF_FFFF_FFFF_FFFF || TemporalTypedResidentSessionFind(@session, @name, @nameSize) != 0;
+            return 0;
+        end;
+        while @i < TemporalCellGet(@session, 2);
+            row = TemporalTypedResidentSessionRow(@session, @i);
+            if TemporalCellGet(@row, 0) == 0;
+                break;
+            end;
+            ++i;
+        end;
+        if @i == TemporalCellGet(@session, 2);
+            return 0;
+        end;
+        slot = TemporalTypedResidentSessionSlot(@session, @i);
+        snapshot = @slot + 4096;
+        call TemporalTypedResidentCopyBytes(@slot, @name, @nameSize);
+        call TemporalTypedResidentCopyBytes(@snapshot, @image, @imageSize);
+        if !TemporalTypedLocateConventionalModule(@snapshot, @imageSize, @view, @viewExtent);
+            return 0;
+        end;
+        if !TemporalTypedReadModuleContracts(@snapshot + TemporalCellGet(@view, 1), TemporalCellGet(@view, 2), @types, @typeExtent, @functions, @functionExtent, @contracts, @contractExtent, @registry, @registrySize);
+            return 0;
+        end;
+        ++ordinal;
+        call TemporalCellSet(@row, 1, @nameSize);
+        call TemporalCellSet(@row, 2, @imageSize);
+        call TemporalCellSet(@row, 0, @ordinal);
+        call TemporalCellSet(@session, 3, @ordinal);
+        call TemporalCellSet(@session, 4, TemporalCellGet(@session, 4) + @imageSize);
+        call TemporalCellSet(@session, 5, @revision + 1);
+        call TemporalCellSet(@session, 6, TemporalCellGet(@session, 6) + 1);
+        return @ordinal;
+    }
+
+    // The complete session/ordinal pair is required even if a physical
+    // row has since been reused for the same module name and bytes.
+    func TemporalTypedResidentSessionUnload(t_uint64 session,t_uint64 sessionId,t_uint64 ordinal) -> t_uint64
+    {
+        if @session == 0 || TemporalCellGet(@session, 0) != 1 || @sessionId != TemporalCellGet(@session, 1) || @ordinal == 0 || TemporalCellGet(@session, 5) == 0xFFFF_FFFF_FFFF_FFFF;
+            return 0;
+        end;
+        t_uint64 i = 0;
+        while @i < TemporalCellGet(@session, 2);
+            t_uint64 row = TemporalTypedResidentSessionRow(@session, @i);
+            if TemporalCellGet(@row, 0) == @ordinal;
+                call TemporalCellSet(@session, 4, TemporalCellGet(@session, 4) - TemporalCellGet(@row, 2));
+                call TemporalCellSet(@session, 5, TemporalCellGet(@session, 5) + 1);
+                call TemporalCellSet(@session, 6, TemporalCellGet(@session, 6) - 1);
+                call TemporalCellSet(@row, 0, 0);
+                call TemporalCellSet(@row, 1, 0);
+                call TemporalCellSet(@row, 2, 0);
+                return 1;
+            end;
+            ++i;
+        end;
+        return 0;
+    }
 }

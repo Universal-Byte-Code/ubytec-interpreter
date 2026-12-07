@@ -331,6 +331,81 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeResidentSessionOwnsSnapshotsAndNeverReusesOrdinals()
+    {
+        var scalar = new PortableEntityTypeEntry(PrimitiveType.Int64, TypeModifiers.None, 0);
+        var plan = new PortableTypedBinaryPlan(0,
+            [new([], 0, scalar, [new(Op.Push, LiteralType: scalar, LiteralBits: 42), new(Op.Return)])]);
+        byte[] ast = PortableBinaryCodec.Encode(new(0, 0,
+            [new((ushort)PortableModuleSectionKind.SemanticAst, PortableModuleSectionFlags.Critical, "{}"u8.ToArray())], null));
+        byte[] image = PortableTypedBinary.EncodeModule(ast, plan);
+        byte[] registry = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        var allocations = new List<nint>();
+        nint Alloc(int bytes)
+        {
+            nint p = Marshal.AllocHGlobal(bytes);
+            allocations.Add(p);
+            return p;
+        }
+        nint Copy(byte[] bytes)
+        {
+            nint p = Alloc(bytes.Length);
+            Marshal.Copy(bytes, 0, p, bytes.Length);
+            return p;
+        }
+        ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+        ulong Get(nint p, int index) => unchecked((ulong)Marshal.ReadInt64(p, index * 8));
+        ulong Invoke(string name, params ulong[] args) =>
+            runtime.Image.Invoke(runtime.AuthorityEntries[name], args.AsSpan());
+        try
+        {
+            const int slotBytes = 4096, stride = 4096 + slotBytes;
+            nint session = Alloc(16 * 8), storage = Alloc(2 * stride + 1),
+                view = Alloc(3 * 8), types = Alloc(64 * 8), functions = Alloc(64 * 8),
+                contracts = Alloc(64 * 8), trusted = Copy(registry);
+            Marshal.WriteInt64(session, 15 * 8, 1234567);
+            Marshal.WriteByte(storage, 2 * stride, 0xA5);
+            Assert.Equal(15UL, Invoke("TemporalTypedResidentSessionCells", 2));
+            Assert.Equal(1UL, Invoke("TemporalTypedResidentSessionInit", Addr(session), 15,
+                91, 2, Addr(storage), 2 * stride, slotBytes));
+            ulong Load(string name, nint input) => Invoke("TemporalTypedResidentSessionLoad",
+                Addr(session), Addr(Copy(Encoding.UTF8.GetBytes(name))), (ulong)Encoding.UTF8.GetByteCount(name),
+                Addr(input), (ulong)image.Length, Addr(view), 3, Addr(types), 64,
+                Addr(functions), 64, Addr(contracts), 64, Addr(trusted), (ulong)registry.Length);
+            ulong Unload(ulong sessionId, ulong ordinal) =>
+                Invoke("TemporalTypedResidentSessionUnload", Addr(session), sessionId, ordinal);
+            nint source = Copy(image);
+            Assert.Equal(1UL, Load("first", source));
+            Assert.Equal(0UL, Load("first", source));
+            Assert.Equal(1UL, Get(session, 3));
+            Assert.Equal(1UL, Get(session, 5));
+            Marshal.WriteByte(source, 0, 0);
+            var owned = new byte[image.Length];
+            Marshal.Copy(storage + 4096, owned, 0, owned.Length);
+            Assert.Equal(image, owned);
+            Assert.Equal(0UL, Load("invalid", source));
+            Assert.Equal(1UL, Get(session, 3));
+            Assert.Equal(1UL, Get(session, 6));
+            Assert.Equal(0UL, Unload(92, 1));
+            Assert.Equal(1UL, Unload(91, 1));
+            Assert.Equal(0UL, Get(session, 4));
+            Assert.Equal(2UL, Load("first", Copy(image)));
+            Assert.Equal(0UL, Unload(91, 1));
+            Assert.Equal(2UL, Get(session, 9));
+            Assert.Equal(3UL, Load("second", Copy(image)));
+            Assert.Equal(0UL, Load("third", Copy(image)));
+            Assert.Equal(3UL, Get(session, 3));
+            Assert.Equal(4UL, Get(session, 5));
+            Assert.Equal(2UL * (ulong)image.Length, Get(session, 4));
+            Assert.Equal(2UL, Get(session, 6));
+            Assert.Equal(1234567UL, Get(session, 15));
+            Assert.Equal((byte)0xA5, Marshal.ReadByte(storage, 2 * stride));
+        }
+        finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
     public void NativeConventionalRecursiveModulesInferActualTransitiveEffects()
     {
         PortableEntityTypeEntry I(int depth = 0) => new(PrimitiveType.Int64, TypeModifiers.None, depth);
