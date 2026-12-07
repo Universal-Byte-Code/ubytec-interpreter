@@ -279,6 +279,77 @@ module (name:"sha256",version:"0.1",author:"Ubytec")
         return 1;
     }
 
+    // Domain-separated aggregate fingerprints without a descriptor copy.
+    func ShaAggregatePaddedByte(t_uint64 bytes,t_uint64 length,t_uint64 offset,t_uint64 padded) -> t_uint64
+    {
+        if @offset < 28;
+            if @offset < 8;
+                return (0x412D434554594255 >>> ((@offset - 0) * 8)) & 255;
+            end;
+            if @offset < 16;
+                return (0x4554414745524747 >>> ((@offset - 8) * 8)) & 255;
+            end;
+            if @offset < 24;
+                return (0x544E45544E4F432D >>> ((@offset - 16) * 8)) & 255;
+            end;
+            if @offset < 28;
+                return (0x30562D >>> ((@offset - 24) * 8)) & 255;
+            end;
+        end;
+        if @offset < @length + 28;
+            return ShaReadByte(@bytes, @offset - 28);
+        end;
+        if @offset == @length + 28;
+            return 128;
+        end;
+        if @offset < @padded - 8;
+            return 0;
+        end;
+        return (((@length + 28) * 8) >>> ((@padded - 1 - @offset) * 8)) & 255;
+    }
+
+    func Sha256AggregateDescriptor(t_uint64 bytes,t_uint64 length,t_uint64 scratch,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 padded 0 t_uint64 offset 0 t_uint64 i 0 t_uint64 j 0 t_uint32 wordValue 0
+        }
+        if @extent < Sha256ScratchBytes() || @length > 4_194_304 || @bytes == 0 || @scratch == 0;
+            return 0;
+        end;
+        padded = ((@length + 28 + 72) / 64) * 64;
+        call ShaInitializeConstants(ShaWordAddress(@scratch, 24));
+        call ShaWordSet(@scratch, 0, 0x6A09E667);
+        call ShaWordSet(@scratch, 1, 0xBB67AE85);
+        call ShaWordSet(@scratch, 2, 0x3C6EF372);
+        call ShaWordSet(@scratch, 3, 0xA54FF53A);
+        call ShaWordSet(@scratch, 4, 0x510E527F);
+        call ShaWordSet(@scratch, 5, 0x9B05688C);
+        call ShaWordSet(@scratch, 6, 0x1F83D9AB);
+        call ShaWordSet(@scratch, 7, 0x5BE0CD19);
+        while @offset < @padded;
+            i = 0;
+            while @i < 16;
+                wordValue = 0;
+                j = 0;
+                while @j < 4;
+                    load wordValue;
+                    push 8;
+                    shl;
+                    call ShaAggregatePaddedByte(@bytes, @length, @offset + @i * 4 + @j, @padded);
+                    or;
+                    store wordValue;
+                    ++j;
+                end;
+                call ShaWordSet(@scratch, 8 + @i, @wordValue);
+                ++i;
+            end;
+            call ShaCompress(@scratch);
+            offset = @offset + 64;
+        end;
+        return 1;
+    }
+
     // Compare all 32 digest bytes, without early exit on mismatch.
     func ShaMatches(t_uint64 scratch,t_uint64 expected) -> t_uint64
     {

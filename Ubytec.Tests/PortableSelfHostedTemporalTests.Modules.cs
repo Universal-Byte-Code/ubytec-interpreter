@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Text;
 using Ubytec.Language.Portable;
+using Ubytec.Language.Syntax.TypeSystem;
 using Xunit;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using Op = Ubytec.Language.Portable.PortableTypedOperation;
@@ -150,6 +151,50 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Assert.Equal(7654321L, Marshal.ReadInt64(contracts, 64 * 8));
             }
             finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }
+        }
+    }
+
+    [Fact]
+    public void NativeAggregateTableRawPreflightMatchesManagedDigestAndFraming()
+    {
+        PortableAggregateContract Bind(int count) => PortableAggregateContract.Bind(
+            StaticStorageLayout.ArrayOf(StaticStorageLayout.Scalar(new(PrimitiveType.Int32), 8), (ulong)count),
+            new NominalTypeCatalog([]), new Dictionary<Guid, NominalTypeUse>());
+        byte[] valid = new PortableAggregateContractTable([Bind(2), Bind(3)]).Encode();
+        var runtime = NativeRuntime.Value;
+        int entry = runtime.AuthorityEntries["TemporalTypedVerifyAggregateTable"];
+        nint buffer = Marshal.AllocHGlobal(valid.Length + 1), scratch = Marshal.AllocHGlobal(360);
+        try
+        {
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Check(byte[] payload, ulong extent = 352)
+            {
+                Marshal.Copy(payload, 0, buffer, payload.Length);
+                ulong[] args = [Addr(buffer), (ulong)payload.Length, Addr(scratch), extent];
+                return runtime.Image.Invoke(entry, args.AsSpan());
+            }
+            Marshal.WriteInt64(scratch, 352, 1234567);
+            PortableAggregateContractTable.VerifyRaw(valid);
+            Assert.Equal(1UL, Check(valid));
+            Assert.Equal(1UL, Check(new byte[4]));
+            Assert.Equal(0UL, Check(valid, 351));
+            foreach (var invalid in new[] { valid[..^1], valid.Concat(new byte[] { 0 }).ToArray(),
+                valid.Select((b, i) => i == valid.Length - 1 ? (byte)(b ^ 1) : b).ToArray() })
+            {
+                Assert.Throws<InvalidDataException>(() => PortableAggregateContractTable.VerifyRaw(invalid));
+                Assert.Equal(0UL, Check(invalid));
+            }
+            var wrongFingerprint = valid.ToArray();
+            wrongFingerprint[4] ^= 1;
+            Assert.Throws<InvalidDataException>(() => PortableAggregateContractTable.VerifyRaw(wrongFingerprint));
+            Assert.Equal(0UL, Check(wrongFingerprint));
+            Assert.Equal(1UL, Check(valid));
+            Assert.Equal(1234567L, Marshal.ReadInt64(scratch, 352));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+            Marshal.FreeHGlobal(scratch);
         }
     }
 }
