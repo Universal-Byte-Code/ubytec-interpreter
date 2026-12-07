@@ -459,6 +459,82 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Assert.Equal(mutates ? 73L : 42L, execution.Value!.Value.Bits);
                 Assert.Equal(new uint[] { 0, 1, 0, 1 },
                     execution.Activations.Where(x => x.Kind == PortableLifecycleKind.Enter).Select(x => x.FunctionIndex));
+                // Execute both native contexts using the real dispatcher.
+                // Each context has its own arena/loans and sidecar, while
+                // module maps, semantic proof and type DAG are shared.
+                ulong Invoke(string name, params ulong[] values) =>
+                    runtime.Image.Invoke(runtime.AuthorityEntries[name], values.AsSpan());
+                nint pool = Alloc(5 + 64 * 9), mapping = Alloc(64), layers = Alloc(128);
+                Assert.Equal(1UL, Invoke("TemporalTypedResidentTypeMap", Addr(modules), 2,
+                    Addr(bindings), Addr(pool), 5 + 64 * 9, 64, Addr(mapping), 64, Addr(layers), 128));
+                const ulong contexts = 2, frameCapacity = 8, individualCapacity = 32, loanCapacity = 32;
+                ulong frameCells = Invoke("TemporalTypedActivationCells", frameCapacity);
+                ulong arenaCells = Invoke("TemporalTypedIndividualCells", individualCapacity);
+                ulong loanCells = Invoke("TemporalTypedLoanCells", loanCapacity);
+                ulong operandCells = Invoke("TemporalTypedOperandCells", frameCapacity);
+                ulong residenceCells = frameCapacity * 2;
+                nint run = Alloc(16), frames = Alloc((int)(frameCells * contexts)),
+                    arenas = Alloc((int)(arenaCells * contexts)), loans = Alloc((int)(loanCells * contexts)),
+                    operands = Alloc((int)(operandCells * contexts)),
+                    residences = Alloc((int)(residenceCells * contexts + 1)), output = Alloc(3);
+                Set(residences, (int)(residenceCells * contexts), 1234567);
+                Set(output, 2, 1234567);
+                Assert.Equal(contexts, Invoke("TemporalTypedPrepareResidentRun", Addr(modules), Addr(proofs),
+                    Addr(bindings), Addr(mapping), Addr(selected), Addr(run), 16, contexts,
+                    frameCapacity, individualCapacity, loanCapacity, Addr(frames), frameCells * contexts,
+                    Addr(arenas), arenaCells * contexts, Addr(loans), loanCells * contexts,
+                    Addr(operands), operandCells * contexts, Addr(residences), residenceCells * contexts));
+                var calls = Enumerable.Range(0, (int)contexts)
+                    .Select(_ => new List<(ulong Module, ulong Function)> { (0, 0) }).ToArray();
+                var results = new ulong[(int)contexts];
+                var finished = new bool[(int)contexts];
+                for (int fuel = 0; fuel < 128 && finished.Any(x => !x); fuel++)
+                {
+                    for (int c = 0; c < (int)contexts; c++)
+                    {
+                        if (finished[c]) continue;
+                        int frameBase = checked((int)(frameCells * (ulong)c));
+                        int sideBase = checked((int)(residenceCells * (ulong)c));
+                        ulong status = Invoke("TemporalTypedInternedDispatch", Addr(run), (ulong)c + 1,
+                            Addr(output), 2);
+                        Assert.Contains(status, new ulong[] { 1, 3, 4 });
+                        int depth = (int)Get(frames, frameBase + 3);
+                        if (status == 3)
+                        {
+                            int side = sideBase + (depth - 1) * 2;
+                            int frame = frameBase + 5 + (depth - 1) * 4;
+                            Assert.Equal(Get(frames, frame), Get(residences, side));
+                            calls[c].Add((Get(residences, side + 1) - 1, Get(frames, frame + 1)));
+                        }
+                        if (status == 4 && depth == 0)
+                        {
+                            finished[c] = true;
+                            results[c] = Get(output, 1);
+                        }
+                    }
+                }
+                Assert.All(finished, item => Assert.True(item));
+                Assert.All(results, result => Assert.Equal(unchecked((ulong)execution.Value!.Value.Bits), result));
+                Assert.All(calls, trace => Assert.Equal(
+                    new (ulong, ulong)[] { (0, 0), (0, 1), (1, 0), (0, 1) }, trace.ToArray()));
+                for (int c = 0; c < (int)contexts; c++)
+                {
+                    int frameBase = checked((int)(frameCells * (ulong)c));
+                    int arenaBase = checked((int)(arenaCells * (ulong)c));
+                    int loanBase = checked((int)(loanCells * (ulong)c));
+                    int sideBase = checked((int)(residenceCells * (ulong)c));
+                    Assert.Equal(0UL, Get(frames, frameBase + 3));
+                    Assert.Equal(4UL, Get(frames, frameBase + 4));
+                    for (int i = 0; i < (int)individualCapacity; i++)
+                        Assert.Equal(0UL, Get(arenas, arenaBase + 4 + i * 6));
+                    for (int i = 0; i < (int)loanCapacity; i++)
+                        Assert.Equal(0UL, Get(loans, loanBase + 4 + i * 7));
+                    for (int i = 0; i < (int)residenceCells; i++)
+                        Assert.Equal(0UL, Get(residences, sideBase + i));
+                }
+                Assert.Equal(1234567UL, Get(residences, (int)(residenceCells * contexts)));
+                Assert.Equal(1234567UL, Get(output, 2));
+
             }
             finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }
         }
