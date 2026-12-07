@@ -715,9 +715,8 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                 i = 0;
                 while @i < @arity;
                     codeValue = TemporalCellGet(@current, @height - @arity + @i);
-                    if TemporalTypedOriginComponent(@codeValue);
-                        return 0;
-                    end;
+                    // Exact formal substitution preserves flagged origins.
+                    // Dynamic delegation narrows to the exact leaf handle.
                     mask = TemporalTypedEffectGet(@effects, @target, @i);
                     if @codeValue == 8195;
                         key = TemporalTypedFlowType(@pool, @bytes, @types, TemporalReadU32(@bytes, TemporalCellGet(@calleeRow, 3) + @i * 4));

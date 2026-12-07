@@ -748,9 +748,11 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void NativeResidentComponentInstructionsPreserveParentAndPath(bool useDynamic)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void NativeResidentComponentInstructionsPreserveParentAndPath(bool useDynamic, bool componentOnly)
     {
         var scalar = new PortableEntityTypeEntry(PrimitiveType.Int32, TypeModifiers.None, 0);
         var contract = PortableAggregateContract.Bind(
@@ -765,17 +767,26 @@ public sealed partial class PortableSelfHostedTemporalTests
         PortableTypedInstruction Select(int index) => new(Op.SelectElement, index, LiteralType: arrayType, AggregateContract: contract);
         PortableTypedInstruction Dynamic() => new(Op.SelectElementDynamic, LiteralType: arrayType, AggregateContract: contract);
         PortableTypedInstruction[] selection = useDynamic ? [Push(1), Dynamic()] : [Select(1)];
+        var signature = componentOnly ? scalar.Designate() : designation;
+        PortableTypedInstruction[] main = [Push(17), Push(42), Pack(), new(Op.Initialize, 0),
+            new(Op.Designate, 0), .. (componentOnly ? selection : Array.Empty<PortableTypedInstruction>()),
+            new(Op.Call, 1), .. (componentOnly ? new PortableTypedInstruction[] { new(Op.Evaluate), new(Op.Initialize, 1) }
+                : Array.Empty<PortableTypedInstruction>()),
+            new(Op.Designate, 0), Select(1), new(Op.Evaluate), new(Op.Return)];
+        var resultType = componentOnly ? signature : voidType;
         var consumer = new PortableTypedBinaryPlan(0,
-            [new([arrayType], 0, scalar,
-                [Push(17), Push(42), Pack(), new(Op.Initialize, 0), new(Op.Designate, 0),
-                 new(Op.Call, 1), new(Op.Designate, 0), Select(1), new(Op.Evaluate), new(Op.Return)]),
-             new([designation], 1, voidType, [new(Op.Trap)])],
-            [new(1, "provider", "change", new([PortableLoanAccess.Read | PortableLoanAccess.Write], []))], []);
+            [new(componentOnly ? [arrayType, scalar] : [arrayType], 0, scalar, main),
+             new([signature], 1, resultType, [new(Op.Trap)])],
+            [new(1, "provider", "change", new([PortableLoanAccess.Read | PortableLoanAccess.Write],
+                componentOnly ? [0] : []))], []);
+        PortableTypedInstruction[] providerCode = componentOnly
+            ? [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Evaluate), new(Op.Initialize, 1),
+                new(Op.Designate, 0), new(Op.Evaluate), Push(73), new(Op.Store),
+                new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]
+            : [new(Op.Designate, 0), new(Op.Evaluate), Select(1), new(Op.Evaluate), new(Op.Initialize, 1),
+                new(Op.Designate, 0), new(Op.Evaluate), .. selection, Push(73), new(Op.Store), new(Op.Return)];
         var provider = new PortableTypedBinaryPlan(PortableTypedBinary.NoEntry,
-            [new([designation, scalar], 1, voidType,
-                [new(Op.Designate, 0), new(Op.Evaluate), Select(1), new(Op.Evaluate), new(Op.Initialize, 1),
-                 new(Op.Designate, 0), new(Op.Evaluate), .. selection, Push(73), new(Op.Store),
-                 new(Op.Return)])], [], [new("change", 0)]);
+            [new([signature, scalar], 1, resultType, providerCode)], [], [new("change", 0)]);
         byte[] Image(PortableTypedBinaryPlan plan)
         {
             byte[] ast = PortableBinaryCodec.Encode(new(0, 0,
@@ -839,10 +850,28 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Addr(bindings), Addr(mapping), Addr(selected), Addr(run), 16, 1, fc, ic, lc,
                 Addr(frames), fs, Addr(arena), ars, Addr(ledger), ls, Addr(operands), os, Addr(sidecar), 18,
                 Addr(values), 38, 8, 16, Addr(componentTable), 27, 8));
+            ulong delegatedHandle = 0;
             for (int fuel = 0; fuel < 96 && Get(frames, 3) != 0; fuel++)
             {
                 ulong status = Invoke("TemporalTypedInternedDispatch", Addr(run), 1, Addr(output), 2);
                 Assert.Contains(status, new ulong[] { 1, 3, 4 });
+                if (componentOnly && status == 3)
+                {
+                    ulong parent = Get(arena, 4), parentKey = Get(arena, 8), child = Get(frames, 9);
+                    ulong leafKey = Invoke("TemporalTypedInternScalar", Addr(pool), (ulong)PrimitiveType.Int32, 0);
+                    delegatedHandle = Get(ledger, 7);
+                    Assert.NotEqual(0UL, delegatedHandle);
+                    Assert.Equal(1UL, Invoke("TemporalTypedResidentComponentHandleStatus", Addr(run), 1,
+                        child, delegatedHandle, leafKey, 3));
+                    Assert.Equal(0UL, Invoke("TemporalTypedInternedAccessReadStatus", Addr(run), 1,
+                        child, parent, parentKey, Addr(output)));
+                    Assert.Equal(0UL, Invoke("TemporalTypedResidentComponentRead", Addr(run), 1,
+                        child, parent, parentKey, 0, leafKey, Addr(output), 1));
+                    Assert.Equal(0UL, Invoke("TemporalTypedResidentComponentWrite", Addr(run), 1,
+                        child, parent, parentKey, 0, leafKey, 99));
+                }
+                if (componentOnly && status == 4 && Get(frames, 3) == 1)
+                    Assert.Equal(delegatedHandle, Get(output, 1));
             }
             Assert.Equal(0UL, Get(frames, 3));
             Assert.Equal(73UL, Get(output, 1));

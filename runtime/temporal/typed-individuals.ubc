@@ -459,8 +459,7 @@ module (name:"temporal_typed_individuals",version:"0.1",author:"Ubytec")
         return TemporalCellAddress(@table, 3 + (@ordinal - 1) * 3);
     }
 
-    // Only the verified selection adapter may intern a live pair.
-    func TemporalTypedComponentIntern(t_uint64 table,t_uint64 parent,t_uint64 parentKey,t_uint64 index) -> t_uint64
+    func TemporalTypedComponentFind(t_uint64 table,t_uint64 parent,t_uint64 parentKey,t_uint64 index) -> t_uint64
     {
         if @table == 0 || TemporalCellGet(@table, 0) != 1 || @parent == 0 || @parentKey == 0 || @index >= 4096;
             return 0;
@@ -474,6 +473,20 @@ module (name:"temporal_typed_individuals",version:"0.1",author:"Ubytec")
             end;
             ++i;
         end;
+        return 0;
+    }
+
+    // Only the verified selection adapter may intern a live pair.
+    func TemporalTypedComponentIntern(t_uint64 table,t_uint64 parent,t_uint64 parentKey,t_uint64 index) -> t_uint64
+    {
+        if @table == 0 || TemporalCellGet(@table, 0) != 1 || @parent == 0 || @parentKey == 0 || @index >= 4096;
+            return 0;
+        end;
+        t_uint64 existing = TemporalTypedComponentFind(@table, @parent, @parentKey, @index);
+        if @existing != 0;
+            return @existing;
+        end;
+        t_uint64 count = TemporalCellGet(@table, 2);
         if @count >= TemporalCellGet(@table, 1);
             return 0;
         end;

@@ -308,6 +308,9 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
         if @pool == 0 || @arena == 0 || @ledger == 0;
             return 0;
         end;
+        if TemporalCellGet(@run, 0) == 2 && TemporalTypedComponentTagged(@identity);
+            return TemporalTypedResidentComponentLoanEnter(@run, @context, @caller, @borrower, @identity, @key, @mask);
+        end;
         return TemporalTypedLoanEnterCore(@arena, @ledger, @context, @caller, @borrower, @identity, @key, @mask, 0, 0, @mask, @pool);
     }
 
@@ -335,14 +338,24 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
         t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1);
         t_uint64 ledger = TemporalTypedMediumContextStorage(@run, @context, 2);
         t_uint64 status = TemporalTypedAccessAuthorityStatus(@arena, @ledger, @context, @activation, @parent, @parentKey, @mask, @pool);
-        if @status != 1;
-            return @status;
-        end;
         t_uint64 row = TemporalTypedIndividualFind(@arena, @context, @parent);
-        if @row == 0 || TemporalTypedAggregateValueContent(@values, @parentKey, TemporalCellGet(@row, 5)) == 0;
+        if @row == 0 || TemporalCellGet(@row, 4) != @parentKey || TemporalTypedAggregateValueContent(@values, @parentKey, TemporalCellGet(@row, 5)) == 0;
             return 0;
         end;
-        return 1;
+        if @status == 1;
+            return 1;
+        end;
+        t_uint64 handle = TemporalTypedComponentFind(TemporalTypedResidentComponentTable(@run, @context), @parent, @parentKey, @index);
+        if @handle == 0 || @mask > 3;
+            return @status;
+        end;
+        if TemporalTypedResidentComponentLoanSelect(@run, @context, @activation, @handle, @leafKey, @mask) != 0;
+            return 1;
+        end;
+        if TemporalTypedResidentComponentLoanSelect(@run, @context, @activation, @handle, @leafKey, 0) != 0;
+            return 6;
+        end;
+        return @status;
     }
 
     // SELECT observes identity only. It never grants read/write rights.
@@ -411,5 +424,139 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
             return 0;
         end;
         return TemporalTypedComponentIntern(TemporalTypedResidentComponentTable(@run, @context), @parent, @parentKey, @index);
+    }
+
+    // Exact leaf rows share the ordinary seven-cell ledger and cleanup.
+    // The ancestry may widen only in the verification direction: from
+    // a leaf to its whole parent grant, never to a sibling.
+    func TemporalTypedResidentComponentLoanActive(t_uint64 run,t_uint64 context,t_uint64 borrower,t_uint64 identity,t_uint64 key,t_uint64 mask,t_uint64 token) -> t_uint64
+    {
+        if @borrower == 0 || @mask > 3 || @token == 0;
+            return 0;
+        end;
+        t_uint64 pool = TemporalTypedInternedPool(@run);
+        t_uint64 component = TemporalTypedComponentRow(TemporalTypedResidentComponentTable(@run, @context), @identity);
+        if @component == 0 || !TemporalTypedInternValid(@pool, @key);
+            return 0;
+        end;
+        t_uint64 parent = TemporalCellGet(@component, 0);
+        t_uint64 parentKey = TemporalCellGet(@component, 1);
+        t_uint64 shape = TemporalTypedInternArrayShape(@pool, @parentKey);
+        t_uint64 leafRow = TemporalTypedInternRow(@pool, @key);
+        if @shape == 0 || TemporalCellGet(@component, 2) >= @shape / 256 || TemporalCellGet(@leafRow, 0) != 0 || TemporalCellGet(@leafRow, 5) != @shape % 256 || TemporalCellGet(@leafRow, 6) != 0;
+            return 0;
+        end;
+        t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1);
+        t_uint64 ledger = TemporalTypedMediumContextStorage(@run, @context, 2);
+        t_uint64 individual = TemporalTypedIndividualFind(@arena, @context, @parent);
+        if @individual == 0 || TemporalCellGet(@individual, 4) != @parentKey || !TemporalTypedLoanContext(@ledger, @context);
+            return 0;
+        end;
+        t_uint64 owner = TemporalCellGet(@individual, 1);
+        t_uint64 depth 0;
+        while @depth < 128;
+            t_uint64 row = TemporalTypedLoanFind(@ledger, @token);
+            if @row == 0 || TemporalCellGet(@row, 1) != @borrower;
+                return 0;
+            end;
+            if TemporalCellGet(@row, 3) == @parent && TemporalCellGet(@row, 4) == @parentKey;
+                return TemporalTypedLoanActiveCore(@arena, @ledger, @context, @borrower, @parent, @parentKey, @mask, @token, @pool);
+            end;
+            if TemporalCellGet(@row, 3) != @identity || TemporalCellGet(@row, 4) != @key || !TemporalAuthoritySubset(@mask, TemporalCellGet(@row, 5));
+                return 0;
+            end;
+            t_uint64 caller = TemporalCellGet(@row, 2);
+            t_uint64 ancestor = TemporalCellGet(@row, 6);
+            if @caller == 0 || @caller >= @borrower;
+                return 0;
+            end;
+            if @ancestor == 0;
+                return @caller == @owner;
+            end;
+            if @ancestor >= @token;
+                return 0;
+            end;
+            mask = TemporalCellGet(@row, 5);
+            borrower = @caller;
+            token = @ancestor;
+            ++depth;
+        end;
+        return 0;
+    }
+
+    func TemporalTypedResidentComponentLoanSelect(t_uint64 run,t_uint64 context,t_uint64 borrower,t_uint64 identity,t_uint64 key,t_uint64 mask) -> t_uint64
+    {
+        t_uint64 ledger = TemporalTypedMediumContextStorage(@run, @context, 2);
+        if @identity == 0 || !TemporalTypedLoanContext(@ledger, @context);
+            return 0;
+        end;
+        t_uint64 i 0;
+        while @i < TemporalCellGet(@ledger, 2);
+            t_uint64 row = TemporalTypedLoanRow(@ledger, @i);
+            t_uint64 token = TemporalCellGet(@row, 0);
+            if @token != 0 && TemporalCellGet(@row, 3) == @identity && TemporalTypedResidentComponentLoanActive(@run, @context, @borrower, @identity, @key, @mask, @token);
+                return @token;
+            end;
+            ++i;
+        end;
+        return 0;
+    }
+
+    func TemporalTypedResidentComponentLoanEnter(t_uint64 run,t_uint64 context,t_uint64 caller,t_uint64 borrower,t_uint64 identity,t_uint64 key,t_uint64 mask) -> t_uint64
+    {
+        if @caller == 0 || @borrower <= @caller || @mask > 3 || TemporalTypedResidentComponentHandleStatus(@run, @context, @caller, @identity, @key, @mask) != 1;
+            return 0;
+        end;
+        t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1);
+        t_uint64 ledger = TemporalTypedMediumContextStorage(@run, @context, 2);
+        t_uint64 pool = TemporalTypedInternedPool(@run);
+        t_uint64 component = TemporalTypedComponentRow(TemporalTypedResidentComponentTable(@run, @context), @identity);
+        t_uint64 parent = TemporalCellGet(@component, 0);
+        t_uint64 parentKey = TemporalCellGet(@component, 1);
+        t_uint64 individual = TemporalTypedIndividualFind(@arena, @context, @parent);
+        t_uint64 ancestor 0;
+        if TemporalCellGet(@individual, 1) != @caller;
+            ancestor = TemporalTypedResidentComponentLoanSelect(@run, @context, @caller, @identity, @key, @mask);
+            if @ancestor == 0;
+                ancestor = TemporalTypedLoanSelectCore(@arena, @ledger, @context, @caller, @parent, @parentKey, @mask, @pool);
+            end;
+            if @ancestor == 0;
+                return 0;
+            end;
+            t_uint64 cursor = @ancestor;
+            t_uint64 depth 0;
+            while @cursor != 0;
+                ++depth;
+                if @depth >= 128;
+                    return 0;
+                end;
+                t_uint64 prior = TemporalTypedLoanFind(@ledger, @cursor);
+                if @prior == 0;
+                    return 0;
+                end;
+                cursor = TemporalCellGet(@prior, 6);
+            end;
+        end;
+        if TemporalCellGet(@ledger, 3) == 0xFFFF_FFFF_FFFF_FFFF;
+            return 0;
+        end;
+        t_uint64 i 0;
+        while @i < TemporalCellGet(@ledger, 2);
+            t_uint64 row = TemporalTypedLoanRow(@ledger, @i);
+            if TemporalCellGet(@row, 0) == 0;
+                t_uint64 token = TemporalCellGet(@ledger, 3) + 1;
+                call TemporalCellSet(@row, 1, @borrower);
+                call TemporalCellSet(@row, 2, @caller);
+                call TemporalCellSet(@row, 3, @identity);
+                call TemporalCellSet(@row, 4, @key);
+                call TemporalCellSet(@row, 5, @mask);
+                call TemporalCellSet(@row, 6, @ancestor);
+                call TemporalCellSet(@ledger, 3, @token);
+                call TemporalCellSet(@row, 0, @token);
+                return @token;
+            end;
+            ++i;
+        end;
+        return 0;
     }
 }
