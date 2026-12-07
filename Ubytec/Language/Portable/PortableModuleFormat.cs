@@ -432,7 +432,10 @@ public static class PortableModuleFormat
                 requireObject,
                 stripVolatileSyntaxMetadata);
         }
-        catch (JsonException error)
+        // JsonDocument defers string unescaping until GetString/Name.
+        // Malformed Unicode (e.g. an unmatched UTF-16 surrogate) can
+        // therefore surface as InvalidOperationException during canonicalization.
+        catch (Exception error) when (error is JsonException or InvalidOperationException)
         {
             throw new InvalidDataException($"{name} section is not valid JSON.", error);
         }
