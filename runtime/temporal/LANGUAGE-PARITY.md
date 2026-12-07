@@ -346,7 +346,7 @@ Each row tracks one production or behavior, not every combination. Evidence here
 | GRAM-026 | assignment expression returns stored value | `TypedSourceLoweringTests.AssignmentExpressionReturnsCanonicalStoredNarrowValue` (1) | conversion, atomic effects |
 | GRAM-027 | prefix increment/decrement | `ControlFlowTests.ScalarValueAndMutationExpressions` (14) | result before/after, overflow, effects |
 | GRAM-028 | postfix increment/decrement | `ControlFlowTests.ScalarValueAndMutationExpressions` (14) | old value, single evaluation |
-| GRAM-029 | logical && and  | — |  short circuit |
+| GRAM-029 | logical `&&` and `\|\|` short circuit | `TypedSourceLoweringTests.SourceAndTypedOracleAgree` | avoid side effects and faults of skipped branch |
 | GRAM-030 | operator precedence and grouping | `TypedSourceLoweringTests.SourceAndTypedOracleAgree` (12) | operator pairwise precedence and associativity |
 | GRAM-031 | exponentiation ^ | `TypedSourceLoweringTests.PowerUsesSharedScalarSemantics` (1) | right associativity, overflow, negative exponent |
 | GRAM-032 | function calls as subexpressions | `ControlFlowTests.CallArgumentsEvaluateLeftToRightAndUseExistingAbi` (1) | left-to-right evaluation and call/return fuel |
