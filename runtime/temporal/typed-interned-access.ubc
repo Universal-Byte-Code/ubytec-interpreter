@@ -287,4 +287,89 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
         end;
         return TemporalTypedLoanEnterCore(@arena, @ledger, @context, @caller, @borrower, @identity, @key, @mask, 0, 0, @mask, @pool);
     }
+
+    // A flat-array component is a path within an existing individual,
+    // never an allocation in the individual arena. The exact parent
+    // key is recovered from the live row and checked against the
+    // expected leaf type. A private pair (parent identity, leaf index)
+    // is lossless even when the parent has been assigned a new value.
+    // These kernels accept pairs, not ordinary designation operand bits.
+    func TemporalTypedResidentComponentStatus(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 parent,t_uint64 parentKey,t_uint64 index,t_uint64 leafKey,t_uint64 mask) -> t_uint64
+    {
+        t_uint64 values = TemporalTypedResidentAggregateArena(@run, @context);
+        if @values == 0;
+            return 0;
+        end;
+        t_uint64 pool = TemporalTypedInternedPool(@run);
+        t_uint64 shape = TemporalTypedInternArrayShape(@pool, @parentKey);
+        if @shape == 0 || @index >= @shape / 256 || !TemporalTypedInternValid(@pool, @leafKey);
+            return 0;
+        end;
+        t_uint64 leafRow = TemporalTypedInternRow(@pool, @leafKey);
+        if TemporalCellGet(@leafRow, 0) != 0 || TemporalCellGet(@leafRow, 5) != @shape % 256 || TemporalCellGet(@leafRow, 6) != 0;
+            return 0;
+        end;
+        t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1);
+        t_uint64 ledger = TemporalTypedMediumContextStorage(@run, @context, 2);
+        t_uint64 status = TemporalTypedAccessAuthorityStatus(@arena, @ledger, @context, @activation, @parent, @parentKey, @mask, @pool);
+        if @status != 1;
+            return @status;
+        end;
+        t_uint64 row = TemporalTypedIndividualFind(@arena, @context, @parent);
+        if @row == 0 || TemporalTypedAggregateValueContent(@values, @parentKey, TemporalCellGet(@row, 5)) == 0;
+            return 0;
+        end;
+        return 1;
+    }
+
+    // SELECT observes identity only. It never grants read/write rights.
+    // The pair is not an independent authority target until a verified
+    // path-loan is admitted. Scratch/output are private disjoint storage.
+    func TemporalTypedResidentComponentSelect(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 parent,t_uint64 parentKey,t_uint64 index,t_uint64 leafKey,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        if @output == 0 || @extent < 2;
+            return 0;
+        end;
+        t_uint64 status = TemporalTypedResidentComponentStatus(@run, @context, @activation, @parent, @parentKey, @index, @leafKey, 0);
+        if @status != 1;
+            return @status;
+        end;
+        call TemporalCellSet(@output, 0, @parent);
+        call TemporalCellSet(@output, 1, @index);
+        return 1;
+    }
+
+    // A whole-parent grant covers descendants in this flat profile.
+    // Every access checks the current live parent and its current body.
+    // No stale pointer into an immutable value can confer authority.
+    func TemporalTypedResidentComponentRead(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 parent,t_uint64 parentKey,t_uint64 index,t_uint64 leafKey,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        if @output == 0 || @extent < 1;
+            return 0;
+        end;
+        t_uint64 status = TemporalTypedResidentComponentStatus(@run, @context, @activation, @parent, @parentKey, @index, @leafKey, 1);
+        if @status != 1;
+            return @status;
+        end;
+        t_uint64 row = TemporalTypedIndividualFind(TemporalTypedMediumContextStorage(@run, @context, 1), @context, @parent);
+        return TemporalTypedAggregateProject(TemporalTypedResidentAggregateArena(@run, @context), @parentKey, TemporalCellGet(@row, 5), @index, @output, @extent);
+    }
+
+    func TemporalTypedResidentComponentWrite(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 parent,t_uint64 parentKey,t_uint64 index,t_uint64 leafKey,t_uint64 bits) -> t_uint64
+    {
+        t_uint64 status = TemporalTypedResidentComponentStatus(@run, @context, @activation, @parent, @parentKey, @index, @leafKey, 2);
+        if @status != 1;
+            return @status;
+        end;
+        t_uint64 primitive = TemporalTypedFlowPrimitive(TemporalTypedInternedPool(@run), @leafKey);
+        t_uint64 row = TemporalTypedIndividualFind(TemporalTypedMediumContextStorage(@run, @context, 1), @context, @parent);
+        t_uint64 replacement = TemporalTypedAggregateReplace(TemporalTypedResidentAggregateArena(@run, @context), @parentKey, TemporalCellGet(@row, 5), @index, TemporalTypedCanonical(@primitive, @bits));
+        if @replacement == 0;
+            return 2;
+        end;
+        // Publication replaces only the parent's value handle. The
+        // earlier authorization and immutable allocation have completed.
+        call TemporalCellSet(@row, 5, @replacement);
+        return 1;
+    }
 }

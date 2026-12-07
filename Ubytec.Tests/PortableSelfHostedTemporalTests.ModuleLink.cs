@@ -652,7 +652,19 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Addr(bindings), Addr(mapping), Addr(selected), Addr(run), 16, 1, fc, ic, lc,
                 Addr(frames), fs, Addr(arena), ars, Addr(ledger), ls, Addr(operands), os, Addr(sidecar), 17,
                 Addr(values), 38, 8, 16));
-            ulong callerIdentity = 0;
+            ulong callerIdentity = 0, parentKey = 0, leafKey = 0;
+            nint component = Cells(3), componentValue = Cells(2);
+            Set(component, 2, 1234567);
+            Set(componentValue, 1, 1234567);
+            ulong Select(ulong activation, ulong index, ulong extent = 2) =>
+                Invoke("TemporalTypedResidentComponentSelect", Addr(run), 1, activation,
+                    callerIdentity, parentKey, index, leafKey, Addr(component), extent);
+            ulong ReadComponent(ulong activation, ulong index) =>
+                Invoke("TemporalTypedResidentComponentRead", Addr(run), 1, activation,
+                    callerIdentity, parentKey, index, leafKey, Addr(componentValue), 1);
+            ulong WriteComponent(ulong activation, ulong index, ulong bits) =>
+                Invoke("TemporalTypedResidentComponentWrite", Addr(run), 1, activation,
+                    callerIdentity, parentKey, index, leafKey, bits);
             for (int fuel = 0; fuel < 64 && Get(frames, 3) != 0; fuel++)
             {
                 ulong status = Invoke("TemporalTypedInternedDispatch", Addr(run), 1, Addr(output), 2);
@@ -661,14 +673,58 @@ public sealed partial class PortableSelfHostedTemporalTests
                 {
                     callerIdentity = Get(arena, 4); // first initialized root individual
                     Assert.NotEqual(0UL, callerIdentity);
+                    parentKey = Get(arena, 8);
+                    leafKey = Invoke("TemporalTypedInternScalar", Addr(pool), (ulong)PrimitiveType.Int32, 0);
+                    ulong child = Get(frames, 9);
+                    Assert.Equal(0UL, Select(child, 1, 1));
+                    Assert.Equal(0UL, Select(child, 2));
+                    Assert.Equal(1UL, Select(child, 1));
+                    Assert.Equal(callerIdentity, Get(component, 0));
+                    Assert.Equal(1UL, Get(component, 1));
+                    Assert.Equal(1UL, Select(child, 0));
+                    Assert.Equal(0UL, Get(component, 1));
+                    Assert.Equal(1UL, Select(child, 1));
+                    Assert.Equal(1UL, Get(component, 1));
+                    Assert.Equal(1UL, ReadComponent(1, 1));
+                    Assert.Equal(42UL, Get(componentValue, 0));
+                    // The actual inferred child rights, not the import
+                    // ceiling, govern each access to the selected path.
+                    if (mode == 1)
+                    {
+                        Assert.Equal(1UL, ReadComponent(child, 1));
+                        Assert.Equal(42UL, Get(componentValue, 0));
+                        Assert.Equal(6UL, WriteComponent(child, 1, 99));
+                    }
+                    else
+                    {
+                        Assert.Equal(6UL, ReadComponent(child, 1));
+                        ulong oldValue = Get(arena, 9);
+                        Assert.Equal(1UL, WriteComponent(child, 1, 99));
+                        Assert.Equal(callerIdentity, Get(arena, 4));
+                        Assert.Equal(1UL, ReadComponent(1, 1));
+                        Assert.Equal(99UL, Get(componentValue, 0));
+                        Assert.Equal(1UL, Invoke("TemporalTypedAggregateProject", Addr(values),
+                            parentKey, oldValue, 1, Addr(componentValue), 1));
+                        Assert.Equal(42UL, Get(componentValue, 0)); // immutable old alias
+                        Assert.Equal(1UL, Select(child, 1));
+                        Assert.Equal(callerIdentity, Get(component, 0));
+                        Assert.Equal(1UL, Get(component, 1));
+                    }
                 }
                 if (borrowed && status == 4 && Get(frames, 3) == 1)
                     Assert.Equal(callerIdentity, Get(output, 1));
             }
             Assert.Equal(0UL, Get(frames, 3));
             Assert.Equal(42UL, Get(output, 1));
-            Assert.Equal(mode == 1 ? 1UL : 2UL, Get(values, 3));
-            Assert.Equal(mode == 1 ? 2UL : 4UL, Get(values, 5));
+            Assert.Equal(mode == 1 ? 1UL : mode == 2 ? 3UL : 2UL, Get(values, 3));
+            Assert.Equal(mode == 1 ? 2UL : mode == 2 ? 6UL : 4UL, Get(values, 5));
+            if (borrowed)
+            {
+                Assert.Equal(0UL, ReadComponent(1, 1)); // parent retired
+                Assert.Equal(0UL, Select(1, 1));
+                Assert.Equal(1234567UL, Get(component, 2));
+                Assert.Equal(1234567UL, Get(componentValue, 1));
+            }
             Assert.Equal(borrowed ? 1UL : 0UL, Get(ledger, 3));
             // No loan row remains live after returning to the root.
             for (int i = 0; i < (int)lc; i++) Assert.Equal(0UL, Get(ledger, 4 + i * 7));
