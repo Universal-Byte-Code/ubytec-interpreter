@@ -34,6 +34,9 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             if @tag == 0;
                 return TemporalCellGet(@row, 5) != 0 || @allowVoid != 0;
             end;
+            if @tag == 3;
+                return TemporalTypedInternArrayShape(@pool, @key) != 0;
+            end;
             if @tag != 1 || TemporalCellGet(@row, 5) == 0;
                 return 0;
             end;
@@ -346,6 +349,9 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
                 return 0;
             end;
         else;
+            if TemporalTypedInternArrayShape(@pool, @key) != 0 && !TemporalTypedInternedContentValid(@run, @context, @child, @key, @bits);
+                return 0;
+            end;
             primitive = TemporalTypedInternedStoragePrimitive(@pool, @key);
             if @primitive != 0;
                 bits = TemporalTypedCanonical(@primitive, @bits);

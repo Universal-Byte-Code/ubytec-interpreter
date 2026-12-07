@@ -244,6 +244,9 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
     func TemporalTypedResidentInvocationType(t_uint64 row,t_uint64 allowVoid) -> t_uint64
     {
         t_uint64 depth = TemporalCellGet(@row, 3);
+        if TemporalCellGet(@row, 2) == 256;
+            return @depth == 0 && TemporalCellGet(@row, 1) == 33;
+        end;
         if @depth > 128 || TemporalCellGet(@row, 1) != @depth + 6 || TemporalCellGet(@row, 2) > 11;
             return 0;
         end;
@@ -269,14 +272,20 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         end;
         while @m < @count;
             caller = TemporalTypedModuleLinkRow(@modules, @m);
-            // The legacy proof algebra encodes contextual types only.
-            // Reading richer signatures is not permission to prove or run them.
+            // Contextual scalars and ordinary independent aggregate values.
+            // Component loans and common-domain module effects remain gated.
             t_uint64 types = TemporalCellGet(@caller, 4);
             i = 0;
             while @i < TemporalCellGet(@types, 3);
                 row = TemporalTypedTypeRow(@types, @i);
-                if TemporalCellGet(@row, 1) != TemporalCellGet(@row, 3) + 6;
-                    return 0;
+                if TemporalCellGet(@row, 2) == 256;
+                    if TemporalCellGet(@row, 3) != 0 || TemporalCellGet(@row, 1) != 33;
+                        return 0;
+                    end;
+                else;
+                    if TemporalCellGet(@row, 1) != TemporalCellGet(@row, 3) + 6;
+                        return 0;
+                    end;
                 end;
                 ++i;
             end;
@@ -302,7 +311,7 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
             if @sites == 0 || @effects == 0;
                 return 0;
             end;
-            if !TemporalTypedBuildSites(TemporalCellGet(@caller, 2), TemporalCellGet(@caller, 3), TemporalCellGet(@caller, 4), TemporalCellGet(@caller, 6), @sites, TemporalCellGet(@proofRow, 1));
+            if !TemporalTypedBuildSitesCore(TemporalCellGet(@caller, 2), TemporalCellGet(@caller, 3), TemporalCellGet(@caller, 4), TemporalCellGet(@caller, 6), @sites, TemporalCellGet(@proofRow, 1), 1);
                 return 0;
             end;
             ++m;
@@ -644,7 +653,7 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
                     call TemporalCellSet(@pool, 0, 0);
                     return 0;
                 end;
-                identity = TemporalTypedInternDescriptor(@pool, @bytes + @offset, @size, @scratch, @scratchExtent);
+                identity = TemporalTypedInternModuleType(@pool, @bytes, @types, @i, @scratch, @scratchExtent);
                 if @identity == 0;
                     call TemporalCellSet(@pool, 0, 0);
                     return 0;
@@ -714,7 +723,35 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         return TemporalTypedResidentWire(TemporalCellGet(@run, 13), @ordinal - 1, @wireIndex);
     }
 
+    // Existing scalar entry keeps its original run and sidecar extent.
     func TemporalTypedPrepareResidentRun(t_uint64 modules,t_uint64 proofs,t_uint64 bindings,t_uint64 mapping,t_uint64 selected,t_uint64 run,t_uint64 runExtent,t_uint64 contexts,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 residences,t_uint64 residenceExtent) -> t_uint64
+    {
+        return TemporalTypedPrepareResidentRunCore(@modules, @proofs, @bindings, @mapping, @selected, @run, @runExtent, @contexts, @frameCapacity, @individualCapacity, @loanCapacity, @frames, @frameExtent, @arenas, @arenaExtent, @loans, @loanExtent, @operands, @operandExtent, @residences, @residenceExtent, 0, 0, 0, 0);
+    }
+
+    func TemporalTypedPrepareResidentAggregateRun(t_uint64 modules,t_uint64 proofs,t_uint64 bindings,t_uint64 mapping,t_uint64 selected,t_uint64 run,t_uint64 runExtent,t_uint64 contexts,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 residences,t_uint64 residenceExtent,t_uint64 aggregateArenas,t_uint64 aggregateExtent,t_uint64 valueCapacity,t_uint64 contentCapacity) -> t_uint64
+    {
+        if @aggregateArenas == 0;
+            return 0;
+        end;
+        return TemporalTypedPrepareResidentRunCore(@modules, @proofs, @bindings, @mapping, @selected, @run, @runExtent, @contexts, @frameCapacity, @individualCapacity, @loanCapacity, @frames, @frameExtent, @arenas, @arenaExtent, @loans, @loanExtent, @operands, @operandExtent, @residences, @residenceExtent, @aggregateArenas, @aggregateExtent, @valueCapacity, @contentCapacity);
+    }
+
+    // One extra sidecar cell per context holds the private immutable
+    // value arena address. Existing sixteen-cell run directory is unchanged.
+    func TemporalTypedResidentAggregateArena(t_uint64 run,t_uint64 context) -> t_uint64
+    {
+        if @run == 0 || TemporalCellGet(@run, 0) != 2 || @context == 0 || @context > TemporalCellGet(@run, 2);
+            return 0;
+        end;
+        t_uint64 frames = TemporalTypedMediumContextStorage(@run, @context, 0);
+        if @frames == 0 || TemporalCellGet(@run, 15) != TemporalCellGet(@frames, 2) * 2 + 1;
+            return 0;
+        end;
+        return TemporalCellGet(TemporalTypedResidentFrameRow(@run, @context, 1), TemporalCellGet(@frames, 2) * 2);
+    }
+
+    func TemporalTypedPrepareResidentRunCore(t_uint64 modules,t_uint64 proofs,t_uint64 bindings,t_uint64 mapping,t_uint64 selected,t_uint64 run,t_uint64 runExtent,t_uint64 contexts,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 residences,t_uint64 residenceExtent,t_uint64 aggregateArenas,t_uint64 aggregateExtent,t_uint64 valueCapacity,t_uint64 contentCapacity) -> t_uint64
     {
         local
         {
@@ -723,6 +760,7 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
             t_uint64 operandStride 0 t_uint64 residenceStride 0 t_uint64 context 1
             t_uint64 frame 0 t_uint64 arena 0 t_uint64 ledger 0 t_uint64 stack 0
             t_uint64 side 0 t_uint64 i 0 t_uint64 activation 0 t_uint64 key 0
+            t_uint64 aggregateStride 0 t_uint64 valueArena 0 t_uint64 pool 0
         }
         if @run == 0 || @runExtent < TemporalTypedResidentRunCells();
             return 0;
@@ -755,6 +793,22 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         loanStride = TemporalTypedLoanCells(@loanCapacity);
         operandStride = TemporalTypedOperandCells(@frameCapacity);
         residenceStride = @frameCapacity * 2;
+        pool = TemporalCellGet(@mapping, 2);
+        if @aggregateArenas == 0;
+            i = 1;
+            while @i <= TemporalCellGet(@pool, 2);
+                if TemporalTypedInternArrayShape(@pool, @i) != 0;
+                    return 0;
+                end;
+                ++i;
+            end;
+        else;
+            aggregateStride = TemporalTypedAggregateArenaCells(@valueCapacity, @contentCapacity);
+            if @aggregateStride == 0 || @contexts > @aggregateExtent / @aggregateStride;
+                return 0;
+            end;
+            ++residenceStride;
+        end;
         if @frames == 0 || @arenas == 0 || @loans == 0 || @operands == 0 || @residences == 0 || @frameStride == 0 || @arenaStride == 0 || @loanStride == 0 || @operandStride == 0;
             return 0;
         end;
@@ -779,6 +833,13 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
             while @i < @residenceStride;
                 call TemporalCellSet(@side, @i, 0);
                 ++i;
+            end;
+            if @aggregateStride != 0;
+                valueArena = TemporalCellAddress(@aggregateArenas, (@context - 1) * @aggregateStride);
+                if !TemporalTypedAggregateArenaInit(@valueArena, @aggregateStride, @pool, @valueCapacity, @contentCapacity);
+                    return 0;
+                end;
+                call TemporalCellSet(@side, @frameCapacity * 2, @valueArena);
             end;
             activation = TemporalTypedActivationCall(@frame, @arena, @ledger, 0, 0, 0, @target, 4294967295, 0, 0, 0, 0);
             if @activation == 0;

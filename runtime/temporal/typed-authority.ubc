@@ -13,6 +13,11 @@ module (name:"temporal_typed_authority",version:"0.1",author:"Ubytec")
 
     func TemporalTypedBuildSites(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 extent) -> t_uint64
     {
+        return TemporalTypedBuildSitesCore(@bytes, @length, @types, @functions, @sites, @extent, 0);
+    }
+
+    func TemporalTypedBuildSitesCore(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 extent,t_uint64 conventional) -> t_uint64
+    {
         local
         {
             t_uint64 functionCount 0 t_uint64 instructionCount 0 t_uint64 needed 0
@@ -40,7 +45,11 @@ module (name:"temporal_typed_authority",version:"0.1",author:"Ubytec")
             pc = 0;
             while @pc < @codeCount;
                 call TemporalCellSet(@sites, 2 + @functionCount + @total, @cursor);
-                cursor = TemporalTypedInstructionEnd(@bytes, @length, @cursor, @types, @bindings, @arguments, @codeCount, @pc);
+                if @conventional;
+                    cursor = TemporalTypedModuleInstructionEnd(@bytes, @length, @cursor, @types, @bindings, @arguments, @codeCount, @pc);
+                else;
+                    cursor = TemporalTypedInstructionEnd(@bytes, @length, @cursor, @types, @bindings, @arguments, @codeCount, @pc);
+                end;
                 if @cursor == 0;
                     return 0;
                 end;

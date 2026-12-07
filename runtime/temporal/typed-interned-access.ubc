@@ -133,6 +133,9 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
         if @tag == 0;
             return TemporalCellGet(@row, 5) != 0;
         end;
+        if @tag == 3;
+            return TemporalTypedAggregateValueContent(TemporalTypedResidentAggregateArena(@run, @context), @key, @bits) != 0;
+        end;
         if @tag == 1;
             return TemporalTypedInternedAccessRow(@run, @context, @activation, @bits, TemporalCellGet(@row, 3), 0) != 0;
         end;
