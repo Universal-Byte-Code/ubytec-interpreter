@@ -239,4 +239,143 @@ public sealed partial class PortableSelfHostedTemporalTests
         }
         finally { foreach (nint p in imageAllocations) Marshal.FreeHGlobal(p); }
     }
+
+    [Fact]
+    public void NativeConventionalRecursiveModulesInferActualTransitiveEffects()
+    {
+        PortableEntityTypeEntry I(int depth = 0) => new(PrimitiveType.Int64, TypeModifiers.None, depth);
+        var boolean = new PortableEntityTypeEntry(PrimitiveType.Bool, TypeModifiers.None, 0);
+        PortableTypedInstruction Push(ulong value) => new(Op.Push, LiteralType: I(), LiteralBits: value);
+        PortableTypedInstruction Flag(bool value) => new(Op.Push, LiteralType: boolean, LiteralBits: value ? 1UL : 0UL);
+        var read = PortableLoanAccess.Read;
+        var write = PortableLoanAccess.Read | PortableLoanAccess.Write;
+        byte[] Image(PortableTypedBinaryPlan plan)
+        {
+            byte[] ast = PortableBinaryCodec.Encode(new(0, 0,
+                [new((ushort)PortableModuleSectionKind.SemanticAst, PortableModuleSectionFlags.Critical, "{}"u8.ToArray())], null));
+            return PortableTypedBinary.EncodeModule(ast, plan);
+        }
+        // A(true) -> B() -> A(false). Both branches participate in
+        // static inference; at execution the boolean makes recursion finite.
+        PortableTypedBinaryPlan A(bool mutates, PortableLoanAccess limit)
+        {
+            var code = new List<PortableTypedInstruction>
+            {
+                new(Op.Designate, 1), new(Op.Evaluate), new(Op.BranchFalse, 7),
+                new(Op.Designate, 0), new(Op.Evaluate), new(Op.Call, 2), new(Op.Return)
+            };
+            if (mutates)
+                code.AddRange([new(Op.Designate, 0), new(Op.Evaluate), Push(73), new(Op.Store)]);
+            code.AddRange([new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]);
+            return new(0,
+                [new([I()], 0, I(), [Push(42), new(Op.Initialize, 0), new(Op.Designate, 0),
+                    Flag(true), new(Op.Call, 1), new(Op.Evaluate), new(Op.Return)]),
+                 new([I(1), boolean], 2, I(1), code.ToArray()),
+                 new([I(1)], 1, I(1), [new(Op.Trap)])],
+                [new(2, "b", "bounce", new([limit], [0]))], [new("recur", 1)]);
+        }
+        var b = new PortableTypedBinaryPlan(PortableTypedBinary.NoEntry,
+            [new([I(1)], 1, I(1), [new(Op.Designate, 0), new(Op.Evaluate), Flag(false),
+                new(Op.Call, 1), new(Op.Return)]),
+             new([I(1), boolean], 2, I(1), [new(Op.Trap)])],
+            [new(1, "a", "recur", new([write, PortableLoanAccess.None], [0]))], [new("bounce", 0)]);
+        byte[] registry = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        int prove = runtime.AuthorityEntries["TemporalTypedProveConventionalImages"];
+        int effect = runtime.AuthorityEntries["TemporalTypedEffectGet"];
+        int resolve = runtime.AuthorityEntries["TemporalTypedResolveResidentCall"];
+        void Case(bool mutates, PortableLoanAccess limit, bool expected)
+        {
+            var supplied = new PortableLinkInput[] { new("a", Image(A(mutates, limit))), new("b", Image(b)) };
+            var allocations = new List<nint>();
+            nint Alloc(int cells)
+            {
+                nint p = Marshal.AllocHGlobal(checked(cells * 8));
+                allocations.Add(p);
+                return p;
+            }
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            void Set(nint p, int i, ulong value) => Marshal.WriteInt64(p, i * 8, unchecked((long)value));
+            ulong Get(nint p, int i) => unchecked((ulong)Marshal.ReadInt64(p, i * 8));
+            nint Copy(byte[] data)
+            {
+                nint p = Alloc((data.Length + 7) / 8);
+                Marshal.Copy(data, 0, p, data.Length);
+                return p;
+            }
+            try
+            {
+                nint images = Alloc(20), modules = Alloc(20), bindings = Alloc(11), proofs = Alloc(8),
+                    flow = Alloc(8192), work = Alloc(8192), view = Alloc(3), selected = Alloc(2),
+                    destination = Alloc(3);
+                nint[] effects = [Alloc(128), Alloc(128)];
+                for (int i = 0; i < supplied.Length; i++)
+                {
+                    byte[] name = Encoding.UTF8.GetBytes(supplied[i].Module);
+                    byte[] image = supplied[i].Image;
+                    ulong[] row = [Addr(Copy(name)), (ulong)name.Length, Addr(Copy(image)), (ulong)image.Length,
+                        Addr(Alloc(64)), 64, Addr(Alloc(64)), 64, Addr(Alloc(64)), 64];
+                    for (int j = 0; j < row.Length; j++) Set(images, i * 10 + j, row[j]);
+                    ulong[] proofRow = [Addr(Alloc(128)), 128, Addr(effects[i]), 128];
+                    for (int j = 0; j < proofRow.Length; j++) Set(proofs, i * 4 + j, proofRow[j]);
+                }
+                Set(bindings, 10, 1234567);
+                Set(destination, 2, 1234567);
+                ulong[] args = [Addr(images), 20, 2, Addr(modules), 20, Addr(Copy("a"u8.ToArray())), 1,
+                    Addr(selected), 2, Addr(bindings), 10, Addr(Copy(registry)), (ulong)registry.Length,
+                    Addr(proofs), 8, Addr(flow), 8192, Addr(work), 8192, Addr(view), 3];
+                Assert.Equal(expected ? 1UL : 0UL, runtime.Image.Invoke(prove, args.AsSpan()));
+                Assert.Equal(expected ? 2UL : 0UL, Get(bindings, 0));
+                Assert.Equal(1234567UL, Get(bindings, 10));
+                if (!expected)
+                {
+                    Assert.Throws<InvalidDataException>(() => PortableTypedModuleLinker.Link(supplied, "a"));
+                    return;
+                }
+                var managed = PortableTypedModuleLinker.Link(supplied, "a");
+                Assert.Equal(2UL, Get(bindings, 1));
+                Assert.Equal(new ulong[] { 0, 2, 1, 0, 1, 1, 0, 1 },
+                    Enumerable.Range(2, 8).Select(i => Get(bindings, i)).ToArray());
+                var summaries = PortableDesignationProvenance.InferModule(managed.Plan.Functions);
+                for (int m = 0; m < managed.Modules.Count; m++)
+                {
+                    var residence = managed.Modules[m];
+                    for (int f = 0; f < residence.Functions.Count; f++)
+                    {
+                        int actual = residence.Imports.TryGetValue(f, out var provider)
+                            ? managed.Modules[provider.Module].Map.Functions[provider.Function]
+                            : residence.Map.Functions[f];
+                        for (int i = 0; i < residence.Functions[f].ArgumentCount; i++)
+                        {
+                            var summary = summaries[actual];
+                            ulong mask = (ulong)summary.Access[i] | (summary.ReturnArguments.Contains(i) ? 4UL : 0UL);
+                            ulong[] readArgs = [Addr(effects[m]), (ulong)f, (ulong)i];
+                            Assert.Equal(mask, runtime.Image.Invoke(effect, readArgs.AsSpan()));
+                        }
+                    }
+                }
+                void Resolve(ulong module, ulong function, ulong pc, ulong targetModule, ulong targetFunction)
+                {
+                    ulong[] call = [Addr(modules), 2, Addr(bindings), Addr(proofs), module, function, pc, Addr(destination), 2];
+                    Assert.Equal(1UL, runtime.Image.Invoke(resolve, call.AsSpan()));
+                    Assert.Equal(targetModule, Get(destination, 0));
+                    Assert.Equal(targetFunction, Get(destination, 1));
+                }
+                Resolve(0, 0, 4, 0, 1);
+                Resolve(0, 1, 5, 1, 0);
+                Resolve(1, 0, 3, 0, 1);
+                Assert.Equal(1234567UL, Get(destination, 2));
+                var execution = PortableTypedReference.RunModules(supplied, "a");
+                Assert.Equal(mutates ? 73L : 42L, execution.Value!.Value.Bits);
+                Assert.Equal(new uint[] { 0, 1, 0, 1 },
+                    execution.Activations.Where(x => x.Kind == PortableLifecycleKind.Enter).Select(x => x.FunctionIndex));
+            }
+            finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }
+        }
+        Case(false, read, true);
+        Case(true, write, true);
+        // Only A has a direct STORE. B's inferred write is propagated
+        // through its import of A; A's read-only import of B must fail.
+        Case(true, read, false);
+    }
 }
