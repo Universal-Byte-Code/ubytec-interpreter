@@ -127,6 +127,7 @@ module (name:"temporal_typed_admission",version:"0.1",author:"Ubytec")
             t_uint64 wireVersion 0 t_uint64 entryIndex 0 t_uint64 functionCount 0 t_uint64 typeCount 0
             t_uint64 cursor 48 t_uint64 i 0 t_uint64 size 0 t_uint64 depthCode 0 t_uint64 header 36
             t_uint64 previousOffset 0 t_uint64 previousSize 0 t_uint64 row 0
+            t_uint64 aggregate 0 t_uint64 primitive 0
         }
         if @length < 16 || @length > 16_777_216 || @extent < 5;
             return 0;
@@ -165,10 +166,14 @@ module (name:"temporal_typed_admission",version:"0.1",author:"Ubytec")
             if @size > @length - @cursor;
                 return 0;
             end;
-            if @batch == 2 || @batch == 3;
-                depthCode = TemporalTypedDomainType(@bytes + @cursor, @size);
+            if @batch == 3;
+                depthCode = TemporalTypedModuleType(@bytes + @cursor, @size);
             else;
-                depthCode = TemporalTypedScalarType(@bytes + @cursor, @size);
+                if @batch == 2;
+                    depthCode = TemporalTypedDomainType(@bytes + @cursor, @size);
+                else;
+                    depthCode = TemporalTypedScalarType(@bytes + @cursor, @size);
+                end;
             end;
             if @depthCode == 0;
                 return 0;
@@ -179,12 +184,27 @@ module (name:"temporal_typed_admission",version:"0.1",author:"Ubytec")
             row = TemporalTypedTypeRow(@directory, @i);
             call TemporalCellSet(@row, 0, @cursor);
             call TemporalCellSet(@row, 1, @size);
-            call TemporalCellSet(@row, 2, TemporalAuthorityReadByte(@bytes, @cursor + @size - 5));
+            if @depthCode > 256;
+                aggregate = 1;
+                primitive = 256;
+                depthCode = @depthCode - 256;
+            else;
+                primitive = TemporalAuthorityReadByte(@bytes, @cursor + @size - 5);
+            end;
+            call TemporalCellSet(@row, 2, @primitive);
             call TemporalCellSet(@row, 3, @depthCode - 1);
             previousOffset = @cursor;
             previousSize = @size;
             cursor = @cursor + @size;
             ++i;
+        end;
+        // Conventional aggregate references have a closed table immediately
+        // after the canonical type directory. Other profiles are unchanged.
+        if @aggregate != 0;
+            cursor = TemporalTypedModuleAggregatePrefix(@bytes, @length, @cursor, @directory, @extent, @typeCount);
+            if @cursor == 0;
+                return 0;
+            end;
         end;
         // At least the minimum managed function record size must remain.
         if @functionCount * 22 > @length - @cursor;

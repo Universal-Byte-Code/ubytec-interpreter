@@ -197,4 +197,71 @@ public sealed partial class PortableSelfHostedTemporalTests
             Marshal.FreeHGlobal(scratch);
         }
     }
+
+    [Fact]
+    public void NativeConventionalModuleProjectsAggregateTypesAndOpcodes()
+    {
+        var contract = PortableAggregateContract.Bind(
+            StaticStorageLayout.ArrayOf(StaticStorageLayout.Scalar(new(PrimitiveType.Int32), 8), 2),
+            new NominalTypeCatalog([]), new Dictionary<Guid, NominalTypeUse>());
+        var aggregate = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(contract.Fingerprint));
+        var scalar = new PortableEntityTypeEntry(PrimitiveType.Int32, TypeModifiers.None, 0);
+        var plan = new PortableTypedBinaryPlan(0, [new([], 0, scalar,
+            [new(Op.Push, LiteralType: scalar, LiteralBits: 17),
+             new(Op.Push, LiteralType: scalar, LiteralBits: 42),
+             new(Op.Pack, LiteralType: aggregate, AggregateContract: contract),
+             new(Op.Project, 1, LiteralType: aggregate, AggregateContract: contract),
+             new(Op.Return)])]);
+        byte[] valid = PortableTypedBinary.EncodePayload(plan);
+        PortableTypedRawVerifier.Verify(valid);
+        byte[] registry = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        int entry = runtime.AuthorityEntries["TemporalTypedReadModuleContracts"];
+        var allocations = new List<nint>();
+        nint Allocate(int bytes)
+        {
+            nint p = Marshal.AllocHGlobal(bytes);
+            allocations.Add(p);
+            return p;
+        }
+        try
+        {
+            nint bytes = Allocate(valid.Length), types = Allocate(128 * 8), functions = Allocate(64 * 8),
+                contracts = Allocate(64 * 8), binding = Allocate(registry.Length);
+            Marshal.Copy(registry, 0, binding, registry.Length);
+            ulong Addr(nint p) => unchecked((ulong)(nuint)p);
+            ulong Check(byte[] payload, ulong typeExtent = 127)
+            {
+                Marshal.Copy(payload, 0, bytes, payload.Length);
+                ulong[] args = [Addr(bytes), (ulong)payload.Length, Addr(types), typeExtent,
+                    Addr(functions), 64, Addr(contracts), 64, Addr(binding), (ulong)registry.Length];
+                return runtime.Image.Invoke(entry, args.AsSpan());
+            }
+            Marshal.WriteInt64(types, 127 * 8, 7654321);
+            Assert.Equal(1UL, Check(valid));
+            Assert.Equal(1L, Marshal.ReadInt64(contracts));
+            Assert.Equal(5L, Marshal.ReadInt64(functions, 8));
+            Assert.Equal(0UL, Check(valid, 16)); // no aggregate proof scratch
+            int table = 16;
+            int typeCount = BinaryPrimitives.ReadInt32LittleEndian(valid.AsSpan(12));
+            int fingerprint = -1;
+            for (int i = 0; i < typeCount; i++)
+            {
+                int size = BinaryPrimitives.ReadInt32LittleEndian(valid.AsSpan(table));
+                if (valid[table + 4] == 3) fingerprint = table + 5;
+                table += size + 4;
+            }
+            Assert.True(fingerprint >= 0);
+            var unknown = valid.ToArray();
+            unknown[fingerprint] ^= 1;
+            Assert.Equal(0UL, Check(unknown)); // exact reference missing
+            var tampered = valid.ToArray();
+            tampered[table + 4 + 4 + 32 + 4] ^= 1;
+            Assert.Equal(0UL, Check(tampered));
+            Assert.Equal(0UL, Check(valid[..^1]));
+            Assert.Equal(1UL, Check(valid));
+            Assert.Equal(7654321L, Marshal.ReadInt64(types, 127 * 8));
+        }
+        finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }
+    }
 }

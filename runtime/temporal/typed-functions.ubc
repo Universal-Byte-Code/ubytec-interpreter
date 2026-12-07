@@ -259,7 +259,7 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
             return 0;
         end;
         if @fn == TemporalCellGet(@directory, 1);
-            if @arguments != 0 || TemporalCellGet(TemporalTypedTypeRow(@directory, @resultIndex), 3) != 0;
+            if @arguments != 0 || TemporalCellGet(TemporalTypedTypeRow(@directory, @resultIndex), 3) != 0 || TemporalCellGet(@typeRow, 2) == 256;
                 return 0;
             end;
         end;
@@ -306,7 +306,11 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
                     return 0;
                 end;
             end;
-            cursor = TemporalTypedInstructionEnd(@bytes, @length, @cursor, @directory, @bindings, @arguments, @codeCount, @i);
+            if @profile == 3;
+                cursor = TemporalTypedModuleInstructionEnd(@bytes, @length, @cursor, @directory, @bindings, @arguments, @codeCount, @i);
+            else;
+                cursor = TemporalTypedInstructionEnd(@bytes, @length, @cursor, @directory, @bindings, @arguments, @codeCount, @i);
+            end;
             if @cursor == 0;
                 return 0;
             end;

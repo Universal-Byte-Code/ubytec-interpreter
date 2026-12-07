@@ -251,9 +251,13 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
             pc = 0;
             cursor = TemporalCellGet(@row, 5);
             while @pc < @codeCount;
-                op = TemporalTypedIdentity(@bytes, @length, @cursor, 20);
-                if @op == 17;
-                    cells = TemporalTypedModuleChargeType(@types, @used, TemporalReadU32(@bytes, @cursor + 1), @cells);
+                op = TemporalTypedModuleIdentity(@bytes, @length, @cursor);
+                if @op == 17 || (@op >= 264 && @op <= 268);
+                    index = @cursor + 1;
+                    if @op >= 264;
+                        index = @cursor + 3;
+                    end;
+                    cells = TemporalTypedModuleChargeType(@types, @used, TemporalReadU32(@bytes, @index), @cells);
                     if @cells == 0;
                         return 0;
                     end;
@@ -274,7 +278,7 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
                     end;
                     edges = @edges - @charge;
                 end;
-                cursor = TemporalTypedInstructionEnd(@bytes, @length, @cursor, @types, @bindings, @arguments, @codeCount, @pc);
+                cursor = TemporalTypedModuleInstructionEnd(@bytes, @length, @cursor, @types, @bindings, @arguments, @codeCount, @pc);
                 if @cursor == 0;
                     return 0;
                 end;
@@ -604,5 +608,179 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
             ++i;
         end;
         return @cursor == @length;
+    }
+
+    // Structural recursive type codec: scalar result depth+1 or
+    // aggregate result 256+depth+1. The directory uses private sentinel
+    // 256 for aggregate terminals; it is not a scalar primitive opcode.
+    func TemporalTypedModuleType(t_uint64 bytes,t_uint64 size) -> t_uint64
+    {
+        local
+        {
+            t_uint64 cursor 0 t_uint64 depth 0 t_uint64 tag 0
+        }
+        if @bytes == 0 || @size < 6 || @size > 2209;
+            return 0;
+        end;
+        while @cursor < @size;
+            tag = TemporalAuthorityReadByte(@bytes, @cursor);
+            if @tag == 0;
+                return TemporalTypedDomainType(@bytes, @size);
+            end;
+            if @tag == 3;
+                if @size - @cursor != 33;
+                    return 0;
+                end;
+                return 257 + @depth;
+            end;
+            if @depth >= 128;
+                return 0;
+            end;
+            if @tag == 1;
+                ++cursor;
+            else;
+                if @tag != 2 || @size - @cursor < 17;
+                    return 0;
+                end;
+                if TemporalTypedWireU64(@bytes, @cursor + 1) == 0 && TemporalTypedWireU64(@bytes, @cursor + 9) == 0;
+                    return 0;
+                end;
+                cursor = @cursor + 17;
+            end;
+            ++depth;
+        end;
+        return 0;
+    }
+
+    // The scratch layout extends the type rows and existing type-use bitset:
+    // 44 SHA cells, followed by (fingerprint offset, referenced) per contract.
+    // SHA verification precedes all reference lookups. No copies of descriptors.
+    func TemporalTypedModuleAggregatePrefix(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 types,t_uint64 extent,t_uint64 typeCount) -> t_uint64
+    {
+        local
+        {
+            t_uint64 size 0 t_uint64 count 0 t_uint64 baseIndex 0 t_uint64 scratch 0
+            t_uint64 rows 0 t_uint64 start 0 t_uint64 offset 0 t_uint64 i 0
+            t_uint64 row 0 t_uint64 fingerprint 0 t_uint64 lo 0 t_uint64 hi 0 t_uint64 mid 0
+            t_uint64 target 0 t_uint64 order 0 t_uint64 found 0
+        }
+        if @cursor > @length || @length - @cursor < 4;
+            return 0;
+        end;
+        size = TemporalReadU32(@bytes, @cursor);
+        start = @cursor + 4;
+        if @size < 4 || @size > @length - @start;
+            return 0;
+        end;
+        count = TemporalReadU32(@bytes, @start);
+        baseIndex = 5 + @typeCount * 4 + (@typeCount + 63) / 64;
+        if @count == 0 || @count > 4096 || @baseIndex > @extent || @extent - @baseIndex < 44 || @count > (@extent - @baseIndex - 44) / 2;
+            return 0;
+        end;
+        scratch = TemporalCellAddress(@types, @baseIndex);
+        rows = TemporalCellAddress(@scratch, 44);
+        if !TemporalTypedVerifyAggregateTable(@bytes + @start, @size, @scratch, 352);
+            return 0;
+        end;
+        offset = @start + 4;
+        while @i < @count;
+            row = TemporalCellAddress(@rows, @i * 2);
+            call TemporalCellSet(@row, 0, @offset);
+            call TemporalCellSet(@row, 1, 0);
+            offset = @offset + 36 + TemporalReadU32(@bytes, @offset + 32);
+            ++i;
+        end;
+        i = 0;
+        while @i < @typeCount;
+            row = TemporalTypedTypeRow(@types, @i);
+            if TemporalCellGet(@row, 2) == 256;
+                fingerprint = TemporalCellGet(@row, 0) + TemporalCellGet(@row, 1) - 32;
+                lo = 0;
+                hi = @count;
+                found = 0;
+                while @lo < @hi && @found == 0;
+                    mid = @lo + (@hi - @lo) / 2;
+                    row = TemporalCellAddress(@rows, @mid * 2);
+                    target = TemporalCellGet(@row, 0);
+                    if TemporalAuthorityBytesEqual(@bytes, @target, @fingerprint, 32);
+                        call TemporalCellSet(@row, 1, 1);
+                        found = 1;
+                    else;
+                        order = TemporalTypedBytesLess(@bytes, @target, 32, @fingerprint, 32);
+                        if @order != 0;
+                            lo = @mid + 1;
+                        else;
+                            hi = @mid;
+                        end;
+                    end;
+                end;
+                if @found == 0;
+                    return 0;
+                end;
+            end;
+            ++i;
+        end;
+        i = 0;
+        while @i < @count;
+            if TemporalCellGet(TemporalCellAddress(@rows, @i * 2), 1) == 0;
+                return 0;
+            end;
+            ++i;
+        end;
+        return @start + @size;
+    }
+
+    // The structural v20 module profile additionally recognizes FF F0
+    // 08..0C. The closed execution decoder is intentionally unchanged.
+    func TemporalTypedModuleIdentity(t_uint64 bytes,t_uint64 length,t_uint64 cursor) -> t_uint64
+    {
+        if @cursor < @length && @length - @cursor >= 3;
+            if TemporalAuthorityReadByte(@bytes, @cursor) == 255 && TemporalAuthorityReadByte(@bytes, @cursor + 1) == 240;
+                t_uint64 op = TemporalAuthorityReadByte(@bytes, @cursor + 2);
+                if @op >= 8 && @op <= 12;
+                    return 256 + @op;
+                end;
+            end;
+        end;
+        return TemporalTypedIdentity(@bytes, @length, @cursor, 20);
+    }
+
+    func TemporalTypedModuleInstructionEnd(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 types,t_uint64 bindings,t_uint64 arguments,t_uint64 codeCount,t_uint64 pc) -> t_uint64
+    {
+        t_uint64 op = TemporalTypedModuleIdentity(@bytes, @length, @cursor);
+        if @op >= 512;
+            return 0;
+        end;
+        if @op < 264 || @op > 268;
+            if @op == 17;
+                if @length - @cursor < 13 || !TemporalTypedIndex(@bytes, @length, @cursor + 1, TemporalCellGet(@types, 3));
+                    return 0;
+                end;
+                if TemporalCellGet(TemporalTypedTypeRow(@types, TemporalReadU32(@bytes, @cursor + 1)), 2) == 256;
+                    return 0;
+                end;
+            end;
+            return TemporalTypedInstructionEnd(@bytes, @length, @cursor, @types, @bindings, @arguments, @codeCount, @pc);
+        end;
+        cursor = @cursor + 3;
+        if !TemporalTypedIndex(@bytes, @length, @cursor, TemporalCellGet(@types, 3));
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedTypeRow(@types, TemporalReadU32(@bytes, @cursor));
+        if TemporalCellGet(@row, 2) != 256 || TemporalCellGet(@row, 3) != 0;
+            return 0;
+        end;
+        cursor = @cursor + 4;
+        if @op == 265 || @op == 266 || @op == 268;
+            t_uint64 bound = 4096;
+            if @op == 268;
+                bound = 131072;
+            end;
+            if !TemporalTypedIndex(@bytes, @length, @cursor, @bound);
+                return 0;
+            end;
+            cursor = @cursor + 4;
+        end;
+        return @cursor;
     }
 }
