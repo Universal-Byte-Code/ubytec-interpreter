@@ -32,7 +32,7 @@ in 5.60 runner-minutes. Measure repeated runs before assigning cause to
 variability. Explore persistent tool execution to eliminate repeated CI
 bootstrap; keep GitHub as durable version control and independent validation.
 
-### Sites-hosted development plugin — feasibility, not implemented
+### Sites-hosted development plugin — operational local validation
 
 Goal: ChatGPT subscription provides reasoning; private development service
 provides compilation, test execution and profiling, without a second model
@@ -59,7 +59,56 @@ cancellation and artifact retrieval. Stage 3: safe build/runtime caching
 keyed by exact inputs, target/toolchain and profile; audit and benchmark.
 Use server-side secrets and authenticated service requests, never browser
 credentials or public unauthenticated execution endpoints. Review networking,
-authorization and quotas before deployment; no connection or VPS is assumed.
+authorization and quotas before deployment.
+
+Observed 2026-12-07: Extend0 Worker on a dedicated Linux x64 VPS (2 vCPU,
+approximately 4 GB RAM, 2,200 MiB job limit) successfully built and tested the
+repository with network-isolated ordinary commands. The lexical repair at
+[165b989](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/165b989124cd900f2b6b955f4c5d34f950df7b6a)
+eliminated accumulating TextMate scopes and the compiler theme fetch.
+Worker job c5cafa11e4064018882008e70398bac5 passed 3,739 tests and the exact
+TRX evidence gate in 225.912 s, with 1,484,087,296 bytes peak job memory
+and no OOM. The corresponding draft GitHub .NET run 47886880631 passed.
+This is Linux iteration evidence, not full cross-platform integration.
+Branch fetch authorization for the integration branch remains open.
+
+### Local native runtime test cache
+
+Experimental test-only cache, explicitly enabled with
+`UBYTEC_NATIVE_TEST_CACHE=/absolute/private/local/directory` on Linux x64.
+Do not place it in a shared or untrusted directory, restore it from an
+external artifact, or use it for fresh-build conformance. The owner can
+write native code; SHA-256 detects accidental corruption, not hostile writers.
+CI ignores the opt-in. Use an ordinary uncached test run after changing the
+compiler, runtime, lexicon, toolchain or environment.
+
+The key conservatively covers composed runtime source, compiler/test and
+dependency binaries (including the embedded grammar), .NET/runtime identity,
+NASM executable bytes/path, architecture and build profile. Reuse is scoped
+to a stable trusted local host, not a hermetic cross-host build attestation.
+A single checksummed entry contains function names and native image bytes.
+Validate the entry table and publish via atomic rename; never return stale
+bytes when a fresh build fails. The 64 MiB per-entry storage threshold is
+only a cache policy, not a guest resource limit. No production execution
+contract or security authority is altered.
+
+Initial paired measurement on the same worker, same executable test build,
+same test `ScalarInlineNestedCallsMatchTypedTemporalRuntime`:
+
+| Cache | Worker wall time | Peak job memory | Outcome |
+| --- | ---: | ---: | --- |
+| Miss (17686a36b1b84ca0b0cd400088a401c1) | 33.480 s | 929,325,056 B | 1 passed |
+| Hit (9f2bfb2a3c534a0bb85c423f904fc5c9) | 4.779 s | 152,150,016 B | 1 passed |
+
+Native image 1,160,356 B; NASM phase on miss 3,325.3 ms. About 7.0x
+lower elapsed time and 83.6% lower peak job memory for this focused
+test. These are development-loop measurements, not runtime throughput or
+full-suite speedups. The cache regression verifies exact reuse, corruption,
+mismatched keys, build failure propagation, invalid entry offsets and
+actual execution of the cached image. Fresh-build suite job
+c18786855e3b4e5ba0807d755893a628 passed all 3,740 tests, zero failed/skipped,
+and the exact TRX evidence gate (195.277 s, peak 1,105,518,592 B, no OOM).
+Full Windows/integration validation remains open.
 
 ## Further research
 

@@ -45,6 +45,14 @@ internal static partial class NativeStack
         private bool disposed;
 
         internal Resident(PortableX64Compilation compilation, bool minimalAssemblyOptimization = false)
+            : this(Assemble(compilation, minimalAssemblyOptimization), compilation.FunctionLabels.Count)
+        {
+        }
+
+        // Test-only build artifact. The existing verified lowering remains the
+        // source of the bytes; mapping never grants guest-controlled authority.
+        internal static byte[] Assemble(PortableX64Compilation compilation, bool minimalAssemblyOptimization = false,
+            string? assembler = null)
         {
             ArgumentNullException.ThrowIfNull(compilation);
             if (RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
@@ -101,7 +109,7 @@ internal static partial class NativeStack
                 string source = Path.Combine(directory, "runtime.asm");
                 string binary = Path.Combine(directory, "runtime.bin");
                 File.WriteAllText(source, asm.ToString());
-                var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("UBYTEC_NASM") ?? "nasm")
+                var start = new ProcessStartInfo(assembler ?? Environment.GetEnvironmentVariable("UBYTEC_NASM") ?? "nasm")
                 {
                     RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true
                 };
@@ -117,9 +125,18 @@ internal static partial class NativeStack
                 Console.WriteLine($"resident-native-assembly: {timer.Elapsed.TotalMilliseconds:F1} ms, {code.Length} bytes");
             }
             finally { Directory.Delete(directory, true); }
+            return code;
+        }
 
+        internal Resident(byte[] code, int functionCount)
+        {
+            ArgumentNullException.ThrowIfNull(code);
+            if (RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
+                !(OperatingSystem.IsWindows() || OperatingSystem.IsLinux()))
+                throw new PlatformNotSupportedException("Native opcode tests require Windows/Linux x64.");
+            if (functionCount <= 0) throw new InvalidDataException("Missing resident functions.");
             size = code.Length;
-            int header = checked((compilation.FunctionLabels.Count + 1) * 8);
+            int header = checked((functionCount + 1) * 8);
             if (size <= header) throw new InvalidDataException("Truncated resident image.");
             ulong ReadOffset(int index)
             {
@@ -129,7 +146,7 @@ internal static partial class NativeStack
                 return value;
             }
             ulong bridge = ReadOffset(0);
-            offsets = Enumerable.Range(1, compilation.FunctionLabels.Count).Select(ReadOffset).ToArray();
+            offsets = Enumerable.Range(1, functionCount).Select(ReadOffset).ToArray();
             executable = Allocate(size);
             try
             {

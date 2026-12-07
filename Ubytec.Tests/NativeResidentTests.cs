@@ -6,6 +6,51 @@ namespace Ubytec.Tests;
 public sealed class NativeResidentTests
 {
     [Fact]
+    public void PrivateCacheReusesExactArtifactAndRebuildsCorruptOrDifferentEntries()
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-cache-test-").FullName;
+        try
+        {
+            var compiled = new PortableX64Compilation("bits 64\nsection .text\nanswer:\nmov rax, 42\nret\n", ["answer"], [], []);
+            var artifact = new NativeRuntimeTestCache.Artifact(["answer"], NativeStack.Resident.Assemble(compiled));
+            string key = new string('A', 64);
+            var cache = new NativeRuntimeTestCache(directory, key, "unused");
+            int builds = 0;
+            NativeRuntimeTestCache.Artifact Build()
+            {
+                ++builds;
+                return artifact;
+            }
+            Assert.Equal(artifact.Code, cache.GetOrBuild(Build).Code);
+            var hit = cache.GetOrBuild(() => throw new InvalidOperationException("Unexpected rebuild."));
+            Assert.Equal(artifact.FunctionNames, hit.FunctionNames);
+            Assert.Equal(artifact.Code, hit.Code);
+            using (var image = new NativeStack.Resident(hit.Code, hit.FunctionNames.Length))
+                Assert.Equal(42UL, image.Invoke(0, ReadOnlySpan<ulong>.Empty));
+            Assert.Equal(1, builds);
+
+            string file = Path.Combine(directory, key + ".image");
+            byte[] corrupt = File.ReadAllBytes(file);
+            corrupt[^1] ^= 0x80;
+            File.WriteAllBytes(file, corrupt);
+            Assert.Throws<InvalidOperationException>(() => cache.GetOrBuild(
+                () => throw new InvalidOperationException("Build failed.")));
+            Assert.Equal(artifact.Code, cache.GetOrBuild(Build).Code);
+            Assert.Equal(2, builds);
+
+            string otherKey = new string('B', 64);
+            var other = new NativeRuntimeTestCache(directory, otherKey, "unused");
+            File.Copy(file, Path.Combine(directory, otherKey + ".image"));
+            Assert.Equal(artifact.Code, other.GetOrBuild(Build).Code);
+            Assert.Equal(3, builds);
+            var invalid = new NativeRuntimeTestCache(directory, new string('C', 64), "unused");
+            Assert.Throws<InvalidDataException>(() => invalid.GetOrBuild(
+                () => new NativeRuntimeTestCache.Artifact(["answer"], new byte[24])));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
     public void SameImageSupportsIndependentConcurrentCallsAndExactStackAbi()
     {
         // Source-order pushes: last argument is closest to the return address.

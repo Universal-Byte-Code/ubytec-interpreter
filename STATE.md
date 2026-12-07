@@ -1,7 +1,7 @@
 # Current engineering state
 
 Snapshot: 2026-12-07, parent revision
-[679ab288](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/679ab288e6b2992c07328dee4d5e8412ae9cf6cd).
+[165b989](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/165b989124cd900f2b6b955f4c5d34f950df7b6a).
 This file records checkpoints, not current live CI or a completion percentage.
 Re-read exact branch, PR and test evidence before continuing.
 
@@ -29,16 +29,21 @@ Re-read exact branch, PR and test evidence before continuing.
   regression from this uncontrolled comparison. Full Windows/corpus and
   research were intentionally not executed in this iteration.
 
+- Extend0 Worker is operational for isolated Linux x64 development on a
+  dedicated 2-vCPU VPS. The compiler theme and scope-accumulation fix at
+  165b989 passed 3,739 tests locally and draft GitHub .NET iteration.
+- Native runtime test cache: explicit trusted-local opt-in, disabled in CI.
+  Same focused test: 33.480 s cold, 4.779 s warm. Uncached full regression
+  passed 3,740 tests and exact conformance on the worker. See RESEARCH.md
+  for job IDs, measured memory, scope and caveats. Full integration remains open.
+  Worker fetch authorization still excludes the integration branch.
+
 ## Next checkpoint
 
-Consolidate the fast development loop: measure phase timing and runner
-variability, identify native bootstrap/test bottlenecks, then evaluate
-safe exact-input build reuse and selective testing. No alternate cell size
-or activation-layout implementation has been introduced yet.
-
-In parallel, investigate a private Sites-hosted MCP plugin connecting to
-an isolated persistent development service. This is a feasibility study,
-not an installed or verified integration; no VPS purchase is needed until
-a minimal end-to-end probe succeeds. See RESEARCH.md.
-
-Then begin certified activation geometry (ROADMAP item 2).
+Begin certified activation geometry (ROADMAP item 2): extract per-function
+evaluation height and lexical depth from successful static verification,
+without altering runtime layout or resource semantics. Verify independent
+bounds and measure the potential storage reduction before introducing a
+variable-sized activation layout. Keep complete parity and existing
+resource/failure contracts intact. No alternate cell size or activation
+layout has been introduced yet.

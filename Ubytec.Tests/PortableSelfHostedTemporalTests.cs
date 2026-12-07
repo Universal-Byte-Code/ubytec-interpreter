@@ -12619,31 +12619,43 @@ public sealed partial class PortableSelfHostedTemporalTests
     private static readonly Lazy<RuntimeCompilation> NativeRuntime = new(() =>
     {
         string source = TemporalRuntimeSource.Compose(Path.Combine(AppContext.BaseDirectory, "temporal-runtime"));
-        var compiled = SourceCompiler.CompileSemantic(source, processImage: false);
-        var functions = compiled.Module.Functions.ToArray();
-        Assert.All(functions, f =>
+        var cache = NativeRuntimeTestCache.Open(source);
+        NativeRuntimeTestCache.Artifact Build()
         {
-            Assert.Empty(f.Locals?.Functions ?? []);
-            Assert.Empty(f.Locals?.Actions ?? []);
-        });
-        int Entry(string name)
+            var compiled = SourceCompiler.CompileSemantic(source, processImage: false);
+            var functions = compiled.Module.Functions.ToArray();
+            Assert.All(functions, f =>
+            {
+                Assert.Empty(f.Locals?.Functions ?? []);
+                Assert.Empty(f.Locals?.Actions ?? []);
+            });
+            string[] names = functions.Select(f => f.Name).ToArray();
+            byte[] runtime = PortableModuleFormat.Encode(compiled.Module,
+                contractManifest: null, includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
+                executionProfile: PortableExecutionProfile.UnsafeCells, omitSyntaxTokens: true);
+            Assert.InRange(runtime.Length, 1, PortableModuleFormat.MaxModuleBytes);
+            var native = TemporalRuntimeSource.CompileWithAffineForm(runtime, Entry(names, "TemporalTypedAffinePoweredFormNative"));
+            Assert.Contains("; certified affine dynamic form; trusted runtime helper", native.Assembly);
+            return new NativeRuntimeTestCache.Artifact(names, NativeStack.Resident.Assemble(native,
+                minimalAssemblyOptimization: true, assembler: cache?.Assembler));
+        }
+        static int Entry(string[] names, string name)
         {
-            int index = Array.FindIndex(functions, f => f.Name == name);
+            int index = Array.IndexOf(names, name);
             Assert.True(index >= 0, $"Missing runtime entry '{name}'.");
             return index;
         }
-        byte[] runtime = PortableModuleFormat.Encode(compiled.Module,
-            contractManifest: null, includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
-            executionProfile: PortableExecutionProfile.UnsafeCells, omitSyntaxTokens: true);
-        Assert.InRange(runtime.Length, 1, PortableModuleFormat.MaxModuleBytes);
-        var authorityEntries = functions.Where(f => f.Name.StartsWith("TemporalAuthority", StringComparison.Ordinal) || f.Name.StartsWith("Sha", StringComparison.Ordinal) || f.Name.StartsWith("TemporalTyped", StringComparison.Ordinal) || f.Name == "TemporalRunPreparedOwned")
-            .ToDictionary(f => f.Name, f => Entry(f.Name), StringComparer.Ordinal);
-        // The immutable RX mapping is owned by this process-wide lazy fixture. Each call
-        // retains the original caller-owned state and stack ABI. The OS retires the mapping
-        // at test-host exit; no mutable session memory is stored in the image.
-        var native = TemporalRuntimeSource.CompileWithAffineForm(runtime, Entry("TemporalTypedAffinePoweredFormNative"));
-        Assert.Contains("; certified affine dynamic form; trusted runtime helper", native.Assembly);
-        return new RuntimeCompilation(new NativeStack.Resident(native, minimalAssemblyOptimization: true), Entry("TemporalRun"), Entry("TemporalRunModule"), Entry("TemporalAdmit"), authorityEntries);
+        var artifact = cache is null ? Build() : cache.GetOrBuild(Build);
+        var authorityEntries = artifact.FunctionNames.Select((name, index) => (name, index))
+            .Where(f => f.name.StartsWith("TemporalAuthority", StringComparison.Ordinal) || f.name.StartsWith("Sha", StringComparison.Ordinal) || f.name.StartsWith("TemporalTyped", StringComparison.Ordinal) || f.name == "TemporalRunPreparedOwned")
+            .ToDictionary(f => f.name, f => f.index, StringComparer.Ordinal);
+        // Only immutable RX code is shared. Each invocation retains the original
+        // caller-owned state and stack ABI; fresh CI runs never read this cache.
+        int raw = Entry(artifact.FunctionNames, "TemporalRun");
+        int module = Entry(artifact.FunctionNames, "TemporalRunModule");
+        int admission = Entry(artifact.FunctionNames, "TemporalAdmit");
+        return new RuntimeCompilation(new NativeStack.Resident(artifact.Code, artifact.FunctionNames.Length),
+            raw, module, admission, authorityEntries);
     });
 
     [Theory]
