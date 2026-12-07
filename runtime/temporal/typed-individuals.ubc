@@ -276,4 +276,143 @@ module (name:"temporal_typed_individuals",version:"0.1",author:"Ubytec")
         end;
         return @removed;
     }
+
+    // Separate immutable aggregate value arena, private to one context.
+    // Header: marker, exact type pool, value capacity, value count,
+    // content capacity (u64 cells), cumulative allocated content cells.
+    // Rows: exact terminal type key, content offset. Value IDs are
+    // one-based row ordinals, NOT individual IDs or raw pointers.
+    // The 16 MiB lifetime content limit matches managed PortableAggregateValue.
+    func TemporalTypedAggregateArenaCells(t_uint64 values,t_uint64 content) -> t_uint64
+    {
+        if @values == 0 || @content == 0 || @values > @content || @content > 2_097_152;
+            return 0;
+        end;
+        return 6 + @values * 2 + @content;
+    }
+
+    func TemporalTypedAggregateArenaInit(t_uint64 arena,t_uint64 extent,t_uint64 pool,t_uint64 values,t_uint64 content) -> t_uint64
+    {
+        if @arena == 0 || @extent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@arena, 0, 0);
+        t_uint64 needed = TemporalTypedAggregateArenaCells(@values, @content);
+        if @needed == 0 || @needed > @extent || @pool == 0 || TemporalCellGet(@pool, 0) != 1 || TemporalCellGet(@pool, 3) != 0;
+            return 0;
+        end;
+        call TemporalCellSet(@arena, 1, @pool);
+        call TemporalCellSet(@arena, 2, @values);
+        call TemporalCellSet(@arena, 3, 0);
+        call TemporalCellSet(@arena, 4, @content);
+        call TemporalCellSet(@arena, 5, 0);
+        call TemporalCellSet(@arena, 0, 1);
+        return 1;
+    }
+
+    func TemporalTypedAggregateValueRow(t_uint64 arena,t_uint64 identity) -> t_uint64 => TemporalCellAddress(@arena, 6 + (@identity - 1) * 2);
+
+    func TemporalTypedAggregateContent(t_uint64 arena,t_uint64 offset) -> t_uint64 => TemporalCellAddress(@arena, 6 + TemporalCellGet(@arena, 2) * 2 + @offset);
+
+    func TemporalTypedAggregateShape(t_uint64 arena,t_uint64 key) -> t_uint64
+    {
+        if @arena == 0 || TemporalCellGet(@arena, 0) != 1;
+            return 0;
+        end;
+        return TemporalTypedInternArrayShape(TemporalCellGet(@arena, 1), @key);
+    }
+
+    func TemporalTypedAggregateValueContent(t_uint64 arena,t_uint64 key,t_uint64 identity) -> t_uint64
+    {
+        t_uint64 shape = TemporalTypedAggregateShape(@arena, @key);
+        if @shape == 0 || @identity == 0 || @identity > TemporalCellGet(@arena, 3);
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedAggregateValueRow(@arena, @identity);
+        t_uint64 offset = TemporalCellGet(@row, 1);
+        t_uint64 used = TemporalCellGet(@arena, 5);
+        if TemporalCellGet(@row, 0) != @key || @offset > @used || @shape / 256 > @used - @offset;
+            return 0;
+        end;
+        return TemporalTypedAggregateContent(@arena, @offset);
+    }
+
+    // A successful PACK allocates exactly one immutable body. All inputs
+    // are preflighted; failed quota or type checks consume no identity.
+    // Source is a disjoint private array of canonical scalar bit cells.
+    func TemporalTypedAggregatePack(t_uint64 arena,t_uint64 key,t_uint64 source,t_uint64 extent) -> t_uint64
+    {
+        t_uint64 shape = TemporalTypedAggregateShape(@arena, @key);
+        if @shape == 0 || @source == 0;
+            return 0;
+        end;
+        t_uint64 count = @shape / 256;
+        t_uint64 primitive = @shape % 256;
+        t_uint64 used = TemporalCellGet(@arena, 5);
+        t_uint64 values = TemporalCellGet(@arena, 3);
+        if @extent != @count || @used > TemporalCellGet(@arena, 4) || @count > TemporalCellGet(@arena, 4) - @used || @values >= TemporalCellGet(@arena, 2);
+            return 0;
+        end;
+        if !TemporalTypedJournalDisjoint(@arena, TemporalTypedAggregateArenaCells(TemporalCellGet(@arena, 2), TemporalCellGet(@arena, 4)), @source, @count);
+            return 0;
+        end;
+        t_uint64 i 0;
+        while @i < @count;
+            if TemporalTypedCanonical(@primitive, TemporalCellGet(@source, @i)) != TemporalCellGet(@source, @i);
+                return 0;
+            end;
+            ++i;
+        end;
+        call TemporalTypedFlowCopy(@source, TemporalTypedAggregateContent(@arena, @used), @count);
+        t_uint64 identity = @values + 1;
+        t_uint64 row = TemporalTypedAggregateValueRow(@arena, @identity);
+        call TemporalCellSet(@row, 0, @key);
+        call TemporalCellSet(@row, 1, @used);
+        call TemporalCellSet(@arena, 5, @used + @count);
+        call TemporalCellSet(@arena, 3, @identity);
+        return @identity;
+    }
+
+    // PROJECT copies a scalar, not a component designation. The latter
+    // must resolve through the parent individual/authority separately.
+    func TemporalTypedAggregateProject(t_uint64 arena,t_uint64 key,t_uint64 identity,t_uint64 index,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        t_uint64 source = TemporalTypedAggregateValueContent(@arena, @key, @identity);
+        if @source == 0 || @index >= TemporalTypedAggregateShape(@arena, @key) / 256 || @output == 0 || @extent < 1;
+            return 0;
+        end;
+        if !TemporalTypedJournalDisjoint(@arena, TemporalTypedAggregateArenaCells(TemporalCellGet(@arena, 2), TemporalCellGet(@arena, 4)), @output, 1);
+            return 0;
+        end;
+        call TemporalCellSet(@output, 0, TemporalCellGet(@source, @index));
+        return 1;
+    }
+
+    // Copy-on-write for a component update. The caller must separately
+    // prove the parent individual and write rights before publishing the
+    // replacement handle. Old aliases remain immutable.
+    func TemporalTypedAggregateReplace(t_uint64 arena,t_uint64 key,t_uint64 identity,t_uint64 index,t_uint64 bits) -> t_uint64
+    {
+        t_uint64 source = TemporalTypedAggregateValueContent(@arena, @key, @identity);
+        if @source == 0;
+            return 0;
+        end;
+        t_uint64 shape = TemporalTypedAggregateShape(@arena, @key);
+        t_uint64 count = @shape / 256;
+        t_uint64 used = TemporalCellGet(@arena, 5);
+        t_uint64 values = TemporalCellGet(@arena, 3);
+        if @index >= @count || TemporalTypedCanonical(@shape % 256, @bits) != @bits || @used > TemporalCellGet(@arena, 4) || @count > TemporalCellGet(@arena, 4) - @used || @values >= TemporalCellGet(@arena, 2);
+            return 0;
+        end;
+        t_uint64 destination = TemporalTypedAggregateContent(@arena, @used);
+        call TemporalTypedFlowCopy(@source, @destination, @count);
+        call TemporalCellSet(@destination, @index, @bits);
+        t_uint64 replacement = @values + 1;
+        t_uint64 row = TemporalTypedAggregateValueRow(@arena, @replacement);
+        call TemporalCellSet(@row, 0, @key);
+        call TemporalCellSet(@row, 1, @used);
+        call TemporalCellSet(@arena, 5, @used + @count);
+        call TemporalCellSet(@arena, 3, @replacement);
+        return @replacement;
+    }
 }

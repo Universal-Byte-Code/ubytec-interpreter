@@ -38,7 +38,7 @@ module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
             t_uint64 modulus 0 t_uint64 bucket 0 t_uint64 buckets 0 t_uint64 probes 0
             t_uint64 identity 0
         }
-        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || @tag > 2;
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || @tag > 3;
             return 0;
         end;
         if @tag == 0;
@@ -46,13 +46,23 @@ module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
                 return 0;
             end;
         else;
-            if !TemporalTypedInternValid(@pool, @content) || (@tag == 1 && (@lo != 0 || @hi != 0)) || (@tag == 2 && @lo == 0 && @hi == 0);
-                return 0;
-            end;
-            row = TemporalTypedInternRow(@pool, @content);
-            depth = TemporalCellGet(@row, 4) + 1;
-            if @depth > 128 || TemporalCellGet(@row, 5) == 0 || @primitive != TemporalCellGet(@row, 5) || @flags != TemporalCellGet(@row, 6);
-                return 0;
+            if @tag == 3;
+                // The independent aggregate contract is exactly the
+                // canonical fixed scalar array (count, leaf primitive).
+                // Its verified descriptor has a unique representation.
+                // Keep the existing closed-medium pool format unchanged.
+                if TemporalCellGet(@pool, 3) != 0 || @lo == 0 || @lo > 4096 || @hi == 0 || @hi > 11 || @content != 0 || @primitive != 256 || @flags != 0;
+                    return 0;
+                end;
+            else;
+                if !TemporalTypedInternValid(@pool, @content) || (@tag == 1 && (@lo != 0 || @hi != 0)) || (@tag == 2 && @lo == 0 && @hi == 0);
+                    return 0;
+                end;
+                row = TemporalTypedInternRow(@pool, @content);
+                depth = TemporalCellGet(@row, 4) + 1;
+                if @depth > 128 || TemporalCellGet(@row, 5) == 0 || @primitive != TemporalCellGet(@row, 5) || @flags != TemporalCellGet(@row, 6);
+                    return 0;
+                end;
             end;
         end;
         capacity = TemporalCellGet(@pool, 1);
@@ -101,7 +111,7 @@ module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
     // the executable. Evaluating it returns its already interned suffix.
     func TemporalTypedInternDesignate(t_uint64 pool,t_uint64 content,t_uint64 tag,t_uint64 lo,t_uint64 hi) -> t_uint64
     {
-        if !TemporalTypedInternValid(@pool, @content) || @tag == 0;
+        if !TemporalTypedInternValid(@pool, @content) || @tag == 0 || @tag > 2;
             return 0;
         end;
         t_uint64 row = TemporalTypedInternRow(@pool, @content);
@@ -415,5 +425,78 @@ module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
             ++i;
         end;
         return 1;
+    }
+
+    // Exact aggregate terminal in a zero-wire resident DAG. No truncated
+    // fingerprint, pointer or local wire ordinal enters type equality.
+    // The pair is a lossless key for the admitted 16-byte descriptor.
+    func TemporalTypedInternArray(t_uint64 pool,t_uint64 count,t_uint64 primitive) -> t_uint64
+    {
+        return TemporalTypedInternNode(@pool, 3, @count, @primitive, 0, 256, 0);
+    }
+
+    func TemporalTypedInternArrayShape(t_uint64 pool,t_uint64 key) -> t_uint64
+    {
+        if !TemporalTypedInternValid(@pool, @key);
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedInternRow(@pool, @key);
+        if TemporalCellGet(@row, 0) != 3;
+            return 0;
+        end;
+        return TemporalCellGet(@row, 1) * 256 + TemporalCellGet(@row, 2);
+    }
+
+    // Consume a privately verified conventional type directory. Aggregate
+    // descriptors have already passed canonical SHA-256 reference checks;
+    // look up the exact descriptor shape before interning its layers.
+    // This is a type construction helper, never an execution admission.
+    func TemporalTypedInternModuleType(t_uint64 pool,t_uint64 bytes,t_uint64 types,t_uint64 index,t_uint64 scratch,t_uint64 extent) -> t_uint64
+    {
+        if @pool == 0 || @bytes == 0 || @types == 0 || TemporalCellGet(@types, 0) != 20 || @index >= TemporalCellGet(@types, 3);
+            return 0;
+        end;
+        t_uint64 row = TemporalTypedTypeRow(@types, @index);
+        t_uint64 descriptor = @bytes + TemporalCellGet(@row, 0);
+        t_uint64 size = TemporalCellGet(@row, 1);
+        if TemporalCellGet(@row, 2) != 256;
+            return TemporalTypedInternDescriptor(@pool, @descriptor, @size, @scratch, @extent);
+        end;
+        t_uint64 shape = TemporalTypedModuleAggregateShape(@bytes, @types, @index);
+        t_uint64 depth = TemporalCellGet(@row, 3);
+        if @shape == 0 || @depth > 128 || @scratch == 0 || @extent < @depth || TemporalTypedModuleType(@descriptor, @size) != 257 + @depth;
+            return 0;
+        end;
+        t_uint64 cursor 0;
+        t_uint64 i 0;
+        while @i < @depth;
+            call TemporalCellSet(@scratch, @i, @cursor);
+            if TemporalAuthorityReadByte(@descriptor, @cursor) == 2;
+                cursor = @cursor + 17;
+            else;
+                ++cursor;
+            end;
+            ++i;
+        end;
+        t_uint64 identity = TemporalTypedInternArray(@pool, @shape / 256, @shape % 256);
+        if @identity == 0;
+            return 0;
+        end;
+        while @i != 0;
+            --i;
+            cursor = TemporalCellGet(@scratch, @i);
+            t_uint64 tag = TemporalAuthorityReadByte(@descriptor, @cursor);
+            t_uint64 lo 0;
+            t_uint64 hi 0;
+            if @tag == 2;
+                lo = TemporalTypedWireU64(@descriptor, @cursor + 1);
+                hi = TemporalTypedWireU64(@descriptor, @cursor + 9);
+            end;
+            identity = TemporalTypedInternDesignate(@pool, @identity, @tag, @lo, @hi);
+            if @identity == 0;
+                return 0;
+            end;
+        end;
+        return @identity;
     }
 }

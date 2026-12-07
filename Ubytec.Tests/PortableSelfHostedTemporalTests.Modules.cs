@@ -295,6 +295,61 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(0UL, Check(valid[..^1]));
             Assert.Equal(1UL, Check(valid));
             Assert.Equal(7654321L, Marshal.ReadInt64(types, 127 * 8));
+            ulong Invoke(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries[name], args.AsSpan());
+            nint pool = Allocate((5 + 32 * 9 + 1) * 8), scratch = Allocate(128 * 8);
+            Marshal.WriteInt64(pool, (5 + 32 * 9) * 8, 7654321);
+            Assert.Equal(1UL, Invoke("TemporalTypedInternEmpty", Addr(pool), 5 + 32 * 9, 32, 0));
+            int aggregateIndex = Enumerable.Range(0, typeCount).Single(i =>
+                Marshal.ReadInt64(types, (5 + i * 4 + 2) * 8) == 256);
+            ulong key = Invoke("TemporalTypedInternModuleType", Addr(pool), Addr(bytes), Addr(types),
+                (ulong)aggregateIndex, Addr(scratch), 128);
+            Assert.NotEqual(0UL, key);
+            ulong primitive = (ulong)PrimitiveType.Int32;
+            Assert.Equal(512UL + primitive, Invoke("TemporalTypedInternArrayShape", Addr(pool), key));
+            Assert.Equal(key, Invoke("TemporalTypedInternArray", Addr(pool), 2, primitive));
+            ulong wrong = Invoke("TemporalTypedInternArray", Addr(pool), 3, primitive);
+            Assert.NotEqual(key, wrong);
+            Assert.NotEqual(key, Invoke("TemporalTypedInternArray", Addr(pool), 2, (ulong)PrimitiveType.UInt32));
+            ulong designation = Invoke("TemporalTypedInternDesignate", Addr(pool), key, 1, 0, 0);
+            Assert.NotEqual(0UL, designation);
+            Assert.Equal(key, Invoke("TemporalTypedInternEvaluate", Addr(pool), designation));
+            Assert.Equal(0UL, Invoke("TemporalTypedInternArrayShape", Addr(pool), designation));
+            Assert.Equal(0UL, Invoke("TemporalTypedInternArray", Addr(pool), 4097, primitive));
+            Assert.Equal(7654321L, Marshal.ReadInt64(pool, (5 + 32 * 9) * 8));
+
+            nint arena = Allocate(15 * 8), source = Allocate(2 * 8), output = Allocate(2 * 8);
+            Marshal.WriteInt64(arena, 14 * 8, 7654321);
+            Marshal.WriteInt64(output, 8, 7654321);
+            Marshal.WriteInt64(source, 0, 17);
+            Marshal.WriteInt64(source, 8, 42);
+            Assert.Equal(14UL, Invoke("TemporalTypedAggregateArenaCells", 2, 4));
+            Assert.Equal(1UL, Invoke("TemporalTypedAggregateArenaInit", Addr(arena), 14, Addr(pool), 2, 4));
+            ulong Pack(ulong type, ulong count) =>
+                Invoke("TemporalTypedAggregatePack", Addr(arena), type, Addr(source), count);
+            ulong Project(ulong type, ulong id, ulong index) =>
+                Invoke("TemporalTypedAggregateProject", Addr(arena), type, id, index, Addr(output), 1);
+            Assert.Equal(0UL, Pack(key, 1));
+            Assert.Equal(0UL, Pack(wrong, 2));
+            Assert.Equal(1UL, Pack(key, 2));
+            Marshal.WriteInt64(source, 8, 99);
+            Assert.Equal(1UL, Project(key, 1, 1));
+            Assert.Equal(42L, Marshal.ReadInt64(output));
+            Assert.Equal(0UL, Project(wrong, 1, 1));
+            Assert.Equal(0UL, Project(key, 1, 2));
+            Assert.Equal(0UL, Project(key, 2, 0));
+            Assert.Equal(2UL, Invoke("TemporalTypedAggregateReplace", Addr(arena), key, 1, 1, 73));
+            Assert.Equal(1UL, Project(key, 2, 1));
+            Assert.Equal(73L, Marshal.ReadInt64(output));
+            Assert.Equal(1UL, Project(key, 1, 1));
+            Assert.Equal(42L, Marshal.ReadInt64(output));
+            Assert.Equal(0UL, Pack(key, 2)); // cumulative lifetime quota
+            Assert.Equal(0UL, Invoke("TemporalTypedAggregateReplace", Addr(arena), key, 2, 0, 1));
+            Assert.Equal(2L, Marshal.ReadInt64(arena, 3 * 8));
+            Assert.Equal(4L, Marshal.ReadInt64(arena, 5 * 8));
+            Assert.Equal(7654321L, Marshal.ReadInt64(arena, 14 * 8));
+            Assert.Equal(7654321L, Marshal.ReadInt64(output, 8));
+
         }
         finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }
     }
