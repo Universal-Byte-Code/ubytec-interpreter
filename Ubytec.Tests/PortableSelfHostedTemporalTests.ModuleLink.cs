@@ -277,6 +277,51 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(0UL, Key(0, Get(consumerTypes, 3)));
             Assert.Equal(1234567UL, Get(pool, 5 + 64 * 9));
             Assert.Equal(1234567UL, Get(mapping, 64));
+            // Execute through the actual shared interned dispatcher, not
+            // a separate interpreter or a rewritten globally indexed plan.
+            ulong Size(string name, ulong capacity)
+            {
+                ulong[] args = [capacity];
+                return runtime.Image.Invoke(runtime.AuthorityEntries[name], args.AsSpan());
+            }
+            const ulong frameCapacity = 8, individualCapacity = 32, loanCapacity = 32;
+            ulong frameCells = Size("TemporalTypedActivationCells", frameCapacity);
+            ulong arenaCells = Size("TemporalTypedIndividualCells", individualCapacity);
+            ulong loanCells = Size("TemporalTypedLoanCells", loanCapacity);
+            ulong operandCells = Size("TemporalTypedOperandCells", frameCapacity);
+            nint run = Cells(17), frames = Cells((int)frameCells), arena = Cells((int)arenaCells),
+                loans = Cells((int)loanCells), operands = Cells((int)operandCells),
+                residences = Cells(17), output = Cells(3);
+            Set(run, 16, 1234567);
+            Set(residences, 16, 1234567);
+            Set(output, 2, 1234567);
+            ulong[] prepare = [Address(projected), Address(proofs), Address(bindings), Address(mapping),
+                Address(selected), Address(run), 16, 1, frameCapacity, individualCapacity, loanCapacity,
+                Address(frames), frameCells, Address(arena), arenaCells, Address(loans), loanCells,
+                Address(operands), operandCells, Address(residences), 16];
+            Assert.Equal(1UL, runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedPrepareResidentRun"], prepare.AsSpan()));
+            ulong[] step = [Address(run), 1, Address(output), 2];
+            int dispatch = runtime.AuthorityEntries["TemporalTypedInternedDispatch"];
+            var entered = new List<(ulong Module, ulong Function)> { (0, 0) };
+            for (int fuel = 0; fuel < 64 && Get(frames, 3) != 0; fuel++)
+            {
+                ulong status = runtime.Image.Invoke(dispatch, step.AsSpan());
+                Assert.Contains(status, new ulong[] { 1, 3, 4 });
+                if (status == 3)
+                {
+                    int depth = (int)Get(frames, 3);
+                    entered.Add((Get(residences, (depth - 1) * 2 + 1) - 1,
+                        Get(frames, 5 + (depth - 1) * 4 + 1)));
+                }
+            }
+            Assert.Equal(0UL, Get(frames, 3));
+            Assert.Equal(42UL, Get(output, 1));
+            Assert.Equal(new (ulong, ulong)[] { (0, 0), (1, 1) }, entered.ToArray());
+            Assert.Equal(0UL, Get(residences, 0));
+            Assert.Equal(0UL, Get(residences, 2));
+            Assert.Equal(1234567UL, Get(residences, 16));
+            Assert.Equal(1234567UL, Get(run, 16));
+            Assert.Equal(1234567UL, Get(output, 2));
             Assert.Equal(1234567UL, Get(projected, 20));
             Assert.Equal(1234567UL, Get(bindings, 6));
             Assert.Equal(1234567UL, Get(selected, 2));

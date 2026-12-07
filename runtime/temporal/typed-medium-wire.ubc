@@ -382,12 +382,21 @@ module (name:"temporal_typed_medium_wire",version:"0.1",author:"Ubytec")
     // Select 0 frames, 1 arena, 2 loans, 3 operands.
     func TemporalTypedMediumContextStorage(t_uint64 run,t_uint64 context,t_uint64 storageKind) -> t_uint64
     {
-        if @run == 0 || TemporalCellGet(@run, 0) != 1 || @storageKind > 3 || @context == 0 || @context > TemporalCellGet(@run, 2);
+        if @run == 0 || @storageKind > 3 || @context == 0 || @context > TemporalCellGet(@run, 2);
             return 0;
         end;
         t_uint64 receipt = TemporalCellGet(@run, 1);
-        if @receipt == 0 || TemporalCellGet(@receipt, 0) != 4;
+        if @receipt == 0;
             return 0;
+        end;
+        if TemporalCellGet(@run, 0) == 2;
+            if TemporalCellGet(@receipt, 0) != 2 || TemporalCellGet(TemporalCellGet(@run, 13), 0) != 1;
+                return 0;
+            end;
+        else;
+            if TemporalCellGet(@run, 0) != 1 || TemporalCellGet(@receipt, 0) != 4;
+                return 0;
+            end;
         end;
         t_uint64 index = 3 + @storageKind * 2;
         return TemporalCellAddress(TemporalCellGet(@run, @index), (@context - 1) * TemporalCellGet(@run, @index + 1));

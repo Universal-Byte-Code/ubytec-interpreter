@@ -17,16 +17,19 @@ module (name:"temporal_typed_interned_dispatch",version:"0.1",author:"Ubytec")
             t_uint64 bindingIndex 0 t_uint64 region 0 t_uint64 primitive 0 t_uint64 first 0 t_uint64 second 0
             t_uint64 stackIndex 0 t_uint64 changedHeight 0 t_uint64 status 0 t_uint64 blockMark 0
             t_uint64 inputs 0 t_uint64 completion 0 t_uint64 leftKey 0 t_uint64 rightKey 0
+            t_uint64 ordinal 0 t_uint64 moduleRow 0
         }
         pool = TemporalTypedInternedPool(@run);
         if @pool == 0 || @output == 0 || @extent < 2;
             return 0;
         end;
         receipt = TemporalCellGet(@run, 1);
-        bytes = TemporalCellGet(@receipt, 1);
-        length = TemporalCellGet(@receipt, 2);
-        functions = TemporalCellGet(@receipt, 8);
-        sites = TemporalCellGet(@receipt, 9);
+        if TemporalCellGet(@run, 0) == 1;
+            bytes = TemporalCellGet(@receipt, 1);
+            length = TemporalCellGet(@receipt, 2);
+            functions = TemporalCellGet(@receipt, 8);
+            sites = TemporalCellGet(@receipt, 9);
+        end;
         frames = TemporalTypedMediumContextStorage(@run, @context, 0);
         arena = TemporalTypedMediumContextStorage(@run, @context, 1);
         operands = TemporalTypedMediumContextStorage(@run, @context, 3);
@@ -38,6 +41,17 @@ module (name:"temporal_typed_interned_dispatch",version:"0.1",author:"Ubytec")
             return 0;
         end;
         depth = TemporalCellGet(@frames, 3);
+        if TemporalCellGet(@run, 0) == 2;
+            ordinal = TemporalTypedResidentFrameModule(@run, @context, @frames, @depth);
+            if @ordinal == 0;
+                return 0;
+            end;
+            moduleRow = TemporalTypedModuleLinkRow(TemporalCellGet(@run, 11), @ordinal - 1);
+            bytes = TemporalCellGet(@moduleRow, 2);
+            length = TemporalCellGet(@moduleRow, 3);
+            functions = TemporalCellGet(@moduleRow, 6);
+            sites = TemporalCellGet(TemporalTypedModuleProofRow(TemporalCellGet(@run, 12), @ordinal - 1), 0);
+        end;
         activation = TemporalCellGet(@frame, 0);
         fn = TemporalCellGet(@frame, 1);
         if @fn >= TemporalCellGet(@functions, 0);
@@ -94,7 +108,7 @@ module (name:"temporal_typed_interned_dispatch",version:"0.1",author:"Ubytec")
                 if @height == 64;
                     return 0;
                 end;
-                key = TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, @offset + 1));
+                key = TemporalTypedResidentFrameWire(@run, @pool, @ordinal, TemporalReadU32(@bytes, @offset + 1));
                 if !TemporalTypedFlowOrdinary(@pool, @key);
                     return 0;
                 end;
@@ -109,7 +123,7 @@ module (name:"temporal_typed_interned_dispatch",version:"0.1",author:"Ubytec")
                     if @bindingIndex >= TemporalCellGet(@row, 1);
                         return 0;
                     end;
-                    key = TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + @bindingIndex * 4));
+                    key = TemporalTypedResidentFrameWire(@run, @pool, @ordinal, TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + @bindingIndex * 4));
                     region = TemporalTypedScopeResolve(@scope, @activation, TemporalReadU32(@bytes, TemporalCellGet(@row, 6) + @bindingIndex * 4));
                     if @region == 0 || !TemporalTypedInternValid(@pool, @key);
                         return 0;
@@ -308,7 +322,9 @@ module (name:"temporal_typed_interned_dispatch",version:"0.1",author:"Ubytec")
         if !TemporalTypedScopeTransition(@bytes, @row, @pc, @nextPc, @scope, @arena, @context, @activation) || (@blockMark != 0 && TemporalCellGet(@scope, 1) == 0);
             // Mutation may already have occurred. Discard this run.
             call TemporalCellSet(@run, 0, 0);
-            call TemporalCellSet(@receipt, 0, 0);
+            if @ordinal == 0;
+                call TemporalCellSet(@receipt, 0, 0);
+            end;
             return 0;
         end;
         if @blockMark != 0;

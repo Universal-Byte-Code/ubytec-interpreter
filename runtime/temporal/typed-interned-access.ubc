@@ -5,11 +5,17 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
     // without the dispatcher's independently verified operand state.
     func TemporalTypedInternedPool(t_uint64 run) -> t_uint64
     {
-        if @run == 0 || TemporalCellGet(@run, 0) != 1;
+        if @run == 0;
             return 0;
         end;
         t_uint64 receipt = TemporalCellGet(@run, 1);
-        if @receipt == 0 || TemporalCellGet(@receipt, 0) != 4;
+        if TemporalCellGet(@run, 0) == 2;
+            if @receipt == 0 || TemporalCellGet(@receipt, 0) != 2 || TemporalCellGet(TemporalCellGet(@run, 13), 0) != 1;
+                return 0;
+            end;
+            return TemporalCellGet(TemporalCellGet(@run, 13), 2);
+        end;
+        if TemporalCellGet(@run, 0) != 1 || @receipt == 0 || TemporalCellGet(@receipt, 0) != 4;
             return 0;
         end;
         return TemporalCellGet(@receipt, 15);
@@ -21,7 +27,7 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
     func TemporalTypedInternedCommonSlot(t_uint64 run,t_uint64 context,t_uint64 key,t_uint64 identity,t_uint64 required) -> t_uint64
     {
         t_uint64 pool = TemporalTypedInternedPool(@run);
-        if @pool == 0;
+        if @pool == 0 || TemporalCellGet(@run, 0) != 1;
             return 0;
         end;
         return TemporalTypedInternedCommonSlotCore(TemporalCellGet(TemporalCellGet(@run, 1), 12), @pool, @context, @key, @identity, @required);
@@ -60,7 +66,7 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
 
     func TemporalTypedInternedCommonResolved(t_uint64 run,t_uint64 context,t_uint64 key,t_uint64 identity,t_uint64 required) -> t_uint64
     {
-        if TemporalTypedInternedPool(@run) == 0;
+        if TemporalTypedInternedPool(@run) == 0 || TemporalCellGet(@run, 0) != 1;
             return 0;
         end;
         return TemporalTypedInternedCommonResolvedCore(TemporalCellGet(@run, 1), @context, @key, @identity, @required);

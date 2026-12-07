@@ -42,22 +42,25 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             t_uint64 arity 0 t_uint64 keys 0 t_uint64 values 0 t_uint64 i 0
             t_uint64 key 0 t_uint64 bits 0 t_uint64 content 0 t_uint64 mask 0
             t_uint64 loanCount 0 t_uint64 frame 0 t_uint64 status 0
+            t_uint64 ordinal 0 t_uint64 targetOrdinal 0 t_uint64 moduleRow 0 t_uint64 callKey 0 t_uint64 side 0
         }
         pool = TemporalTypedInternedPool(@run);
         if @pool == 0;
             return 0;
         end;
         receipt = TemporalCellGet(@run, 1);
-        bytes = TemporalCellGet(@receipt, 1);
-        length = TemporalCellGet(@receipt, 2);
-        functions = TemporalCellGet(@receipt, 8);
-        sites = TemporalCellGet(@receipt, 9);
-        effects = TemporalCellGet(@receipt, 16);
+        if TemporalCellGet(@run, 0) == 1;
+            bytes = TemporalCellGet(@receipt, 1);
+            length = TemporalCellGet(@receipt, 2);
+            functions = TemporalCellGet(@receipt, 8);
+            sites = TemporalCellGet(@receipt, 9);
+            effects = TemporalCellGet(@receipt, 16);
+        end;
         frames = TemporalTypedMediumContextStorage(@run, @context, 0);
         arena = TemporalTypedMediumContextStorage(@run, @context, 1);
         ledger = TemporalTypedMediumContextStorage(@run, @context, 2);
         operands = TemporalTypedMediumContextStorage(@run, @context, 3);
-        if @frames == 0 || @arena == 0 || @ledger == 0 || @operands == 0 || TemporalCellGet(@effects, 0) != TemporalCellGet(@functions, 0) || TemporalCellGet(@effects, 1) != 0;
+        if @frames == 0 || @arena == 0 || @ledger == 0 || @operands == 0;
             return 0;
         end;
         parent = TemporalTypedActivationTop(@frames);
@@ -65,6 +68,17 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
         t_uint64 capacity = TemporalCellGet(@frames, 2);
         if @parent == 0 || TemporalTypedActivationCells(@capacity) == 0 || @depth > @capacity || TemporalCellGet(@frames, 4) == 0xFFFF_FFFF_FFFF_FFFF;
             return 0;
+        end;
+        if TemporalCellGet(@run, 0) == 2;
+            ordinal = TemporalTypedResidentFrameModule(@run, @context, @frames, @depth);
+            if @ordinal == 0;
+                return 0;
+            end;
+            moduleRow = TemporalTypedModuleLinkRow(TemporalCellGet(@run, 11), @ordinal - 1);
+            bytes = TemporalCellGet(@moduleRow, 2);
+            length = TemporalCellGet(@moduleRow, 3);
+            functions = TemporalCellGet(@moduleRow, 6);
+            sites = TemporalCellGet(TemporalTypedModuleProofRow(TemporalCellGet(@run, 12), @ordinal - 1), 0);
         end;
         caller = TemporalCellGet(@parent, 0);
         fn = TemporalCellGet(@parent, 1);
@@ -77,7 +91,20 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             return 0;
         end;
         target = TemporalReadU32(@bytes, @offset + 1);
-        if @target >= TemporalCellGet(@functions, 0);
+        if @ordinal != 0;
+            callKey = TemporalTypedResidentCallKey(TemporalCellGet(@run, 11), TemporalCellGet(TemporalCellGet(@run, 13), 1), TemporalCellGet(@run, 1), TemporalCellGet(@run, 12), @ordinal - 1, @fn, @pc);
+            if @callKey == 0;
+                return 0;
+            end;
+            --callKey;
+            targetOrdinal = @callKey / 100000 + 1;
+            target = @callKey % 100000;
+            moduleRow = TemporalTypedModuleLinkRow(TemporalCellGet(@run, 11), @targetOrdinal - 1);
+            bytes = TemporalCellGet(@moduleRow, 2);
+            functions = TemporalCellGet(@moduleRow, 6);
+            effects = TemporalCellGet(TemporalTypedModuleProofRow(TemporalCellGet(@run, 12), @targetOrdinal - 1), 2);
+        end;
+        if @target >= TemporalCellGet(@functions, 0) || TemporalCellGet(@effects, 0) != TemporalCellGet(@functions, 0) || TemporalCellGet(@effects, 1) != 0;
             return 0;
         end;
         callee = TemporalTypedFunctionRow(@functions, @target);
@@ -92,14 +119,14 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             return 0;
         end;
         first = @height - @arity;
-        key = TemporalTypedInternWire(@pool, TemporalCellGet(@callee, 2));
+        key = TemporalTypedResidentFrameWire(@run, @pool, @targetOrdinal, TemporalCellGet(@callee, 2));
         if !TemporalTypedInternedCallType(@pool, @key, 1) || (!TemporalTypedFlowVoid(@pool, @key) && @first == 64);
             return 0;
         end;
         keys = TemporalTypedOperandKeys(@operands, @depth);
         values = TemporalTypedOperandBits(@operands, @depth);
         while @i < @arity;
-            key = TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, TemporalCellGet(@callee, 3) + @i * 4));
+            key = TemporalTypedResidentFrameWire(@run, @pool, @targetOrdinal, TemporalReadU32(@bytes, TemporalCellGet(@callee, 3) + @i * 4));
             if !TemporalTypedInternedCallType(@pool, @key, 0) || TemporalCellGet(@keys, @first + @i + 1) != @key;
                 return 0;
             end;
@@ -151,6 +178,11 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
         call TemporalTypedScopeInit(TemporalTypedOperandScope(@operands, @depth + 1), @child);
         call TemporalCellSet(@parent, 2, @pc + 1);
         call TemporalCellSet(@parent, 3, @first);
+        if @ordinal != 0;
+            side = TemporalTypedResidentFrameRow(@run, @context, @depth + 1);
+            call TemporalCellSet(@side, 0, @child);
+            call TemporalCellSet(@side, 1, @targetOrdinal);
+        end;
         call TemporalCellSet(@frames, 3, @depth + 1);
         return 1;
     }
@@ -169,15 +201,20 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             t_uint64 offset 0 t_uint64 key 0 t_uint64 bits 0 t_uint64 height 0
             t_uint64 content 0 t_uint64 parent 0 t_uint64 caller 0 t_uint64 parentFn 0
             t_uint64 parentPc 0 t_uint64 parentHeight 0 t_uint64 primitive 0 t_uint64 i 0
+            t_uint64 ordinal 0 t_uint64 parentOrdinal 0 t_uint64 moduleRow 0
+            t_uint64 length 0 t_uint64 callKey 0 t_uint64 side 0
         }
         pool = TemporalTypedInternedPool(@run);
         if @pool == 0 || @output == 0 || @extent < 2;
             return 0;
         end;
         receipt = TemporalCellGet(@run, 1);
-        bytes = TemporalCellGet(@receipt, 1);
-        functions = TemporalCellGet(@receipt, 8);
-        sites = TemporalCellGet(@receipt, 9);
+        if TemporalCellGet(@run, 0) == 1;
+            bytes = TemporalCellGet(@receipt, 1);
+            length = TemporalCellGet(@receipt, 2);
+            functions = TemporalCellGet(@receipt, 8);
+            sites = TemporalCellGet(@receipt, 9);
+        end;
         frames = TemporalTypedMediumContextStorage(@run, @context, 0);
         arena = TemporalTypedMediumContextStorage(@run, @context, 1);
         ledger = TemporalTypedMediumContextStorage(@run, @context, 2);
@@ -190,6 +227,17 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             return 0;
         end;
         depth = TemporalCellGet(@frames, 3);
+        if TemporalCellGet(@run, 0) == 2;
+            ordinal = TemporalTypedResidentFrameModule(@run, @context, @frames, @depth);
+            if @ordinal == 0;
+                return 0;
+            end;
+            moduleRow = TemporalTypedModuleLinkRow(TemporalCellGet(@run, 11), @ordinal - 1);
+            bytes = TemporalCellGet(@moduleRow, 2);
+            length = TemporalCellGet(@moduleRow, 3);
+            functions = TemporalCellGet(@moduleRow, 6);
+            sites = TemporalCellGet(TemporalTypedModuleProofRow(TemporalCellGet(@run, 12), @ordinal - 1), 0);
+        end;
         child = TemporalCellGet(@frame, 0);
         fn = TemporalCellGet(@frame, 1);
         pc = TemporalCellGet(@frame, 2);
@@ -197,10 +245,10 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             return 0;
         end;
         offset = TemporalTypedSite(@functions, @sites, @fn, @pc);
-        if @offset == 0 || TemporalTypedIdentity(@bytes, TemporalCellGet(@receipt, 2), @offset, 20) != 9;
+        if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != 9;
             return 0;
         end;
-        key = TemporalTypedInternWire(@pool, TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 2));
+        key = TemporalTypedResidentFrameWire(@run, @pool, @ordinal, TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 2));
         if !TemporalTypedInternedCallType(@pool, @key, 1);
             return 0;
         end;
@@ -221,12 +269,33 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             parentFn = TemporalCellGet(@parent, 1);
             parentPc = TemporalCellGet(@parent, 2);
             parentHeight = TemporalCellGet(@parent, 3);
+            if @ordinal != 0;
+                parentOrdinal = TemporalTypedResidentFrameModule(@run, @context, @frames, @depth - 1);
+                if @parentOrdinal == 0;
+                    return 0;
+                end;
+                moduleRow = TemporalTypedModuleLinkRow(TemporalCellGet(@run, 11), @parentOrdinal - 1);
+                bytes = TemporalCellGet(@moduleRow, 2);
+                length = TemporalCellGet(@moduleRow, 3);
+                functions = TemporalCellGet(@moduleRow, 6);
+                sites = TemporalCellGet(TemporalTypedModuleProofRow(TemporalCellGet(@run, 12), @parentOrdinal - 1), 0);
+            end;
             if @parentPc == 0 || @parentFn >= TemporalCellGet(@functions, 0) || @parentPc >= TemporalCellGet(TemporalTypedFunctionRow(@functions, @parentFn), 4) || @parentHeight > 64 || (!TemporalTypedFlowVoid(@pool, @key) && @parentHeight == 64);
                 return 0;
             end;
             offset = TemporalTypedSite(@functions, @sites, @parentFn, @parentPc - 1);
-            if @offset == 0 || TemporalTypedIdentity(@bytes, TemporalCellGet(@receipt, 2), @offset, 20) != 96 || TemporalReadU32(@bytes, @offset + 1) != @fn || TemporalCellGet(TemporalTypedOperandScope(@operands, @depth - 1), 0) != @caller;
+            if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != 96 || TemporalCellGet(TemporalTypedOperandScope(@operands, @depth - 1), 0) != @caller;
                 return 0;
+            end;
+            if @ordinal == 0;
+                if TemporalReadU32(@bytes, @offset + 1) != @fn;
+                    return 0;
+                end;
+            else;
+                callKey = TemporalTypedResidentCallKey(TemporalCellGet(@run, 11), TemporalCellGet(TemporalCellGet(@run, 13), 1), TemporalCellGet(@run, 1), TemporalCellGet(@run, 12), @parentOrdinal - 1, @parentFn, @parentPc - 1);
+                if @callKey != 1 + (@ordinal - 1) * 100000 + @fn;
+                    return 0;
+                end;
             end;
         end;
         content = TemporalTypedInternEvaluate(@pool, @key);
@@ -246,6 +315,11 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             call TemporalCellSet(@frame, @i, 0);
             ++i;
         end;
+        if @ordinal != 0;
+            side = TemporalTypedResidentFrameRow(@run, @context, @depth);
+            call TemporalCellSet(@side, 0, 0);
+            call TemporalCellSet(@side, 1, 0);
+        end;
         call TemporalCellSet(@frames, 3, @depth - 1);
         if @parent != 0;
             if !TemporalTypedFlowVoid(@pool, @key);
@@ -255,7 +329,9 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             end;
             if !TemporalTypedScopeTransition(@bytes, TemporalTypedFunctionRow(@functions, @parentFn), @parentPc - 1, @parentPc, TemporalTypedOperandScope(@operands, @depth - 1), @arena, @context, @caller);
                 call TemporalCellSet(@run, 0, 0);
-                call TemporalCellSet(@receipt, 0, 0);
+                if @ordinal == 0;
+                    call TemporalCellSet(@receipt, 0, 0);
+                end;
                 return 0;
             end;
         end;
