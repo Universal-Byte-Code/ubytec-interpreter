@@ -4,6 +4,262 @@ Baseline reviewed: `d1c250816877e3dfb0df7b9aaf95e7e92d3807a4`. This is a working
 
 Status: **open** = known missing counterpart or unresolved coverage; **partial** = mechanisms/fixtures in both, full differential evidence outstanding; **audit** = exact feature correspondence still to establish. No row is closed merely because CI passes on its current subset.
 
+## Atomic capability ledger — 2026-12-07
+
+Reviewed **code** head: `7f2724ac6fd9e7e92895208d54246f9bb469a9d7`. Evidence: [Linux .NET job](https://github.com/Universal-Byte-Code/ubytec-interpreter/actions/runs/47787377096/job/146520833338) (3,359 passing tests plus 179 in an additional run; no skips reported in the latter), [Windows .NET job](https://github.com/Universal-Byte-Code/ubytec-interpreter/actions/runs/47787377096/job/146520832699), [9 successful PR workflows](https://github.com/Universal-Byte-Code/ubytec-interpreter/actions?query=head_sha%3A7f2724ac6fd9e7e92895208d54246f9bb469a9d7). This documentation-only inventory does not claim CI on a subsequent documentation commit. Every named test below was observed passing in the Linux job logs (not merely discovered by source search). Test case counts are log occurrences, not independent capabilities. Tests in `Ubytec.Tests/PortableSelfHostedTemporalTests*.cs` and `PortableSelfHostedCausalHistoryBenchmarkTests.cs` are linked by exact method name. No new test was executed here.
+
+The atomic rows supersede broad status labels for tracking, not the normative requirements. **COMPLETE (scoped)** means the precise listed contract in the stated profile is implemented and supported by executed paired runtime or independent admission evidence; it does not close its parent family, other type/operation combinations or the final merge gate. A raw verifier contract can be complete as a raw verifier contract, never as guest execution. **EVIDENCE (not closed)** means a passing specific test exists, possibly a managed comparison at a kernel or staging entry or native-only oracle; remaining integration, paired evidence or boundary coverage is not assumed. **BOTH / audit** means both implementations are reported in the architectural inventory; exact coverage still to establish. **PARTIAL / gap** means a known incomplete integration or contract, not necessarily absent code. **MANAGED / native gap** means the managed feature exists and the reviewed native executable counterpart is missing in the identified profile. **NATIVE / managed gap** reserved for confirmed inverse gaps, not inferred from unreviewed code. **AUDIT** means exact correspondence or gap direction is unknown. A named passing test in an EVIDENCE row is not a full conformance claim. Never count staging/helper tests as completing a guest execution atom. Further split rows on discovery; counts are not effort estimates or whole-product completion percentages.
+
+| Family | Complete | Evidence | Both/audit | Partial/gap | Managed/native gap | Native/managed gap | Audit | Total |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| PAR-LINK | 10 | 6 | 0 | 5 | 1 | 0 | 0 | 22 |
+| PAR-WIRE | 1 | 2 | 1 | 1 | 0 | 0 | 0 | 5 |
+| PAR-EXEC | 9 | 6 | 1 | 1 | 0 | 0 | 1 | 18 |
+| PAR-MEDIA | 3 | 6 | 2 | 0 | 0 | 0 | 0 | 11 |
+| PAR-AGG | 9 | 4 | 0 | 3 | 2 | 0 | 0 | 18 |
+| PAR-NOM | 0 | 1 | 0 | 1 | 2 | 0 | 0 | 4 |
+| PAR-AUTH | 0 | 4 | 0 | 2 | 0 | 0 | 0 | 6 |
+| PAR-SECRET | 0 | 3 | 0 | 3 | 0 | 0 | 0 | 6 |
+| PAR-TIME | 2 | 0 | 1 | 1 | 0 | 0 | 0 | 4 |
+| PAR-CAUSAL | 0 | 21 | 2 | 0 | 0 | 0 | 2 | 25 |
+| PAR-TJIT | 0 | 7 | 1 | 0 | 0 | 0 | 3 | 11 |
+| PAR-JOURNAL | 0 | 8 | 1 | 1 | 0 | 0 | 0 | 10 |
+| PAR-CHECKPOINT | 0 | 2 | 0 | 2 | 0 | 0 | 0 | 4 |
+| PAR-STORAGE | 0 | 2 | 0 | 2 | 0 | 0 | 0 | 4 |
+| PAR-VERIFY | 1 | 0 | 0 | 3 | 0 | 0 | 0 | 4 |
+| **Total** | 35 | 72 | 9 | 25 | 5 | 0 | 6 | **152** |
+
+### PAR-LINK
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-LINK-01.a | Conventional v20 scalar import/export metadata projection | COMPLETE (scoped) | `NativeConventionalModuleContractProjectionMatchesManagedWire` (1) | Encoded payload projection and invalid contract/bounds in supported profile |
+| PAR-LINK-01.b | Canonical Unicode names and ordinal binding | EVIDENCE (not closed) | `NativeConventionalModuleContractProjectionMatchesManagedWire` (1) | Structural evidence; all owned/profile name combinations remain |
+| PAR-LINK-01.c | Canonical conventional envelope and AST JSON | COMPLETE (scoped) | `NativeConventionalEnvelopeChecksJsonStructureAndOrdinalProperties` (1) | Independent envelope acceptance/rejection; semantic AST admission separate |
+| PAR-LINK-01.d | Conventional function count bound | COMPLETE (scoped) | `NativeConventionalWireUsesManagedFunctionBound` (1) | Managed-matched count boundary |
+| PAR-LINK-01.e | Independent aggregate table digest and framing | COMPLETE (scoped) | `NativeAggregateTableRawPreflightMatchesManagedDigestAndFraming` (1) | Raw table contract only; not executable nominal admission |
+| PAR-LINK-01.f | Fixed scalar array type/opcode projection | EVIDENCE (not closed) | `NativeConventionalModuleProjectsAggregateTypesAndOpcodes` (1) | Projection evidence; executable operations separately tracked |
+| PAR-LINK-01.g | Owned v21–23 conventional module linking | PARTIAL / gap | — | Audit complete wire and owned authority binding |
+| PAR-LINK-02.a | Module-local stub to provider binding, exact types | COMPLETE (scoped) | `NativeModuleSymbolBindingsPreserveLocalIndicesAndExactTypes` (1) | Supported conventional profiles, structural and semantic proof |
+| PAR-LINK-02.b | Unresolved/private/duplicate and incompatible binding denial | COMPLETE (scoped) | `NativeModuleSymbolBindingsPreserveLocalIndicesAndExactTypes` (1) | Exercised binding cases; wider nominal signatures separate |
+| PAR-LINK-02.c | Transitive imported read/write and return-origin effect proof | COMPLETE (scoped) | `NativeConventionalRecursiveModulesInferActualTransitiveEffects` (1) | Actual graph and denied import ceiling in tested profile |
+| PAR-LINK-02.d | Mutually recursive module execution | COMPLETE (scoped) | `NativeConventionalRecursiveModulesInferActualTransitiveEffects` (1) | Resident execution in supported profile; temporal scheduling separate |
+| PAR-LINK-02.e | Full nominal/owned import effect ABI | PARTIAL / gap | — | Requires nominal executable and authority integration |
+| PAR-LINK-03.a | Resident-local CALL/RETURN without rebasing | COMPLETE (scoped) | `NativeModuleSymbolBindingsPreserveLocalIndicesAndExactTypes` (1) | Separate artifacts and local indices |
+| PAR-LINK-03.b | Cross-residence borrowed contextual identity | COMPLETE (scoped) | `NativeResidentNestedContextualLoansPreserveExactOuterIdentity` (1) | Tested recursive contextual signature |
+| PAR-LINK-03.c | Interleaved independent resident context dispatch | EVIDENCE (not closed) | `NativeConventionalRecursiveModulesInferActualTransitiveEffects` (1) | Resident path, not committed temporal multimodule history |
+| PAR-LINK-04.a | Immutable snapshot ownership and nonrecycled residence ordinals | EVIDENCE (not closed) | `NativeResidentSessionOwnsSnapshotsAndNeverReusesOrdinals` (1) | Native lifecycle tests; independent managed differential coverage not mapped |
+| PAR-LINK-04.b | Dependency closure and revision-bound rebind | EVIDENCE (not closed) | `NativeModuleSymbolBindingsPreserveLocalIndicesAndExactTypes` (1) | Session fixture; exhaustive lifecycle parity remains |
+| PAR-LINK-04.c | Session lock, image digest and persistent context ordinals | EVIDENCE (not closed) | `NativeModuleSymbolBindingsPreserveLocalIndicesAndExactTypes` (1) | Native session assertions; managed equivalence not separately mapped |
+| PAR-LINK-04.d | Session-owned nominal catalogue lifetime | PARTIAL / gap | — | Private catalogue anchor exists; integrate ownership |
+| PAR-LINK-05.a | Temporal scheduler admits independently linked module graph | MANAGED / native gap | — | Managed RunModules; native resident dispatcher not yet integrated with temporal scheduler |
+| PAR-LINK-05.b | Committed cross-module CALL/callee residence and causal identity | PARTIAL / gap | — | Shared event contract and differential history |
+| PAR-LINK-05.c | Serial/parallel temporal multimodule equivalence | PARTIAL / gap | — | Matched full application fixture |
+
+### PAR-WIRE
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-WIRE-01.a | Malformed/truncated conventional envelope and unsupported code rejection | COMPLETE (scoped) | `NativeConventionalEnvelopeChecksJsonStructureAndOrdinalProperties` (1) | Envelope/JSON profile; other versions tracked separately |
+| PAR-WIRE-01.b | Owned v23 typed function directory projection | EVIDENCE (not closed) | `NativeTypedFunctionReaderMatchesManagedV23FunctionDirectory` (1) | Reader contract; execution not inferred |
+| PAR-WIRE-01.c | Owned v23 prefix, type table and tamper denial | EVIDENCE (not closed) | `NativeTypedOwnedPrefixReadsRealV23AndRejectsTamperedEnvelopeAndTypeTable` (1) | Raw preflight, not full execution |
+| PAR-WIRE-01.d | Exact version/section/opcode/extension acceptance matrix | PARTIAL / gap | — | Enumerate registry and all profiles; no silent fallback |
+| PAR-WIRE-01.e | Unreachable malformed instruction and lexical site rejection | BOTH / audit | — | Existing independent verifiers; enumerate paired adversarial cases |
+
+### PAR-EXEC
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-EXEC-01.a | Common scalar program results | COMPLETE (scoped) | `CommonScalarProgramsAgreeAcrossFourExecutionPaths` (13) | Four paths for fixture corpus; not every opcode/type combination |
+| PAR-EXEC-01.b | Arithmetic faults in temporal profiles | COMPLETE (scoped) | `ArithmeticFaultsAgreeAcrossTemporalExecutors` (3) | Exercised fault fixtures |
+| PAR-EXEC-01.c | Protected BLOCK execution and prefix preservation | COMPLETE (scoped) | `TypedBlocksPreservePrefixAndMatchManagedLedger` (11) | Paired execution and denied block cases |
+| PAR-EXEC-01.d | Stack transition and protected window kernel | EVIDENCE (not closed) | `NativeTypedStackTransitionsMatchManagedKernelIncludingProtectedPrefix` (1) | Kernel parity; per-opcode executable sweep remains |
+| PAR-EXEC-01.e | Scalar condition and branching execution | COMPLETE (scoped) | `ScalarConditionsMatchNativeAndPortableLedger` (8) | Fixture corpus only |
+| PAR-EXEC-01.f | Scalar value expression evaluation | COMPLETE (scoped) | `ScalarValueExpressionsMatchTemporalLedger` (10) | Fixture corpus only |
+| PAR-EXEC-01.g | Checked/unchecked conversions, all widths, signedness and power | EVIDENCE (not closed) | `NativeTypedBlockConversionsAndPowerMatchScalarKernel` (1) | Core checks; exhaustive paired opcode/type coverage remains |
+| PAR-EXEC-01.h | Full opcode and type-boundary matrix | AUDIT | — | Inventory untested operations and effects |
+| PAR-EXEC-02.a | Callable-local activation and recursion ledger | COMPLETE (scoped) | `NativeCallableLocalMatchesManagedActivationLedger` (3) | Matched callable profile and activation trace |
+| PAR-EXEC-02.b | Lexical binding escape denial | COMPLETE (scoped) | `LexicalBindingEscapeIsRejectedByBothIndependentAdmissions` (1) | Independent admission of tested escape |
+| PAR-EXEC-02.c | Loan budget and row reclamation | COMPLETE (scoped) | `NativeTypedLoanBudgetMatchesManagedAndReclaimsRows` (3) | Matched sequential and capacity fixtures |
+| PAR-EXEC-02.d | Scope re-entry, retirement and fresh ordinals | EVIDENCE (not closed) | `NativeTypedScopeReentryRetiresOnlyExitedIndividualsAndRenewsOrdinals` (1) | Native fixture; cross-runtime runtime-entry coverage audit |
+| PAR-EXEC-02.e | All instruction fuel, capacity and lifecycle fault boundaries | BOTH / audit | — | Pair limits, cleanup and classification for all admitted profiles |
+| PAR-EXEC-03.a | Recursive contextual type binders and suffixes | EVIDENCE (not closed) | `NativeTypedDomainTypesPreserveRecursiveBindersAndExactSuffixes` (1) | Type kernel contract |
+| PAR-EXEC-03.b | Distinct binder identity in type interning | EVIDENCE (not closed) | `NativeTypedInterningConstructsMissingSuffixesAndDistinguishesCollidingDomains` (1) | Kernel evidence |
+| PAR-EXEC-03.c | Direct common scalar identity across same-context call | EVIDENCE (not closed) | `NativeMediumFaultsAndWaitClosureAgreeWithManaged` (22) | Implemented per increment; locate direct-call specific fixture before closing |
+| PAR-EXEC-03.d | Nested contextual loan across module call | COMPLETE (scoped) | `NativeResidentNestedContextualLoansPreserveExactOuterIdentity` (1) | Exact outer identity in tested conventional signature |
+| PAR-EXEC-03.e | Nested/mixed common-domain invocation signatures | PARTIAL / gap | — | Inventory all currently denied cases against shared contract |
+
+### PAR-MEDIA
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-MEDIA-01.a | Scalar process scheduler and committed ledger | COMPLETE (scoped) | `NativeUbytecSchedulerMatchesManagedLedger` (30) | Paired scheduler corpus |
+| PAR-MEDIA-01.b | Fault isolation and wait/close scenarios | COMPLETE (scoped) | `NativeMediumFaultsAndWaitClosureAgreeWithManaged` (22) | Materialized and paged scenarios in fixture |
+| PAR-MEDIA-01.c | Shared pending capacity across scalar/designation transports | COMPLETE (scoped) | `NativeMediumSharedMessageBudgetMatchesManagedAcrossTransports` (2) | Both send order variants |
+| PAR-MEDIA-01.d | FIFO pipe ordering and causal edges | EVIDENCE (not closed) | `NativeTypedScalarPipeKernelPreservesFifoCausalityAndExactRelations` (1) | Kernel coverage; end-to-end all transports audit |
+| PAR-MEDIA-01.e | Closed frontier cancellation/delivery | EVIDENCE (not closed) | `NativeTypedBatchClosedFrontierCancelsOrDeliversDeterministically` (8) | Native assertions; pair all scenarios |
+| PAR-MEDIA-01.f | Canonical source-produced topology and full transport fault matrix | BOTH / audit | — | Map all source and wire cases |
+| PAR-MEDIA-02.a | Static common identity and separate rights | EVIDENCE (not closed) | `NativeTypedStaticMediumSeparatesResolutionIdentityAndRights` (1) | Native kernel; paired full lifecycle audit |
+| PAR-MEDIA-02.b | Dynamic creation and retirement without identity reuse | EVIDENCE (not closed) | `NativeTypedDynamicMediumPreservesIdentityAcrossRetirementAndNeverReusesQuota` (1) | Native kernel; paired full lifecycle audit |
+| PAR-MEDIA-02.c | Shared read/write/add/CAS and writer dependencies | EVIDENCE (not closed) | `NativeTypedMediumEffectsPreserveVersionAuthorityAndWriterDependencies` (1) | Native kernel; pair all operations/faults |
+| PAR-MEDIA-02.d | Designation delivery versus retired referent | EVIDENCE (not closed) | `NativeTypedDesignationQueueDistinguishesDeliveryAndRetiredReferents` (1) | Queue contract; end-to-end negative matrix |
+| PAR-MEDIA-02.e | All shared grant, quota and lifetime classifications | BOTH / audit | — | Audit paired coverage |
+
+### PAR-AGG
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-AGG-01.a | Fixed scalar-array value across resident CALL/RETURN | COMPLETE (scoped) | `NativeResidentAggregateValuesCrossModuleCallsAndReturns` (4) | Actual by-value program and result |
+| PAR-AGG-01.b | Whole aggregate contextual read loan | COMPLETE (scoped) | `NativeResidentAggregateValuesCrossModuleCallsAndReturns` (4) | Read mode |
+| PAR-AGG-01.c | Whole aggregate contextual write loan and immutable replacement | COMPLETE (scoped) | `NativeResidentAggregateValuesCrossModuleCallsAndReturns` (4) | Write mode and denied ceiling |
+| PAR-AGG-01.d | General PACK/PROJECT/element/subtree operation matrix | PARTIAL / gap | — | Flat array subset exists; recursive nominal operations missing |
+| PAR-AGG-01.e | Aggregate values and components across pipes | PARTIAL / gap | — | Port non-scalar transport and verify admission/lifetime |
+| PAR-AGG-02.a | Static component selection and live parent identity | COMPLETE (scoped) | `NativeResidentComponentInstructionsPreserveParentAndPath` (4) | Actual resident execution |
+| PAR-AGG-02.b | Dynamic component selection and exact path | COMPLETE (scoped) | `NativeResidentComponentInstructionsPreserveParentAndPath` (4) | Actual resident execution |
+| PAR-AGG-02.c | Exact scalar leaf loans across CALL | COMPLETE (scoped) | `NativeResidentComponentInstructionsPreserveParentAndPath` (4) | Component-only mode, parent/sibling denial |
+| PAR-AGG-02.d | Same leaf reborrow and returned identity | EVIDENCE (not closed) | `NativeResidentComponentInstructionsPreserveParentAndPath` (4) | Implementation and fixture; isolate multi-hop reborrow/return coverage before closing |
+| PAR-AGG-02.e | Derived scalar leaf return across modules (static/dynamic) | COMPLETE (scoped) | `NativeResidentDerivedComponentReturnAcrossModules` (6) | Declared accepted; undeclared rejected |
+| PAR-AGG-02.f | Mixed direct/derived return origin join | COMPLETE (scoped) | `NativeResidentDerivedComponentReturnAcrossModules` (6) | Both branches and denial exercised |
+| PAR-AGG-02.g | 64-way origin inference at semantic verifier entry | COMPLETE (scoped) | `NativeTypedEffectsInferAll64ConvergentReturnOrigins` (1) | Managed inference compared at actual verifier return; runtime-wide arbitrary CFG separate |
+| PAR-AGG-02.h | Wide-set canonicalization and 65th-origin rejection | EVIDENCE (not closed) | `NativeWideOriginSetsReachManagedLimitAndRemainCanonical` (1) | Private kernel, matching ceiling; workspace matrix remains |
+| PAR-AGG-02.i | Exact nominal subtree geometry and containment | EVIDENCE (not closed) | `NativeTrustedAggregateSubtreeGeometryMatchesManagedPreorder` (1) | Direct managed oracle; not wired into execution |
+| PAR-AGG-02.j | Exact catalogue type keys and trusted module map | EVIDENCE (not closed) | `NativeTrustedAggregateSubtreeGeometryMatchesManagedPreorder` (1) | Staging only; tamper/missing/duplicate checks |
+| PAR-AGG-02.k | Executable nominal/recursive aggregate verifier | MANAGED / native gap | — | Native staging explicitly rejects execution |
+| PAR-AGG-02.l | Nominal subtree selection, identity and immutable replacement | MANAGED / native gap | — | Integrate native execution |
+| PAR-AGG-02.m | Subtree loans, narrowing, reborrow and returns | PARTIAL / gap | — | Leaf subset only; recursive path proof/authority required |
+
+### PAR-NOM
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-NOM-01.a | Exact nominal descriptor identity independent of storage geometry | EVIDENCE (not closed) | `NativeTrustedAggregateSubtreeGeometryMatchesManagedPreorder` (1) | Private catalogue parity, not guest admission |
+| PAR-NOM-01.b | Nominal visibility and exact owner/binder access | PARTIAL / gap | — | Native policy primitives; integrate nominal executable path |
+| PAR-NOM-01.c | Struct/record/class construction and member resolution | MANAGED / native gap | — | Managed contracts; native executable counterpart missing in reviewed profile |
+| PAR-NOM-01.d | Instance invocation and confined member returns | MANAGED / native gap | — | Managed nominal path; native integration outstanding |
+
+### PAR-AUTH
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-AUTH-01.a | Authority descriptor framing and truncation denial | EVIDENCE (not closed) | `NativeAuthorityDescriptorFramingMatchesManagedCodecAndRejectsTruncation` (1) | Codec scope; no guest execution inference |
+| PAR-AUTH-01.b | Exact subject, slot and use-site resolution | EVIDENCE (not closed) | `NativeAuthorityDescriptorResolvesCanonicalSlotsAndExactSubjectContracts` (1) | Native proof helpers; audit full paired execution |
+| PAR-AUTH-01.c | Attenuation, wrong subject/site and no widening | EVIDENCE (not closed) | `NativeAuthorityProjectionRejectsWideningWrongSubjectAndWrongCallSite` (1) | Projection contract; full lease execution separate |
+| PAR-AUTH-01.d | Lease retirement and nonrecycled identity | EVIDENCE (not closed) | `NativeAuthorityBankRetiresExactLeaseLineageWithoutReusingIdentity` (1) | Native kernel; pair lifetime transitions |
+| PAR-AUTH-01.e | Guest request, delegation and runtime bank admission | PARTIAL / gap | — | Map owned v21–23 execution profile |
+| PAR-AUTH-01.f | Guest revocation, surrender, expiry and availability | PARTIAL / gap | — | Map exact operation coverage; no inference from decoded descriptors |
+
+### PAR-SECRET
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-SECRET-01.a | Public serialization rejects private execution turns | EVIDENCE (not closed) | `NativeConfidentialPublicationPolicyRejectsPublicSerializationOfExecutionTurns` (1) | Native policy fixture; full projection contract open |
+| PAR-SECRET-01.b | Secret journal acknowledgement exact private row | EVIDENCE (not closed) | `NativeSecretJournalAcknowledgementRequiresIndependentExactPrivateRow` (1) | Native primitive; integrated supervision open |
+| PAR-SECRET-01.c | Protected vector fixed ciphertext extent | EVIDENCE (not closed) | `ProtectedNativeVectorsHideCodecAndLaneCountInFixedCiphertextExtent` (1) | Primitive; full confidentiality contract separate |
+| PAR-SECRET-01.d | Autonomous partition admission and guarded invocation | PARTIAL / gap | — | Private kernels plus managed orchestration |
+| PAR-SECRET-01.e | Autonomous guest capability-controlled declassification | PARTIAL / gap | — | Audit managed contract and native executable path |
+| PAR-SECRET-01.f | Confidential replay, release ordering, revocation and cleanup | PARTIAL / gap | — | Match software guarantees; physical TPM/CHERI excluded |
+
+### PAR-TIME
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-TIME-01.a | Deterministic scalar committed scheduling | COMPLETE (scoped) | `NativeUbytecSchedulerMatchesManagedLedger` (30) | Matched tested contexts/quanta |
+| PAR-TIME-01.b | Temporal fault/closure handling | COMPLETE (scoped) | `NativeMediumFaultsAndWaitClosureAgreeWithManaged` (22) | Fixture scenarios only |
+| PAR-TIME-01.c | Serial/parallel preparation equivalence across all profiles | BOTH / audit | — | Full scheduler and effect matrix |
+| PAR-TIME-01.d | Committed temporal multimodule integration | PARTIAL / gap | — | Depends on LINK-05 |
+
+### PAR-CAUSAL
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-CAUSAL-01.a | Sparse vector algebra and join | EVIDENCE (not closed) | `NativeSparseVectorAlgebraMatchesManagedReference` (1) | Direct managed oracle; runtime integration audited separately |
+| PAR-CAUSAL-01.b | Active frontier antichain at admitted prefixes | EVIDENCE (not closed) | `NativeCausalFrontierMatchesManagedAntichainAtEveryAdmittedPrefix` (1) | Direct managed oracle; full scheduler coverage separate |
+| PAR-CAUSAL-01.c | Five causal edge historical vector projection | EVIDENCE (not closed) | `NativeHistoricalVectorProjectionPreservesAllFiveCausalEdges` (1) | Direct managed oracle and malformed evidence |
+| PAR-CAUSAL-01.d | Full event-indexed cross-context dependency correspondence | BOTH / audit | — | Paired edge and history matrix |
+| PAR-CAUSAL-02.a | Compact intervals beyond descriptor capacity | EVIDENCE (not closed) | `NativeMediumCompactCausalIntervalsPreserveHistoryBeyondDescriptorCapacity` (1) | Native history kernel; all matched representations audit |
+| PAR-CAUSAL-02.b | Local tick coalescing and remote residuals | EVIDENCE (not closed) | `NativeMediumCompactCausalCoalescesLocalTicksAndSealsOnlyRemoteResiduals` (1) | Native fixture; compare managed cost-independent semantics |
+| PAR-CAUSAL-02.c | Periodic phases reconstruct interleaved history | EVIDENCE (not closed) | `NativeMediumCompactCausalPeriodicPhasesCompressInterleavedHistoryExactly` (1) | Native exact counter fixture |
+| PAR-CAUSAL-02.d | Adaptive period learning and change | EVIDENCE (not closed) | `NativeMediumCompactAdaptiveDirectoryLearnsAndChangesExactPeriods` (1) | Native exact fixture |
+| PAR-CAUSAL-02.e | Unequal cycle increments across affine rows | EVIDENCE (not closed) | `NativeMediumCompactAdaptiveDirectoryLearnsUnequalCycleIncrementsAcrossAffineRows` (1) | Native exact fixture |
+| PAR-CAUSAL-02.f | Eager/compact/affine/periodic/adaptive full runtime equivalence | BOTH / audit | `FiveNativeHistoryProfiles` (1) | Native benchmark corpus; exhaustive paired representations and fallback audit |
+| PAR-CAUSAL-03.a | Persistent carry roots and lattice counter equality | EVIDENCE (not closed) | `NativeCausalHierarchyPersistsCarryRootsAndMatchesManagedLattices` (1) | Managed oracle |
+| PAR-CAUSAL-03.b | Divergent root union and shared leaves | EVIDENCE (not closed) | `NativeCausalHierarchyJoinsDivergentRootsWithoutCopyingSharedLeaves` (1) | Managed counter oracle |
+| PAR-CAUSAL-03.c | Composite coalescing and historical roots | EVIDENCE (not closed) | `NativeCausalCompositeCoalescesEightLatticesAndSealsOneLeaf` (1) | Managed oracle |
+| PAR-CAUSAL-03.d | Composite bounded rebase and expansion denial | EVIDENCE (not closed) | `NativeCausalCompositeBoundedRebasePreservesExactMaxAndRejectsExpansion` (1) | Managed oracle |
+| PAR-CAUSAL-03.e | Collective periodic coverage | EVIDENCE (not closed) | `NativeCausalCompositeCollectiveProvesPeriodicCoverageBeforeSealing` (1) | Native primitive; compare complete managed collective API |
+| PAR-CAUSAL-03.f | Geometric strips and exact radix queries | EVIDENCE (not closed) | `NativeGeometricStripsMatchManagedRadixWithoutExpandingDimensions` (1) | Managed radix oracle |
+| PAR-CAUSAL-03.g | Topology memo geometry versus identity/value isolation | EVIDENCE (not closed) | `NativeCausalTopologyMemoSharesGeometryButNotValuesPlacementOrLeafIdentity` (1) | Native primitive; managed cache contract audit |
+| PAR-CAUSAL-03.h | Adaptive/prepared/shared meet plan reuse | EVIDENCE (not closed) | `NativeCausalTopologySharedMeetCatalogReusesPlansWithoutSharingLocalProfiles` (1) | Native primitive; paired contract and lifecycle audit |
+| PAR-CAUSAL-04.a | Affine surface exact U64 coordinates | EVIDENCE (not closed) | `NativeAffineSurfaceFitsEveryRowAndQueriesExactU64Coordinates` (1) | Native oracle |
+| PAR-CAUSAL-04.b | Periodic strip phase query | EVIDENCE (not closed) | `NativePeriodicStripsFitAllPhasesAndMatchManagedRadix` (1) | Managed radix oracle |
+| PAR-CAUSAL-04.c | Hierarchy residues and finite hull | EVIDENCE (not closed) | `NativeCausalHierarchyResiduesAndFiniteHullsAreExact` (1) | Exact native fixture |
+| PAR-CAUSAL-04.d | Collective CRT intersections and large periods | EVIDENCE (not closed) | `NativeCausalCollectiveGeneralCrtMatchesFiniteIntersectionsAndLargePeriods` (1) | Finite intersection oracle |
+| PAR-CAUSAL-04.e | Hierarchy meet and independent maxima | EVIDENCE (not closed) | `NativeCausalHierarchyMeetSharesAlignedDagGeometryAndPreservesIndependentMaxima` (1) | Exact fixture |
+| PAR-CAUSAL-04.f | Symbolic transform/lattice/meet operation correspondence | AUDIT | — | Enumerate managed and native operations, fallback and query semantics |
+| PAR-CAUSAL-04.g | Cluster roots, archive queries and retention integration | AUDIT | — | Map exact runtime and provider responsibilities |
+
+### PAR-TJIT
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-TJIT-01.a | Affine pair certificate compilation | EVIDENCE (not closed) | `NativeAffinePairCompilerMatchesManagedCertificate` (2) | Managed certificate comparison incl nonlinear denial |
+| PAR-TJIT-01.b | Affine pair algebraic powers | EVIDENCE (not closed) | `NativeAffinePairPowerMatchesManagedAndIndependentIteration` (1) | Managed and independent iteration oracle |
+| PAR-TJIT-01.c | Certified affine cycle preserves scalar journal at cuts | EVIDENCE (not closed) | `NativeCertifiedAffineCycleMatchesScalarJournalAtFuelAndWindowCuts` (1) | Native scheduler equivalence; managed paired entry audit |
+| PAR-TJIT-01.d | Certified affine pair cycle preserves scalar journal at cuts | EVIDENCE (not closed) | `NativeCertifiedAffinePairCycleMatchesScalarJournalAtFuelAndWindowCuts` (1) | Native scheduler equivalence; managed paired entry audit |
+| PAR-TJIT-01.e | Certified NOP prefix depends on acknowledged execution | EVIDENCE (not closed) | `NativeCertifiedNopPrefixIsDerivedFromAcknowledgedExecution` (1) | Native scheduler evidence |
+| PAR-TJIT-01.f | All region families, live certificate validation and fallback | BOTH / audit | — | Map negative cases and exact fuel/history coverage |
+| PAR-TJIT-02.a | Run-local static certificate reuse and powered forms | AUDIT | — | Native optimized mechanisms; managed equivalence not yet inventoried |
+| PAR-TJIT-02.b | Virtual descriptor scheduling and fused causal publication | AUDIT | — | Determine which semantic mechanisms need managed counterparts |
+| PAR-TJIT-02.c | Virtual history reconstruction under optimization | EVIDENCE (not closed) | `NativeCertifiedAffinePairCycleMatchesScalarJournalAtFuelAndWindowCuts` (1) | Native equivalence; full managed differential audit |
+| PAR-TJIT-03.a | Relative topology DAG and memo key isolation | EVIDENCE (not closed) | `NativeCausalTopologyDagInternsRelativeBranchesAcrossHistoricalPlacements` (1) | Native primitive; managed cache contract mapping |
+| PAR-TJIT-03.b | Adaptive hierarchical learning and reusable certificates | AUDIT | — | Audit cache keys, lifetime, fallback and cross-run behavior |
+
+### PAR-JOURNAL
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-JOURNAL-01.a | Paged replay invalidates first divergence | EVIDENCE (not closed) | `NativePagedReplayCannotPublishOrResumeAfterDivergence` (2) | Native public/confidential fixture; paired replay entry audit |
+| PAR-JOURNAL-01.b | Canonical provider window and exact acknowledgement | EVIDENCE (not closed) | `NativeJournalProviderSealsCanonicalWindowAndRequiresExactPublishedReceipt` (1) | Native provider primitive; autonomy audit |
+| PAR-JOURNAL-01.c | Sparse row codec and malformed record denial | EVIDENCE (not closed) | `NativeJournalSparseCodecPreservesEveryCellAndRejectsMalformedRecords` (4) | Native exact fixture |
+| PAR-JOURNAL-01.d | Materialized/paged/virtual history reconstruction and replay | BOTH / audit | — | Map all provider and scheduler entry combinations |
+| PAR-JOURNAL-02.a | Canonical sparse vector bytes | EVIDENCE (not closed) | `NativeSparseVectorCodecMatchesCanonicalManagedBytes` (1) | Direct byte equality and bounds checks |
+| PAR-JOURNAL-02.b | Delta body full-range zigzag | EVIDENCE (not closed) | `NativeVectorDeltaBodyMatchesManagedFullRangeZigZag` (1) | Direct byte equality and short output |
+| PAR-JOURNAL-02.c | Delta frame exact basis and ordinals | EVIDENCE (not closed) | `NativeVectorDeltaFrameBindsExactManagedBasisAndOrdinals` (1) | Direct byte equality |
+| PAR-JOURNAL-02.d | Adaptive vector codec modes | EVIDENCE (not closed) | `NativeAdaptiveVectorCodecMatchesAllManagedModes` (1) | Direct byte equality |
+| PAR-JOURNAL-02.e | Streaming vector segment records | EVIDENCE (not closed) | `NativeVectorSegmentStreamsExactManagedRecords` (1) | Direct byte equality and streaming bounds |
+| PAR-JOURNAL-02.f | Archive projection and authenticated evidence | PARTIAL / gap | — | Audit autonomous authentication and archive query APIs |
+
+### PAR-CHECKPOINT
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-CHECKPOINT-01.a | Checkpoint context predecessor and clock checks | EVIDENCE (not closed) | `CheckpointContextHistoryChecksExactLocalPredecessorAndLamportClock` (1) | Existing fixture; independent native restore not established |
+| PAR-CHECKPOINT-01.b | Checkpoint vector lane and transport evidence validation | EVIDENCE (not closed) | `CheckpointVectorHistoryRejectsInventedOrOmittedCausalLanes` (1) | Existing fixture; independent native restore not established |
+| PAR-CHECKPOINT-01.c | Autonomous capture, restore and suffix replay | PARTIAL / gap | — | Native staging; verify actual independent recovery |
+| PAR-CHECKPOINT-01.d | Exact artifact/session/authority binding and promotion | PARTIAL / gap | — | Audit authentication and publication gates |
+
+### PAR-STORAGE
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-STORAGE-01.a | Segment rotation and sparse index reads | EVIDENCE (not closed) | `NativeJournalSegmentRotatesAndReadsAcrossSparseIndexWithoutLosingRows` (1) | Native storage primitive |
+| PAR-STORAGE-01.b | Relocatable catalogue pages and directory levels | EVIDENCE (not closed) | `NativeJournalCatalogPagesPreserveRangesAcrossRelocatedChunks` (1) | Native storage primitive |
+| PAR-STORAGE-01.c | Independent bounded durable storage and recovery | PARTIAL / gap | — | Native codecs/providers; host-backed orchestration remains |
+| PAR-STORAGE-01.d | Retention, retirement and maintenance public/protected | PARTIAL / gap | — | Map managed maintenance and native counterparts |
+
+### PAR-VERIFY
+
+| Atomic ID | Capability | Status | Executed evidence (Linux cases) | Scope / remaining work |
+|---|---|---|---|---|
+| PAR-VERIFY-01.a | Existing cross-runtime executable test suite | COMPLETE (scoped) | `CommonScalarProgramsAgreeAcrossFourExecutionPaths` (13) | Scoped existence and execution of paired suite, not exhaustive gate |
+| PAR-VERIFY-01.b | Atomic coverage ledger | PARTIAL / gap | — | This inventory seeds it; split further when uncovered |
+| PAR-VERIFY-01.c | Per-atom mandatory positive and adversarial CI coverage | PARTIAL / gap | — | Implement enforced coverage manifest and missing/skipped/zero-selected failure |
+| PAR-VERIFY-01.d | Full P1/P2 merge conformance including companion schema | PARTIAL / gap | — | All required atoms closed and exact reviewed code/schema green |
+
+## Historical family-level inventory
+
+The table below is the original coarse inventory, retained for source-path context and provenance. Its old CI-pending statements and early profile descriptions are historical. The atomic ledger above is authoritative for current tracked status; all parent requirements remain open until all required descendants and final gate evidence close.
+
 | ID | Contract / required observable behavior | .NET evidence (Portable/ unless noted) | UBC evidence (runtime/temporal/) | Status / next evidence |
 |---|---|---|---|---|
 | PAR-LINK-01 | Independent UBCM conventional typed module wire, imports, exports, canonical names, version, registry, scalar and designation signatures | PortableTypedBinary, PortableTypedRawVerifier, PortableTypedModuleLinker; PortableTypedModuleLinkTests | typed-admission, typed-functions, typed-module-wire | partial: conventional wire/AST, names, recursive types, independent aggregate contracts and raw limits validated at 37bf8167 (9/9 workflows); full image linker integration added, pending exact-head CI and remaining boundary audit |
