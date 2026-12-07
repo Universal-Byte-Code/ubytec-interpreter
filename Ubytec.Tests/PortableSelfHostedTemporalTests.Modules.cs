@@ -27,7 +27,12 @@ public sealed partial class PortableSelfHostedTemporalTests
         byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
         var runtime = NativeRuntime.Value;
         int entry = runtime.AuthorityEntries["TemporalTypedReadModuleContracts"];
-        foreach (var plan in new[] { consumer, provider })
+        var unicodeProvider = provider with
+        {
+            Exports = [new("\uE000", 0), new("😀", 0), new("bibliothèque α", 0),
+                new(new string('x', 1024), 0)]
+        };
+        foreach (var plan in new[] { consumer, provider, unicodeProvider })
         {
             byte[] bytes = PortableTypedBinary.EncodePayload(plan);
             var decoded = PortableTypedBinary.DecodePayload(bytes);
@@ -77,8 +82,16 @@ public sealed partial class PortableSelfHostedTemporalTests
                     Assert.Equal(imports[i].Limit.ReturnArguments[0], BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(originOffset + 4)));
                 }
                 int exportRow = 3 + imports.Count * 7;
-                Assert.Equal(exports[0].Symbol, Name(exportRow, exportRow + 1));
-                Assert.Equal((ulong)exports[0].Function, Read(contracts, exportRow + 2));
+                for (int i = 0; i < exports.Count; i++)
+                {
+                    Assert.Equal(exports[i].Symbol, Name(exportRow + i * 3, exportRow + i * 3 + 1));
+                    Assert.Equal((ulong)exports[i].Function, Read(contracts, exportRow + i * 3 + 2));
+                }
+                var badName = bytes.ToArray();
+                badName[checked((int)Read(contracts, exportRow))] = 0xFF;
+                Assert.Equal(0UL, Parse(badName));
+                Assert.Equal(0UL, Read(contracts, 0));
+                Assert.Equal(1UL, Parse(bytes));
                 int exportOffset = checked((int)(Read(contracts, exportRow) + Read(contracts, exportRow + 1)));
                 void Reject(byte[] payload, ulong extent = 64)
                 {

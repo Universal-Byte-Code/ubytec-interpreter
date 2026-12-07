@@ -16,7 +16,7 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
     func TemporalTypedModuleBindingRow(t_uint64 bindings,t_uint64 index) -> t_uint64 => TemporalCellAddress(@bindings, 2 + @index * 4);
 
     // Compare byte strings across independent allocations: 0 equal,
-    // 1 left less, 2 left greater. ASCII names preserve ordinal order.
+    // 1 left less, 2 left greater. Used for exact descriptor byte equality.
     func TemporalTypedModuleCompare(t_uint64 left,t_uint64 leftSize,t_uint64 right,t_uint64 rightSize) -> t_uint64
     {
         local
@@ -54,7 +54,7 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         while @lo < @hi;
             mid = @lo + (@hi - @lo) / 2;
             row = TemporalTypedModuleLinkRow(@modules, @mid);
-            order = TemporalTypedModuleCompare(TemporalCellGet(@row, 0), TemporalCellGet(@row, 1), @name, @size);
+            order = TemporalTypedModuleNameCompare(TemporalCellGet(@row, 0), TemporalCellGet(@row, 1), @name, @size);
             if @order == 0;
                 return @mid + 1;
             end;
@@ -81,7 +81,7 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         while @lo < @hi;
             mid = @lo + (@hi - @lo) / 2;
             row = TemporalTypedModuleExportRow(@contracts, @imports, @mid);
-            order = TemporalTypedModuleCompare(@bytes + TemporalCellGet(@row, 0), TemporalCellGet(@row, 1), @name, @size);
+            order = TemporalTypedModuleNameCompare(@bytes + TemporalCellGet(@row, 0), TemporalCellGet(@row, 1), @name, @size);
             if @order == 0;
                 return TemporalCellGet(@row, 2) + 1;
             end;
@@ -148,10 +148,10 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         // Validate every selected module, including unused imports.
         while @i < @count;
             caller = TemporalTypedModuleLinkRow(@modules, @i);
-            if TemporalCellGet(@caller, 0) == 0 || !TemporalTypedProcessName(TemporalCellGet(@caller, 0), 0, TemporalCellGet(@caller, 1));
+            if TemporalCellGet(@caller, 0) == 0 || !TemporalTypedModuleValidName(TemporalCellGet(@caller, 0), TemporalCellGet(@caller, 1));
                 return 0;
             end;
-            if @i != 0 && TemporalTypedModuleCompare(TemporalCellGet(@prev, 0), TemporalCellGet(@prev, 1), TemporalCellGet(@caller, 0), TemporalCellGet(@caller, 1)) != 1;
+            if @i != 0 && TemporalTypedModuleNameCompare(TemporalCellGet(@prev, 0), TemporalCellGet(@prev, 1), TemporalCellGet(@caller, 0), TemporalCellGet(@caller, 1)) != 1;
                 return 0;
             end;
             prev = @caller;

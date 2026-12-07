@@ -3,8 +3,7 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
     // Private structural projection of an independently compiled v20
     // conventional scalar module. NOT a receipt, linker or execution API.
     // The host owns immutable bytes and disjoint, bounded scratch.
-    // Names are deliberately restricted to ASCII identifiers (1..63)
-    // at this first increment; full managed UTF-8 name parity remains open.
+    // Strict UTF-8 names use the managed ordinal UTF-16 contract.
     // Contract header: valid, import count, export count.
     // Import rows: stub, module offset/size, symbol offset/size,
     // access offset, origin-count offset. Access count is stub arity.
@@ -33,6 +32,135 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         return 0;
     }
 
+
+    // Strict UTF-8 scalar decode: next byte index in upper bits,
+    // scalar in low 21 bits. Zero is reserved for invalid input.
+    func TemporalTypedModuleUtf8(t_uint64 bytes,t_uint64 size,t_uint64 at) -> t_uint64
+    {
+        local
+        {
+            t_uint64 first 0 t_uint64 width 0 t_uint64 scalar 0 t_uint64 i 1 t_uint64 nextByte 0
+        }
+        if @at >= @size;
+            return 0;
+        end;
+        first = TemporalAuthorityReadByte(@bytes, @at);
+        if @first < 128;
+            return (@at + 1) * 2097152 + @first;
+        end;
+        if @first >= 194 && @first <= 223;
+            width = 2;
+            scalar = @first & 31;
+        else;
+            if @first >= 224 && @first <= 239;
+                width = 3;
+                scalar = @first & 15;
+            else;
+                if @first < 240 || @first > 244;
+                    return 0;
+                end;
+                width = 4;
+                scalar = @first & 7;
+            end;
+        end;
+        if @width > @size - @at;
+            return 0;
+        end;
+        while @i < @width;
+            nextByte = TemporalAuthorityReadByte(@bytes, @at + @i);
+            if @nextByte < 128 || @nextByte > 191;
+                return 0;
+            end;
+            scalar = @scalar * 64 + (@nextByte & 63);
+            ++i;
+        end;
+        if (@width == 3 && @scalar < 2048) || (@width == 4 && @scalar < 65536) || (@scalar >= 55296 && @scalar <= 57343) || @scalar > 1114111;
+            return 0;
+        end;
+        return (@at + @width) * 2097152 + @scalar;
+    }
+
+    func TemporalTypedModuleWhitespace(t_uint64 scalar) -> t_uint64
+    {
+        return (@scalar >= 9 && @scalar <= 13) || @scalar == 32 || @scalar == 133 || @scalar == 160 || @scalar == 5760 || (@scalar >= 8192 && @scalar <= 8202) || @scalar == 8232 || @scalar == 8233 || @scalar == 8239 || @scalar == 8287 || @scalar == 12288;
+    }
+
+    func TemporalTypedModuleValidName(t_uint64 bytes,t_uint64 size) -> t_uint64
+    {
+        local
+        {
+            t_uint64 at 0 t_uint64 decoded 0 t_uint64 scalar 0 t_uint64 previous 0 t_uint64 units 0
+        }
+        if @bytes == 0 || @size == 0 || @size > 4096;
+            return 0;
+        end;
+        while @at < @size;
+            decoded = TemporalTypedModuleUtf8(@bytes, @size, @at);
+            if @decoded == 0;
+                return 0;
+            end;
+            scalar = @decoded & 2097151;
+            if (@at == 0 && TemporalTypedModuleWhitespace(@scalar)) || (@previous == 58 && @scalar == 58);
+                return 0;
+            end;
+            at = @decoded >>> 21;
+            units = @units + 1;
+            if @scalar >= 65536;
+                ++units;
+            end;
+            if @units > 1024;
+                return 0;
+            end;
+            previous = @scalar;
+        end;
+        return !TemporalTypedModuleWhitespace(@previous);
+    }
+
+    // Supplementary scalars sort after D7FF and before E000 under UTF-16.
+    func TemporalTypedModuleOrdinalKey(t_uint64 scalar) -> t_uint64
+    {
+        if @scalar >= 65536;
+            return @scalar - 65536 + 55296;
+        end;
+        if @scalar >= 57344;
+            return @scalar + 1048576;
+        end;
+        return @scalar;
+    }
+
+    // Validated names only: 0 equal, 1 less, 2 greater, 3 invalid.
+    func TemporalTypedModuleNameCompare(t_uint64 left,t_uint64 leftSize,t_uint64 right,t_uint64 rightSize) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 a 0 t_uint64 b 0 t_uint64 x 0 t_uint64 y 0
+        }
+        while @i < @leftSize && @j < @rightSize;
+            a = TemporalTypedModuleUtf8(@left, @leftSize, @i);
+            b = TemporalTypedModuleUtf8(@right, @rightSize, @j);
+            if @a == 0 || @b == 0;
+                return 3;
+            end;
+            x = TemporalTypedModuleOrdinalKey(@a & 2097151);
+            y = TemporalTypedModuleOrdinalKey(@b & 2097151);
+            if @x < @y;
+                return 1;
+            end;
+            if @x > @y;
+                return 2;
+            end;
+            i = @a >>> 21;
+            j = @b >>> 21;
+        end;
+        if @i < @leftSize;
+            return 2;
+        end;
+        if @j < @rightSize;
+            return 1;
+        end;
+        return 0;
+    }
+
     // Returns first byte after the name, or zero. Caller establishes
     // the containing wire extent before reading either length or bytes.
     func TemporalTypedModuleNameEnd(t_uint64 bytes,t_uint64 length,t_uint64 cursor) -> t_uint64
@@ -42,7 +170,7 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         end;
         t_uint64 size = TemporalReadU32(@bytes, @cursor);
         cursor = @cursor + 4;
-        if @size > @length - @cursor || !TemporalTypedProcessName(@bytes, @cursor, @size);
+        if @size > @length - @cursor || !TemporalTypedModuleValidName(@bytes + @cursor, @size);
             return 0;
         end;
         return @cursor + @size;
@@ -189,7 +317,7 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
             end;
             size = @cursor - @start - 4;
             start = @start + 4;
-            if @i != 0 && !TemporalTypedBytesLess(@bytes, @previousOffset, @previousSize, @start, @size);
+            if @i != 0 && TemporalTypedModuleNameCompare(@bytes + @previousOffset, @previousSize, @bytes + @start, @size) != 1;
                 return 0;
             end;
             previousOffset = @start;
