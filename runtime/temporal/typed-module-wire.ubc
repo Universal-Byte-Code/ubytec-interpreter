@@ -190,7 +190,7 @@ module (name:"temporal_typed_module_wire",version:"0.1",author:"Ubytec")
         t_uint64 word = @index / 64;
         t_uint64 bit = 1 << (@index % 64);
         t_uint64 previous = TemporalCellGet(@used, @word);
-        call TemporalCellSet(@used, @word, @previous + @bit - (@previous & @bit));
+        call TemporalCellSet(@used, @word, @previous | @bit);
         return @remaining - @depth;
     }
 

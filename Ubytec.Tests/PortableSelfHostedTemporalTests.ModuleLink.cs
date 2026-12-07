@@ -159,5 +159,84 @@ public sealed partial class PortableSelfHostedTemporalTests
                 [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Call, 0), new(Op.Return)])]
         };
         Case("provider", transitiveWriter, true, semantic: false); // effect propagated through local call
+
+        // Complete UBCM admission: project independently validated images,
+        // select the managed root and preserve both local function indices.
+        var imageAllocations = new List<nint>();
+        nint Cells(int count)
+        {
+            nint p = Marshal.AllocHGlobal(checked(count * 8));
+            imageAllocations.Add(p);
+            return p;
+        }
+        ulong Address(nint p) => unchecked((ulong)(nuint)p);
+        void Set(nint p, int index, ulong value) => Marshal.WriteInt64(p, index * 8, unchecked((long)value));
+        ulong Get(nint p, int index) => unchecked((ulong)Marshal.ReadInt64(p, index * 8));
+        nint Bytes(byte[] data)
+        {
+            nint p = Cells((data.Length + 7) / 8);
+            Marshal.Copy(data, 0, p, data.Length);
+            return p;
+        }
+        try
+        {
+            nint images = Cells(20), projected = Cells(21), bindings = Cells(7), proofs = Cells(8),
+                flow = Cells(4096), work = Cells(4096), view = Cells(4), selected = Cells(3);
+            var inputImages = new[] { Image(consumer), Image(provider) };
+            var names = new[] { "consumer"u8.ToArray(), "provider"u8.ToArray() };
+            for (int i = 0; i < 2; i++)
+            {
+                ulong[] row = [Address(Bytes(names[i])), (ulong)names[i].Length,
+                    Address(Bytes(inputImages[i])), (ulong)inputImages[i].Length,
+                    Address(Cells(64)), 64, Address(Cells(64)), 64, Address(Cells(64)), 64];
+                for (int j = 0; j < row.Length; j++) Set(images, i * 10 + j, row[j]);
+                ulong[] proofRow = [Address(Cells(128)), 128, Address(Cells(128)), 128];
+                for (int j = 0; j < proofRow.Length; j++) Set(proofs, i * 4 + j, proofRow[j]);
+            }
+            nint trusted = Bytes(registry);
+            int proveImages = runtime.AuthorityEntries["TemporalTypedProveConventionalImages"];
+            ulong Prove(byte[] name, ulong projectionExtent = 20)
+            {
+                Set(selected, 0, 777);
+                Set(selected, 1, 888);
+                ulong[] args = [Address(images), 20, 2, Address(projected), projectionExtent,
+                    Address(Bytes(name)), (ulong)name.Length, Address(selected), 2,
+                    Address(bindings), 6, Address(trusted), (ulong)registry.Length,
+                    Address(proofs), 8, Address(flow), 4096, Address(work), 4096, Address(view), 3];
+                ulong result = runtime.Image.Invoke(proveImages, args.AsSpan());
+                Assert.Equal(result == 1 ? 2UL : 0UL, Get(bindings, 0));
+                if (result == 0)
+                {
+                    Assert.Equal(777UL, Get(selected, 0));
+                    Assert.Equal(888UL, Get(selected, 1));
+                }
+                return result;
+            }
+            Set(projected, 20, 1234567);
+            Set(bindings, 6, 1234567);
+            Set(selected, 2, 1234567);
+            Set(view, 3, 1234567);
+            var managed = PortableTypedModuleLinker.Link(
+                [new("consumer", inputImages[0]), new("provider", inputImages[1])], "consumer");
+            Assert.Equal(1UL, Prove(names[0]));
+            Assert.Equal((ulong)managed.Entry.Module, Get(selected, 0));
+            Assert.Equal((ulong)managed.Entry.Function, Get(selected, 1));
+            Assert.Equal(0UL, Prove(names[1])); // library is not an executable root
+            Assert.Equal(0UL, Prove("missing"u8.ToArray()));
+            Assert.Equal(0UL, Prove(names[0], 19));
+            ulong original = Get(images, 12);
+            byte[] malformed = inputImages[1].ToArray();
+            malformed[24] = (byte)'['; // corrupt provider AST, not its typed payload
+            Set(images, 12, Address(Bytes(malformed)));
+            Assert.Equal(0UL, Prove(names[0]));
+            Set(images, 12, original);
+            Assert.Equal(1UL, Prove(names[0]));
+            Assert.Equal(original, Get(images, 12));
+            Assert.Equal(1234567UL, Get(projected, 20));
+            Assert.Equal(1234567UL, Get(bindings, 6));
+            Assert.Equal(1234567UL, Get(selected, 2));
+            Assert.Equal(1234567UL, Get(view, 3));
+        }
+        finally { foreach (nint p in imageAllocations) Marshal.FreeHGlobal(p); }
     }
 }

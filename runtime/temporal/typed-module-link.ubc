@@ -156,7 +156,7 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
             end;
             prev = @caller;
             amount = TemporalCellGet(@caller, 3);
-            if @amount > 16777216 - @totalBytes;
+            if @amount > 67_108_864 - @totalBytes;
                 return 0;
             end;
             totalBytes = @totalBytes + @amount;
@@ -493,5 +493,70 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
             end;
         end;
         return 0;
+    }
+
+    // Host-selected UBCM images use the same ten-cell directory layout,
+    // except columns 2/3 are the complete image pointer/extent. Project
+    // into disjoint caller-owned scratch; no input row is mutated.
+    // The projected rows remain private for the lifetime of the proof.
+    // Selected output is (module ordinal, local entry function).
+    func TemporalTypedProveConventionalImages(t_uint64 images,t_uint64 imageExtent,t_uint64 count,t_uint64 modules,t_uint64 moduleExtent,t_uint64 entryName,t_uint64 entrySize,t_uint64 selected,t_uint64 selectedExtent,t_uint64 bindings,t_uint64 bindingExtent,t_uint64 registry,t_uint64 registrySize,t_uint64 proofs,t_uint64 proofExtent,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 workExtent,t_uint64 view,t_uint64 viewExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 m 0 t_uint64 sourceRow 0 t_uint64 projectedRow 0
+            t_uint64 totalBytes 0 t_uint64 amount 0 t_uint64 image 0
+            t_uint64 i 0 t_uint64 rootModule 0 t_uint64 rootFunction 0
+            t_uint64 types 0
+        }
+        if @bindings == 0 || @bindingExtent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@bindings, 0, 0);
+        if @images == 0 || @modules == 0 || @images == @modules || @count == 0 || @count > 256 || @count > @imageExtent / 10 || @count > @moduleExtent / 10;
+            return 0;
+        end;
+        if @selected == 0 || @selectedExtent < 2 || @view == 0 || @viewExtent < 3 || @entryName == 0 || !TemporalTypedModuleValidName(@entryName, @entrySize);
+            return 0;
+        end;
+        while @m < @count;
+            sourceRow = TemporalTypedModuleLinkRow(@images, @m);
+            projectedRow = TemporalTypedModuleLinkRow(@modules, @m);
+            image = TemporalCellGet(@sourceRow, 2);
+            amount = TemporalCellGet(@sourceRow, 3);
+            if @amount > 67_108_864 - @totalBytes;
+                return 0;
+            end;
+            totalBytes = @totalBytes + @amount;
+            if !TemporalTypedLocateConventionalModule(@image, @amount, @view, @viewExtent);
+                return 0;
+            end;
+            i = 0;
+            while @i < 10;
+                call TemporalCellSet(@projectedRow, @i, TemporalCellGet(@sourceRow, @i));
+                ++i;
+            end;
+            call TemporalCellSet(@projectedRow, 2, @image + TemporalCellGet(@view, 1));
+            call TemporalCellSet(@projectedRow, 3, TemporalCellGet(@view, 2));
+            ++m;
+        end;
+        if !TemporalTypedProveModuleBindings(@modules, @moduleExtent, @count, @bindings, @bindingExtent, @registry, @registrySize, @proofs, @proofExtent, @flow, @flowExtent, @work, @workExtent);
+            return 0;
+        end;
+        rootModule = TemporalTypedModuleFind(@modules, @count, @entryName, @entrySize);
+        if @rootModule == 0;
+            call TemporalCellSet(@bindings, 0, 0);
+            return 0;
+        end;
+        --rootModule;
+        types = TemporalCellGet(TemporalTypedModuleLinkRow(@modules, @rootModule), 4);
+        rootFunction = TemporalCellGet(@types, 1);
+        if @rootFunction >= TemporalCellGet(@types, 2);
+            call TemporalCellSet(@bindings, 0, 0);
+            return 0;
+        end;
+        call TemporalCellSet(@selected, 0, @rootModule);
+        call TemporalCellSet(@selected, 1, @rootFunction);
+        return 1;
     }
 }
