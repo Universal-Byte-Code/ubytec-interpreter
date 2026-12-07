@@ -885,10 +885,13 @@ public sealed partial class PortableSelfHostedTemporalTests
     }
 
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public void NativeResidentDerivedComponentReturnAcrossModules(bool useDynamic, bool declared)
+    [InlineData(false, true, false, false)]
+    [InlineData(true, true, false, false)]
+    [InlineData(false, false, false, false)]
+    [InlineData(false, true, true, false)]
+    [InlineData(true, true, true, true)]
+    [InlineData(false, false, true, true)]
+    public void NativeResidentDerivedComponentReturnAcrossModules(bool useDynamic, bool declared, bool mixed, bool direct)
     {
         var scalar = new PortableEntityTypeEntry(PrimitiveType.Int32, TypeModifiers.None, 0);
         var contract = PortableAggregateContract.Bind(
@@ -903,16 +906,29 @@ public sealed partial class PortableSelfHostedTemporalTests
         PortableTypedInstruction Select(int index) => new(Op.SelectElement, index, LiteralType: arrayType, AggregateContract: contract);
         PortableTypedInstruction[] selection = useDynamic
             ? [Push(1), new(Op.SelectElementDynamic, LiteralType: arrayType, AggregateContract: contract)] : [Select(1)];
+        var boolean = new PortableEntityTypeEntry(PrimitiveType.Bool, TypeModifiers.None, 0);
+        PortableEntityTypeEntry[] formals = mixed ? [designation, resultType, boolean] : [designation];
+        PortableTypedInstruction[] prepare = mixed
+            ? [Push(11), new(Op.Initialize, 1)] : [];
+        PortableTypedInstruction[] actuals = mixed
+            ? [new(Op.Designate, 1), new(Op.Push, LiteralType: boolean, LiteralBits: direct ? 1UL : 0UL)] : [];
+        PortableTypedInstruction[] readResult = direct
+            ? [new(Op.Designate, 1), new(Op.Evaluate)]
+            : [new(Op.Designate, 0), Select(1), new(Op.Evaluate)];
+        PortableTypedInstruction[] providerCode = mixed
+            ? [new(Op.Designate, 2), new(Op.Evaluate), new(Op.BranchFalse, 6),
+               new(Op.Designate, 1), new(Op.Evaluate), new(Op.Jump, 8 + selection.Length),
+               new(Op.Designate, 0), new(Op.Evaluate), .. selection, new(Op.Return)]
+            : [new(Op.Designate, 0), new(Op.Evaluate), .. selection, new(Op.Return)];
         var consumer = new PortableTypedBinaryPlan(0,
-            [new([arrayType], 0, scalar,
-                [Push(17), Push(42), Pack(), new(Op.Initialize, 0), new(Op.Designate, 0),
-                 new(Op.Call, 1), Push(73), new(Op.Store),
-                 new(Op.Designate, 0), Select(1), new(Op.Evaluate), new(Op.Return)]),
-             new([designation], 1, resultType, [new(Op.Trap)])],
-            [new(1, "provider", "select", new([PortableLoanAccess.None], [], declared ? [0] : []))], []);
+            [new(mixed ? [arrayType, scalar] : [arrayType], 0, scalar,
+                [Push(17), Push(42), Pack(), new(Op.Initialize, 0), .. prepare, new(Op.Designate, 0),
+                 .. actuals, new(Op.Call, 1), Push(73), new(Op.Store), .. readResult, new(Op.Return)]),
+             new(formals, formals.Length, resultType, [new(Op.Trap)])],
+            [new(1, "provider", "select", new(new PortableLoanAccess[formals.Length],
+                mixed ? [1] : [], declared ? [0] : []))], []);
         var provider = new PortableTypedBinaryPlan(PortableTypedBinary.NoEntry,
-            [new([designation], 1, resultType,
-                [new(Op.Designate, 0), new(Op.Evaluate), .. selection, new(Op.Return)])],
+            [new(formals, formals.Length, resultType, providerCode)],
             [], [new("select", 0)]);
         byte[] Image(PortableTypedBinaryPlan plan)
         {
@@ -997,11 +1013,12 @@ public sealed partial class PortableSelfHostedTemporalTests
                     returnedHandle = Get(output, 1);
             }
             Assert.NotEqual(0UL, returnedHandle);
-            Assert.Equal(0x8000_0000_0000_0001UL, returnedHandle);
+            if (direct) Assert.Equal(0UL, returnedHandle >> 63);
+            else Assert.Equal(0x8000_0000_0000_0001UL, returnedHandle);
             Assert.Equal(0UL, Get(frames, 3));
             Assert.Equal(73UL, Get(output, 1));
-            Assert.Equal(1UL, Get(componentTable, 2));
-            Assert.Equal(2UL, Get(values, 3));
+            Assert.Equal(direct ? 0UL : 1UL, Get(componentTable, 2));
+            Assert.Equal(direct ? 1UL : 2UL, Get(values, 3));
             Assert.Equal(1234567UL, Get(sidecar, 18));
             Assert.Equal(1234567UL, Get(values, 38));
             Assert.Equal(1234567UL, Get(componentTable, 27));

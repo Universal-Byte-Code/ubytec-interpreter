@@ -174,7 +174,7 @@ internal static class PortableDesignationProvenance
                 if ((uint)index >= (uint)functions.Count ||
                     functions[index].Code.Count != 1 ||
                     functions[index].Code[0].Operation != PortableTypedOperation.Trap ||
-                    summary.Access.Count != functions[index].ArgumentCount || summary.DerivedReturns.Count != 0)
+                    summary.Access.Count != functions[index].ArgumentCount)
                     throw new InvalidDataException("Invalid typed import assumption.");
                 _ = PortableTypedFlow.Verify(functions, index, maxStack);
                 summaries[index] = summary;

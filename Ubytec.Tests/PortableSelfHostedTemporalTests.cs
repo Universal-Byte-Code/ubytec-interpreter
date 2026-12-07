@@ -1851,11 +1851,17 @@ public sealed partial class PortableSelfHostedTemporalTests
         }
         long Union(long a, long b) => Invoke("TemporalTypedOriginJoin", a.ToString(), b.ToString());
         long first = Union(4098, 2);
-        Assert.Equal(2L + 4098L * 16384, first);
+        Assert.Equal(2L + 4098L * 32768, first);
         Assert.Equal(first, Union(2, 4098));
         Assert.Equal(first, Union(first, 4098));
         long four = Union(Union(first, 3), 4099);
-        Assert.Equal(2L + (3L << 14) + (4098L << 28) + (4099L << 42), four);
+        Assert.Equal(2L + (3L << 15) + (4098L << 30) + (4099L << 45), four);
+        long derived = 4098L + 16384;
+        long mixed = Union(4098, derived);
+        Assert.Equal(4098L + (derived << 15), mixed);
+        Assert.Equal(mixed, Union(derived, 4098));
+        Assert.Equal(mixed, Union(mixed, derived));
+        Assert.Equal(0L, Union(four, derived));
         Assert.Equal(0L, Union(four, 4));
         Assert.Equal(0L, Union(1, first));
         Assert.Equal(0L, Union(0, first));
@@ -1872,7 +1878,7 @@ public sealed partial class PortableSelfHostedTemporalTests
             Marshal.Copy(new long[] { 5,0,0, 0,2,1, 5,0,0 }, 0, lexical, 9);
             Marshal.Copy(new long[67], 0, state, 67);
             Marshal.WriteInt64(state, 2);
-            Marshal.WriteInt64(state, 8, first);
+            Marshal.WriteInt64(state, 8, Union(4098, 2 + 16384));
             Marshal.WriteInt64(state, 65 * 8, 1);
             Assert.Equal(0L, Invoke("TemporalTypedOriginRetire", Address(bytes), Address(lexical), "8", "1", "2", Address(state), "2"));
         }
