@@ -173,6 +173,9 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
                 continue;
             end;
             if @content != 0;
+                if TemporalCellGet(@run, 0) == 2 && TemporalTypedComponentTagged(@bits);
+                    return 0;
+                end;
                 status = TemporalTypedAccessAuthorityStatus(@arena, @ledger, @context, @caller, @bits, @content, @mask, @pool);
                 if @status != 1;
                     return @status;
@@ -345,6 +348,9 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             content = 0;
         end;
         if @content != 0;
+            if TemporalCellGet(@run, 0) == 2 && TemporalTypedComponentTagged(@bits);
+                return 0;
+            end;
             if @parent == 0 || TemporalTypedLoanSelectCore(@arena, @ledger, @context, @child, @bits, @content, 0, @pool) == 0 || TemporalTypedInternedAccessRow(@run, @context, @caller, @bits, @content, 0) == 0;
                 return 0;
             end;

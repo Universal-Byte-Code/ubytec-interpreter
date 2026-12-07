@@ -415,4 +415,73 @@ module (name:"temporal_typed_individuals",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@arena, 3, @replacement);
         return @replacement;
     }
+
+    // Context-private component handles. The high bit distinguishes
+    // these from resident individual ordinals. Keep the complete parent
+    // identity in the row, never shifted or truncated.
+    // Header: marker, capacity, count; rows: parent, parent key, leaf.
+    // Handles are never recycled within a run.
+    func TemporalTypedComponentCells(t_uint64 capacity) -> t_uint64
+    {
+        if @capacity == 0 || @capacity > 65536;
+            return 0;
+        end;
+        return 3 + @capacity * 3;
+    }
+
+    func TemporalTypedComponentInit(t_uint64 table,t_uint64 extent,t_uint64 capacity) -> t_uint64
+    {
+        if @table == 0 || @extent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@table, 0, 0);
+        t_uint64 needed = TemporalTypedComponentCells(@capacity);
+        if @needed == 0 || @needed > @extent;
+            return 0;
+        end;
+        call TemporalCellSet(@table, 1, @capacity);
+        call TemporalCellSet(@table, 2, 0);
+        call TemporalCellSet(@table, 0, 1);
+        return 1;
+    }
+
+    func TemporalTypedComponentTagged(t_uint64 identity) -> t_uint64 => (@identity & 0x8000_0000_0000_0000UL) != 0;
+
+    func TemporalTypedComponentRow(t_uint64 table,t_uint64 identity) -> t_uint64
+    {
+        if @table == 0 || TemporalCellGet(@table, 0) != 1 || !TemporalTypedComponentTagged(@identity);
+            return 0;
+        end;
+        t_uint64 ordinal = @identity & 0x7FFF_FFFF_FFFF_FFFFUL;
+        if @ordinal == 0 || @ordinal > TemporalCellGet(@table, 2);
+            return 0;
+        end;
+        return TemporalCellAddress(@table, 3 + (@ordinal - 1) * 3);
+    }
+
+    // Only the verified selection adapter may intern a live pair.
+    func TemporalTypedComponentIntern(t_uint64 table,t_uint64 parent,t_uint64 parentKey,t_uint64 index) -> t_uint64
+    {
+        if @table == 0 || TemporalCellGet(@table, 0) != 1 || @parent == 0 || @parentKey == 0 || @index >= 4096;
+            return 0;
+        end;
+        t_uint64 count = TemporalCellGet(@table, 2);
+        t_uint64 i 0;
+        while @i < @count;
+            t_uint64 row = TemporalCellAddress(@table, 3 + @i * 3);
+            if TemporalCellGet(@row, 0) == @parent && TemporalCellGet(@row, 1) == @parentKey && TemporalCellGet(@row, 2) == @index;
+                return 0x8000_0000_0000_0000UL | (@i + 1);
+            end;
+            ++i;
+        end;
+        if @count >= TemporalCellGet(@table, 1);
+            return 0;
+        end;
+        t_uint64 row = TemporalCellAddress(@table, 3 + @count * 3);
+        call TemporalCellSet(@row, 0, @parent);
+        call TemporalCellSet(@row, 1, @parentKey);
+        call TemporalCellSet(@row, 2, @index);
+        call TemporalCellSet(@table, 2, @count + 1);
+        return 0x8000_0000_0000_0000UL | (@count + 1);
+    }
 }

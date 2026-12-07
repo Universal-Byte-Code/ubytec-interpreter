@@ -642,16 +642,18 @@ public sealed partial class PortableSelfHostedTemporalTests
             ulong fs = Invoke("TemporalTypedActivationCells", fc), ars = Invoke("TemporalTypedIndividualCells", ic),
                 ls = Invoke("TemporalTypedLoanCells", lc), os = Invoke("TemporalTypedOperandCells", fc);
             nint run = Cells(16), frames = Cells((int)fs), arena = Cells((int)ars),
-                ledger = Cells((int)ls), operands = Cells((int)os), sidecar = Cells(18), output = Cells(2), values = Cells(6 + 8 * 2 + 16 + 1);
-            Set(sidecar, 17, 1234567);
+                ledger = Cells((int)ls), operands = Cells((int)os), sidecar = Cells(19), output = Cells(2), values = Cells(6 + 8 * 2 + 16 + 1),
+                componentTable = Cells(3 + 2 * 3 + 1);
+            Set(sidecar, 18, 1234567);
+            Set(componentTable, 9, 1234567);
             Set(values, 38, 1234567);
             Assert.Equal(0UL, Invoke("TemporalTypedPrepareResidentRun", Addr(modules), Addr(proofs),
                 Addr(bindings), Addr(mapping), Addr(selected), Addr(run), 16, 1, fc, ic, lc,
                 Addr(frames), fs, Addr(arena), ars, Addr(ledger), ls, Addr(operands), os, Addr(sidecar), 16));
-            Assert.Equal(1UL, Invoke("TemporalTypedPrepareResidentAggregateRun", Addr(modules), Addr(proofs),
+            Assert.Equal(1UL, Invoke("TemporalTypedPrepareResidentComponentRun", Addr(modules), Addr(proofs),
                 Addr(bindings), Addr(mapping), Addr(selected), Addr(run), 16, 1, fc, ic, lc,
-                Addr(frames), fs, Addr(arena), ars, Addr(ledger), ls, Addr(operands), os, Addr(sidecar), 17,
-                Addr(values), 38, 8, 16));
+                Addr(frames), fs, Addr(arena), ars, Addr(ledger), ls, Addr(operands), os, Addr(sidecar), 18,
+                Addr(values), 38, 8, 16, Addr(componentTable), 9, 2));
             ulong callerIdentity = 0, parentKey = 0, leafKey = 0;
             nint component = Cells(3), componentValue = Cells(2);
             Set(component, 2, 1234567);
@@ -678,6 +680,16 @@ public sealed partial class PortableSelfHostedTemporalTests
                     ulong child = Get(frames, 9);
                     Assert.Equal(0UL, Select(child, 1, 1));
                     Assert.Equal(0UL, Select(child, 2));
+                    ulong Handle(ulong index) => Invoke("TemporalTypedResidentComponentHandle", Addr(run), 1,
+                        child, callerIdentity, parentKey, index, leafKey);
+                    ulong handle = Handle(1);
+                    Assert.NotEqual(0UL, handle);
+                    Assert.Equal(handle, Handle(1));
+                    Assert.NotEqual(handle, Handle(0));
+                    Assert.Equal(2UL, Get(componentTable, 2));
+                    Assert.Equal(0UL, Handle(2));
+                    Assert.Equal(mode == 1 ? 1UL : 6UL, Invoke("TemporalTypedInternedAccessReadStatus",
+                        Addr(run), 1, child, handle, leafKey, Addr(componentValue)));
                     Assert.Equal(1UL, Select(child, 1));
                     Assert.Equal(callerIdentity, Get(component, 0));
                     Assert.Equal(1UL, Get(component, 1));
@@ -728,7 +740,8 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(borrowed ? 1UL : 0UL, Get(ledger, 3));
             // No loan row remains live after returning to the root.
             for (int i = 0; i < (int)lc; i++) Assert.Equal(0UL, Get(ledger, 4 + i * 7));
-            Assert.Equal(1234567UL, Get(sidecar, 17));
+            Assert.Equal(1234567UL, Get(sidecar, 18));
+            Assert.Equal(1234567UL, Get(componentTable, 9));
             Assert.Equal(1234567UL, Get(values, 38));
         }
         finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }

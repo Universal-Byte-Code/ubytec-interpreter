@@ -137,6 +137,9 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
             return TemporalTypedAggregateValueContent(TemporalTypedResidentAggregateArena(@run, @context), @key, @bits) != 0;
         end;
         if @tag == 1;
+            if TemporalCellGet(@run, 0) == 2 && TemporalTypedComponentTagged(@bits);
+                return TemporalTypedResidentComponentHandleStatus(@run, @context, @activation, @bits, TemporalCellGet(@row, 3), 0) == 1;
+            end;
             return TemporalTypedInternedAccessRow(@run, @context, @activation, @bits, TemporalCellGet(@row, 3), 0) != 0;
         end;
         return TemporalTypedInternedCommonResolved(@run, @context, @key, @bits, 0);
@@ -161,6 +164,9 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
         t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1);
         if @arena == 0;
             return 0;
+        end;
+        if TemporalTypedComponentTagged(@bits);
+            return TemporalTypedResidentComponentHandleStatus(@run, @context, @activation, @bits, TemporalCellGet(@row, 3), 0) == 1;
         end;
         t_uint64 individual = TemporalTypedIndividualFind(@arena, @context, @bits);
         return @individual != 0 && TemporalCellGet(@individual, 4) == TemporalCellGet(@row, 3);
@@ -194,6 +200,9 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
             return 0;
         end;
         t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1);
+        if TemporalCellGet(@run, 0) == 2 && TemporalCellGet(@arena, 3) >= 0x7FFF_FFFF_FFFF_FFFFUL;
+            return 2;
+        end;
         return TemporalTypedIndividualAllocateStatus(@arena, @context, @activation, @region, @bindingIndex, @key, @bits, TemporalTypedInternedStoragePrimitive(TemporalTypedInternedPool(@run), @key));
     }
 
@@ -207,6 +216,13 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
         t_uint64 ledger = TemporalTypedMediumContextStorage(@run, @context, 2);
         if @output == 0;
             return 0;
+        end;
+        if TemporalCellGet(@run, 0) == 2 && TemporalTypedComponentTagged(@identity);
+            t_uint64 component = TemporalTypedComponentRow(TemporalTypedResidentComponentTable(@run, @context), @identity);
+            if @component == 0;
+                return 0;
+            end;
+            return TemporalTypedResidentComponentRead(@run, @context, @activation, TemporalCellGet(@component, 0), TemporalCellGet(@component, 1), TemporalCellGet(@component, 2), @key, @output, 1);
         end;
         t_uint64 status = TemporalTypedAccessAuthorityStatus(@arena, @ledger, @context, @activation, @identity, @key, 1, @pool);
         if @status != 1;
@@ -245,6 +261,13 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
         t_uint64 ledger = TemporalTypedMediumContextStorage(@run, @context, 2);
         if !TemporalTypedInternedContentValid(@run, @context, @activation, @key, @bits);
             return 0;
+        end;
+        if TemporalCellGet(@run, 0) == 2 && TemporalTypedComponentTagged(@identity);
+            t_uint64 component = TemporalTypedComponentRow(TemporalTypedResidentComponentTable(@run, @context), @identity);
+            if @component == 0;
+                return 0;
+            end;
+            return TemporalTypedResidentComponentWrite(@run, @context, @activation, TemporalCellGet(@component, 0), TemporalCellGet(@component, 1), TemporalCellGet(@component, 2), @key, @bits);
         end;
         t_uint64 status = TemporalTypedAccessAuthorityStatus(@arena, @ledger, @context, @activation, @identity, @key, 2, @pool);
         if @status != 1;
@@ -371,5 +394,22 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
         // earlier authorization and immutable allocation have completed.
         call TemporalCellSet(@row, 5, @replacement);
         return 1;
+    }
+
+    func TemporalTypedResidentComponentHandleStatus(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 leafKey,t_uint64 mask) -> t_uint64
+    {
+        t_uint64 component = TemporalTypedComponentRow(TemporalTypedResidentComponentTable(@run, @context), @identity);
+        if @component == 0;
+            return 0;
+        end;
+        return TemporalTypedResidentComponentStatus(@run, @context, @activation, TemporalCellGet(@component, 0), TemporalCellGet(@component, 1), TemporalCellGet(@component, 2), @leafKey, @mask);
+    }
+
+    func TemporalTypedResidentComponentHandle(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 parent,t_uint64 parentKey,t_uint64 index,t_uint64 leafKey) -> t_uint64
+    {
+        if TemporalTypedComponentTagged(@parent) || TemporalTypedResidentComponentStatus(@run, @context, @activation, @parent, @parentKey, @index, @leafKey, 0) != 1;
+            return 0;
+        end;
+        return TemporalTypedComponentIntern(TemporalTypedResidentComponentTable(@run, @context), @parent, @parentKey, @index);
     }
 }
