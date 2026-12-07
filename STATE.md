@@ -1,7 +1,7 @@
 # Current engineering state
 
 Snapshot: 2026-12-07, parent revision
-[31a1b81](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/31a1b81d2f6607a9da7518a390abb6e0766d56a5).
+[f5fcef5](https://github.com/Universal-Byte-Code/ubytec-interpreter/commit/f5fcef520dd69adfda94ca63914367863a8287b6).
 This file records checkpoints, not current live CI or a completion percentage.
 Re-read exact branch, PR and test evidence before continuing.
 
@@ -75,12 +75,21 @@ Re-read exact branch, PR and test evidence before continuing.
   3,758 tests and TRX conformance (194.587 s, 1,124,134,912 B peak, no OOM).
   This trusted sidecar is not guest authority or a new wire certificate.
 
+- Experimental medium v20 compact local dispatcher shares the existing
+  instruction semantics and uses certified operand/scope capacities.
+  Four source cases (stack, BLOCK, bindings, pending CALL) run against
+  exact-sized arena storage with canaries and poisoned fixed payload.
+  CALL/RETURN remain explicit nonmutating boundaries; effects remain
+  pending. Focused 19 tests passed. Fresh worker job
+  414fc50066a547ee8ecbed1be79fa51f passed 3,762 tests and exact TRX
+  conformance (215.720 s, 1,059,008,512 B peak, no OOM).
+  Experimental entry only; fixed production layout remains allocated.
+
 ## Next checkpoint
 
-Integrate checked frame address resolution and sized scope operations in
-medium dispatch, calls/returns, preparation, effects and checkpoint
-projection/reconstruction before enabling compact execution. Preserve
-resident and legacy paths; verify fixed/compact differential ledgers,
-resources and recovery. No virtual cell size or checkpoint wire format
-has changed. The worker now also advertises an opt-in heavy 2,800 MiB
-profile; ordinary validation remains standard 2,200 MiB.
+Integrate CALL/RETURN with the compact arena, preserving exact authority,
+loan and individual retirement. Then switch preparation, scheduler,
+effects and checkpoint projection/reconstruction. Preserve resident and
+legacy paths; compare fixed/compact ledgers, resources and recovery.
+No virtual cell size or checkpoint wire format has changed. Worker heavy
+profile is opt-in (2,800 MiB); ordinary validation remains standard.

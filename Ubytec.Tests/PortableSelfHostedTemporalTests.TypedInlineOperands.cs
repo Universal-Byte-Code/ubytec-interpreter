@@ -402,7 +402,30 @@ public sealed partial class PortableSelfHostedTemporalTests
         AssertNativeTypedInline(source, 42, PrimitiveType.Int64, verifyGeometry: true);
     }
 
-    private static void AssertNativeTypedInline(string source, ulong expected, PrimitiveType resultType, bool verifyGeometry = false)
+    [Theory]
+    [InlineData("stack")]
+    [InlineData("block")]
+    [InlineData("binding")]
+    [InlineData("call")]
+    public void NativeCompactLocalDispatcherUsesCertifiedPhysicalFrame(string shape)
+    {
+        string source = shape switch
+        {
+            "stack" => TypedInlineSource("push 21; dup; add; return;", PrimitiveType.Int64),
+            "block" => TypedInlineSource("push 40; block (t_int64) -> t_int64; push 2; add; end; return;", PrimitiveType.Int64),
+            "binding" => TypedInlineSource("t_int64 x 20; if @x == 20; x = @x + 22; end; return @x;", PrimitiveType.Int64),
+            "call" => TypedInlineSource("return Twice(21);", PrimitiveType.Int64,
+                "func Twice(t_int64 n) -> t_int64 { return @n * 2; }"),
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        };
+        // Full fixed execution and managed serial/parallel are the oracle.
+        AssertNativeTypedInline(source, 42, PrimitiveType.Int64);
+        AssertNativeTypedInline(source, 42, PrimitiveType.Int64, verifyGeometry: true,
+            compactBoundary: shape == "call" ? 7 : 8);
+    }
+
+    private static void AssertNativeTypedInline(string source, ulong expected, PrimitiveType resultType,
+        bool verifyGeometry = false, int compactBoundary = 0)
     {
         var batch = PortableTypedProcessSource.Compile("process Root = Main\n" + source);
         var original = PortableTypedBinary.DecodeModule(batch.Image);
@@ -517,6 +540,57 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Addr(arena), arenaCells, Addr(loans), loanCells, Addr(operands), operandCells));
             if (verifyGeometry)
                 Assert.Equal(1UL, Invoke("MediumGeometryBound", Addr(receipt), 18, Addr(geometry), (ulong)geometryCells));
+            if (compactBoundary != 0)
+            {
+                ulong compactCells = Invoke("MediumGeometryArenaCells", Addr(receipt), 18,
+                    Addr(geometry), (ulong)geometryCells, frameCapacity);
+                Assert.InRange(compactCells, 1UL, (ulong)operandCells - 1);
+                nint compact = Alloc(checked((int)compactCells + 2)), result = Alloc(2);
+                nint storage = compact + 8;
+                Marshal.WriteInt64(compact, 123456);
+                Marshal.WriteInt64(storage, checked((int)compactCells * 8), 123456);
+                ulong fn = Read(frames, 6), activation = Read(frames, 5);
+                int row = checked(14 + (int)fn * 6);
+                ulong h = Read(geometry, row), d = Read(geometry, row + 2);
+                Assert.Equal(1UL, Invoke("FrameArenaInit", Addr(storage), compactCells,
+                    frameCapacity, Read(geometry, 9) * frameCapacity));
+                Assert.Equal(1UL, Invoke("FrameArenaPush", Addr(storage), compactCells, activation, fn, h, d));
+                // No reads or writes through the old frame payload are
+                // necessary. Poison it after preparation to catch fallback.
+                long[] poison = Enumerable.Repeat(123456L, operandCells).ToArray();
+                Marshal.Copy(poison, 0, operands, operandCells);
+                ulong Step() => Invoke("InternedDispatchLocalCompact", Addr(run), 1, Addr(result), 2,
+                    Addr(storage), compactCells, Addr(geometry), (ulong)geometryCells);
+                ulong status = 0;
+                for (int step = 0; step < fuel; ++step)
+                {
+                    status = Step();
+                    if (status != 1) break;
+                }
+                Assert.Equal((ulong)compactBoundary, status);
+                ulong keys = Invoke("FrameArenaResolve", Addr(storage), compactCells, 1, activation, fn);
+                Assert.NotEqual(0UL, keys);
+                if (compactBoundary == 8)
+                {
+                    Assert.Equal(1UL, Read(frames, 8));
+                    Assert.Equal(expected, Read((nint)keys, checked((int)h + 2)));
+                }
+                long[] beforeFrames = new long[frameCells], afterFrames = new long[frameCells];
+                long[] beforeCompact = new long[checked((int)compactCells)], afterCompact = new long[checked((int)compactCells)];
+                Marshal.Copy(frames, beforeFrames, 0, frameCells);
+                Marshal.Copy(storage, beforeCompact, 0, beforeCompact.Length);
+                Assert.Equal((ulong)compactBoundary, Step()); // pending boundary is nonmutating
+                Marshal.Copy(frames, afterFrames, 0, frameCells);
+                Marshal.Copy(storage, afterCompact, 0, afterCompact.Length);
+                Assert.Equal(beforeFrames, afterFrames);
+                Assert.Equal(beforeCompact, afterCompact);
+                long[] legacy = new long[operandCells];
+                Marshal.Copy(operands, legacy, 0, operandCells);
+                Assert.Equal(poison, legacy);
+                Assert.Equal(123456L, Marshal.ReadInt64(compact));
+                Assert.Equal(123456L, Marshal.ReadInt64(storage, checked((int)compactCells * 8)));
+                return;
+            }
             ulong count = Invoke("ScheduleMedium", Addr(run), fuel, Addr(states), 11, Addr(scalarQueue), 12,
                 1, Addr(effect), 24, Addr(events), 39 * capacity);
             Assert.InRange(count, 1UL, (ulong)capacity);

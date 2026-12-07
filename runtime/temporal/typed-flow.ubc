@@ -100,12 +100,20 @@ module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
     // Returns the new height or zero; invalid inputs do not mutate the row.
     func TemporalTypedFlowStack(t_uint64 current,t_uint64 height,t_uint64 floor,t_uint64 op,t_uint64 index) -> t_uint64
     {
+        return TemporalTypedFlowStackSized(@current, @height, @floor, @op, @index, 64);
+    }
+
+    // Same suffix algebra with a certified physical operand capacity.
+    // In particular, growing DUP/OVER/PICK variants must not write even
+    // one cell beyond that capacity before reporting a failed operation.
+    func TemporalTypedFlowStackSized(t_uint64 current,t_uint64 height,t_uint64 floor,t_uint64 op,t_uint64 index,t_uint64 capacity) -> t_uint64
+    {
         local
         {
             t_uint64 available 0 t_uint64 width 0 t_uint64 copies 0 t_uint64 rotations 0
             t_uint64 position 0 t_uint64 i 0 t_uint64 j 0 t_uint64 saved 0
         }
-        if @height == 0 || @height > 65 || @floor >= @height;
+        if @capacity > 64 || @height == 0 || @height > @capacity + 1 || @floor >= @height;
             return 0;
         end;
         available = @height - 1 - @floor;
@@ -128,7 +136,7 @@ module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
             position = @height - 1 - @index;
             saved = TemporalCellGet(@current, @position);
             if @op == 29;
-                if @height == 65;
+                if @height == @capacity + 1;
                     return 0;
                 end;
                 call TemporalCellSet(@current, @height, @saved);
@@ -181,7 +189,7 @@ module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
             default;
                 return 0;
         end;
-        if @available < @width || @copies > 65 - @height;
+        if @available < @width || @copies > @capacity + 1 - @height;
             return 0;
         end;
         position = @height - @width;
