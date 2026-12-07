@@ -87,6 +87,35 @@ public sealed partial class PortableSelfHostedTemporalTests
                     Assert.Equal(exports[i].Symbol, Name(exportRow + i * 3, exportRow + i * 3 + 1));
                     Assert.Equal((ulong)exports[i].Function, Read(contracts, exportRow + i * 3 + 2));
                 }
+                byte[] ast = PortableBinaryCodec.Encode(new(0, 0,
+                    [new((ushort)PortableModuleSectionKind.SemanticAst, PortableModuleSectionFlags.Critical, "{}"u8.ToArray())], null));
+                byte[] image = PortableTypedBinary.EncodeModule(ast, plan);
+                nint imageBuffer = Alloc(image.Length), view = Alloc(4);
+                int imageEntry = runtime.AuthorityEntries["TemporalTypedReadConventionalModule"];
+                ulong ParseImage(byte[] candidate)
+                {
+                    Marshal.Copy(candidate, 0, imageBuffer, candidate.Length);
+                    ulong[] args = [Addr(imageBuffer), (ulong)candidate.Length, Addr(view), 3,
+                        Addr(types), 64, Addr(functions), 64, Addr(contracts), 64, Addr(registry), (ulong)binding.Length];
+                    return runtime.Image.Invoke(imageEntry, args.AsSpan());
+                }
+                Marshal.WriteInt64(view, 24, 1234567);
+                Assert.Equal(1UL, ParseImage(image));
+                Assert.Equal(1UL, Read(view, 0));
+                Assert.Equal((ulong)bytes.Length, Read(view, 2));
+                Assert.Equal(bytes, image.AsSpan((int)Read(view, 1), bytes.Length).ToArray());
+                Assert.Equal(0UL, ParseImage(image[..^1]));
+                Assert.Equal(0UL, Read(view, 0));
+                Assert.Equal(0UL, Read(contracts, 0));
+                var badImage = image.ToArray();
+                badImage[0] ^= 1;
+                Assert.Equal(0UL, ParseImage(badImage));
+                badImage = image.ToArray();
+                badImage[^1] ^= 1;
+                Assert.Equal(0UL, ParseImage(badImage));
+                Assert.Equal(0UL, Read(view, 0));
+                Assert.Equal(1234567UL, Read(view, 3));
+                Assert.Equal(1UL, Parse(bytes));
                 var badName = bytes.ToArray();
                 badName[checked((int)Read(contracts, exportRow))] = 0xFF;
                 Assert.Equal(0UL, Parse(badName));
