@@ -326,6 +326,76 @@ public sealed partial class PortableSelfHostedTemporalTests
             Assert.Equal(1234567UL, Get(bindings, 6));
             Assert.Equal(1234567UL, Get(selected, 2));
             Assert.Equal(1234567UL, Get(view, 3));
+
+            // The unrelated broken dependency must not contaminate the root closure.
+            ulong InvokeSession(string name, params ulong[] args) =>
+                runtime.Image.Invoke(runtime.AuthorityEntries[name], args.AsSpan());
+            const int slotBytes = 8192, stride = 4096 + slotBytes;
+            nint session = Cells(19), owned = Cells(3 * stride / 8),
+                closureImages = Cells(30), closureModules = Cells(30), closureProofs = Cells(12),
+                ticket = Cells(8), closureScratch = Cells(7);
+            Set(ticket, 7, 1234567);
+            Set(closureScratch, 6, 1234567);
+            Set(session, 18, 1234567);
+            Assert.Equal(1UL, InvokeSession("TemporalTypedResidentSessionInit", Address(session), 18,
+                91, 3, Address(owned), 3 * stride, slotBytes));
+            for (int i = 0; i < 3; i++)
+            {
+                ulong[] row = [0, 0, 0, 0, Address(Cells(64)), 64,
+                    Address(Cells(64)), 64, Address(Cells(64)), 64];
+                for (int j = 0; j < row.Length; j++) Set(closureImages, i * 10 + j, row[j]);
+                ulong[] proofRow = [Address(Cells(128)), 128, Address(Cells(128)), 128];
+                for (int j = 0; j < proofRow.Length; j++) Set(closureProofs, i * 4 + j, proofRow[j]);
+            }
+            ulong Load(string name, PortableTypedBinaryPlan plan)
+            {
+                byte[] nameBytes = Encoding.UTF8.GetBytes(name), imageBytes = Image(plan);
+                return InvokeSession("TemporalTypedResidentSessionLoad", Address(session),
+                    Address(Bytes(nameBytes)), (ulong)nameBytes.Length, Address(Bytes(imageBytes)),
+                    (ulong)imageBytes.Length, Address(view), 3, Get(closureImages, 4), 64,
+                    Get(closureImages, 6), 64, Get(closureImages, 8), 64, Address(trusted), (ulong)registry.Length);
+            }
+            ulong LinkSession(ulong ticketExtent = 7) =>
+                InvokeSession("TemporalTypedResidentSessionLink", Address(session),
+                    Address(Bytes(names[0])), (ulong)names[0].Length, Address(closureImages), 30,
+                    Address(closureModules), 30, Address(ticket), ticketExtent, Address(closureScratch), 6,
+                    Address(selected), 2, Address(bindings), 6, Address(trusted), (ulong)registry.Length,
+                    Address(closureProofs), 12, Address(flow), 4096, Address(work), 4096, Address(view), 3);
+            ulong Current() => InvokeSession("TemporalTypedResidentSessionLinkCurrent", Address(session), Address(ticket), 7);
+            ulong Unload(ulong id) => InvokeSession("TemporalTypedResidentSessionUnload", Address(session), 91, id);
+            var unrelated = consumer with
+            {
+                Imports = [new(1, "missing", "change", new([PortableLoanAccess.Read], [0]))]
+            };
+            Assert.Equal(1UL, Load("unrelated", unrelated));
+            Assert.Equal(2UL, Load("consumer", consumer));
+            Assert.Equal(0UL, LinkSession());
+            Assert.Equal(0UL, Current());
+            Assert.Equal(3UL, Load("provider", provider));
+            Assert.Equal(0UL, LinkSession(5));
+            Assert.Equal(0UL, Get(bindings, 0));
+            Assert.Equal(2UL, LinkSession());
+            Assert.Equal(1UL, Current());
+            Assert.Equal(2UL, Get(ticket, 4));
+            Assert.Equal(3UL, Get(ticket, 5));
+            Assert.Equal(0UL, Get(selected, 0));
+            Assert.Equal(0UL, Get(selected, 1));
+            Assert.Equal(1UL, Unload(3));
+            Assert.Equal(0UL, Current());
+            Assert.Equal(0UL, LinkSession());
+            Assert.Equal(0UL, Get(bindings, 0));
+            Assert.Equal(4UL, Load("provider", writer));
+            Assert.Equal(0UL, LinkSession());
+            Assert.Equal(0UL, Current());
+            Assert.Equal(1UL, Unload(4));
+            Assert.Equal(5UL, Load("provider", provider));
+            Assert.Equal(2UL, LinkSession());
+            Assert.Equal(1UL, Current());
+            Assert.Equal(2UL, Get(ticket, 4));
+            Assert.Equal(5UL, Get(ticket, 5));
+            Assert.Equal(1234567UL, Get(ticket, 7));
+            Assert.Equal(1234567UL, Get(closureScratch, 6));
+            Assert.Equal(1234567UL, Get(session, 18));
         }
         finally { foreach (nint p in imageAllocations) Marshal.FreeHGlobal(p); }
     }

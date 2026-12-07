@@ -944,4 +944,146 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         end;
         return 0;
     }
+
+    // Discover the root's transitive imports using bounded visited flags
+    // and a queue. Scan scratch is the first image row's private buffers,
+    // sized for the largest selected module. Sort by ordinal name only
+    // after discovery. Ticket: marker, session ID, revision, count, IDs.
+    func TemporalTypedResidentSessionClosure(t_uint64 session,t_uint64 entryName,t_uint64 entrySize,t_uint64 images,t_uint64 imageExtent,t_uint64 ticket,t_uint64 ticketExtent,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 view,t_uint64 viewExtent,t_uint64 registry,t_uint64 registrySize) -> t_uint64
+    {
+        local
+        {
+            t_uint64 capacity 0 t_uint64 queue 0 t_uint64 count 0 t_uint64 headIndex 0
+            t_uint64 slotIndex 0 t_uint64 row 0 t_uint64 slot 0 t_uint64 image 0
+            t_uint64 amount 0 t_uint64 bytes 0 t_uint64 contracts 0 t_uint64 importRow 0
+            t_uint64 i 0 t_uint64 j 0 t_uint64 target 0 t_uint64 prior 0
+            t_uint64 priorRow 0 t_uint64 outputRow 0
+        }
+        if @ticket == 0 || @ticketExtent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@ticket, 0, 0);
+        if @session == 0 || TemporalCellGet(@session, 0) != 1 || @images == 0 || @imageExtent < 10 || @scratch == 0 || @view == 0 || @viewExtent < 3 || @ticketExtent < 5;
+            return 0;
+        end;
+        capacity = TemporalCellGet(@session, 2);
+        if TemporalTypedResidentSessionCells(@capacity) == 0 || @capacity > @scratchExtent / 2;
+            return 0;
+        end;
+        target = TemporalTypedResidentSessionFind(@session, @entryName, @entrySize);
+        if @target == 0;
+            return 0;
+        end;
+        queue = TemporalCellAddress(@scratch, @capacity);
+        while @i < @capacity;
+            call TemporalCellSet(@scratch, @i, 0);
+            ++i;
+        end;
+        --target;
+        call TemporalCellSet(@scratch, @target, 1);
+        call TemporalCellSet(@queue, 0, @target);
+        count = 1;
+        contracts = TemporalCellGet(@images, 8);
+        while @headIndex < @count;
+            slotIndex = TemporalCellGet(@queue, @headIndex);
+            row = TemporalTypedResidentSessionRow(@session, @slotIndex);
+            slot = TemporalTypedResidentSessionSlot(@session, @slotIndex);
+            image = @slot + 4096;
+            amount = TemporalCellGet(@row, 2);
+            if !TemporalTypedLocateConventionalModule(@image, @amount, @view, @viewExtent);
+                return 0;
+            end;
+            bytes = @image + TemporalCellGet(@view, 1);
+            if !TemporalTypedReadModuleContracts(@bytes, TemporalCellGet(@view, 2), TemporalCellGet(@images, 4), TemporalCellGet(@images, 5), TemporalCellGet(@images, 6), TemporalCellGet(@images, 7), @contracts, TemporalCellGet(@images, 9), @registry, @registrySize);
+                return 0;
+            end;
+            i = 0;
+            while @i < TemporalCellGet(@contracts, 1);
+                importRow = TemporalTypedModuleImportRow(@contracts, @i);
+                target = TemporalTypedResidentSessionFind(@session, @bytes + TemporalCellGet(@importRow, 1), TemporalCellGet(@importRow, 2));
+                if @target == 0;
+                    return 0;
+                end;
+                --target;
+                if TemporalCellGet(@scratch, @target) == 0;
+                    if @count >= @capacity;
+                        return 0;
+                    end;
+                    call TemporalCellSet(@scratch, @target, 1);
+                    call TemporalCellSet(@queue, @count, @target);
+                    ++count;
+                end;
+                ++i;
+            end;
+            ++headIndex;
+        end;
+        if @count > @imageExtent / 10 || @count > @ticketExtent - 4;
+            return 0;
+        end;
+        i = 1;
+        while @i < @count;
+            slotIndex = TemporalCellGet(@queue, @i);
+            row = TemporalTypedResidentSessionRow(@session, @slotIndex);
+            slot = TemporalTypedResidentSessionSlot(@session, @slotIndex);
+            j = @i;
+            while @j != 0;
+                prior = TemporalCellGet(@queue, @j - 1);
+                priorRow = TemporalTypedResidentSessionRow(@session, @prior);
+                if TemporalTypedModuleNameCompare(TemporalTypedResidentSessionSlot(@session, @prior), TemporalCellGet(@priorRow, 1), @slot, TemporalCellGet(@row, 1)) != 2;
+                    break;
+                end;
+                call TemporalCellSet(@queue, @j, @prior);
+                --j;
+            end;
+            call TemporalCellSet(@queue, @j, @slotIndex);
+            ++i;
+        end;
+        i = 0;
+        while @i < @count;
+            slotIndex = TemporalCellGet(@queue, @i);
+            row = TemporalTypedResidentSessionRow(@session, @slotIndex);
+            slot = TemporalTypedResidentSessionSlot(@session, @slotIndex);
+            outputRow = TemporalTypedModuleLinkRow(@images, @i);
+            call TemporalCellSet(@outputRow, 0, @slot);
+            call TemporalCellSet(@outputRow, 1, TemporalCellGet(@row, 1));
+            call TemporalCellSet(@outputRow, 2, @slot + 4096);
+            call TemporalCellSet(@outputRow, 3, TemporalCellGet(@row, 2));
+            call TemporalCellSet(@ticket, 4 + @i, TemporalCellGet(@row, 0));
+            ++i;
+        end;
+        call TemporalCellSet(@ticket, 1, TemporalCellGet(@session, 1));
+        call TemporalCellSet(@ticket, 2, TemporalCellGet(@session, 5));
+        call TemporalCellSet(@ticket, 3, @count);
+        // Discovery alone is not semantic admission.
+        return @count;
+    }
+
+    func TemporalTypedResidentSessionLink(t_uint64 session,t_uint64 entryName,t_uint64 entrySize,t_uint64 images,t_uint64 imageExtent,t_uint64 modules,t_uint64 moduleExtent,t_uint64 ticket,t_uint64 ticketExtent,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 selected,t_uint64 selectedExtent,t_uint64 bindings,t_uint64 bindingExtent,t_uint64 registry,t_uint64 registrySize,t_uint64 proofs,t_uint64 proofExtent,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 workExtent,t_uint64 view,t_uint64 viewExtent) -> t_uint64
+    {
+        if @ticket == 0 || @ticketExtent == 0 || @bindings == 0 || @bindingExtent == 0;
+            return 0;
+        end;
+        call TemporalCellSet(@ticket, 0, 0);
+        call TemporalCellSet(@bindings, 0, 0);
+        t_uint64 count = TemporalTypedResidentSessionClosure(@session, @entryName, @entrySize, @images, @imageExtent, @ticket, @ticketExtent, @scratch, @scratchExtent, @view, @viewExtent, @registry, @registrySize);
+        if @count == 0;
+            return 0;
+        end;
+        if !TemporalTypedProveConventionalImages(@images, @imageExtent, @count, @modules, @moduleExtent, @entryName, @entrySize, @selected, @selectedExtent, @bindings, @bindingExtent, @registry, @registrySize, @proofs, @proofExtent, @flow, @flowExtent, @work, @workExtent, @view, @viewExtent);
+            return 0;
+        end;
+        call TemporalCellSet(@ticket, 0, 1);
+        return @count;
+    }
+
+    // Private caller must check immediately before use and serialize
+    // catalogue operations. Mutations invalidate all previous tickets.
+    func TemporalTypedResidentSessionLinkCurrent(t_uint64 session,t_uint64 ticket,t_uint64 ticketExtent) -> t_uint64
+    {
+        if @session == 0 || TemporalCellGet(@session, 0) != 1 || @ticket == 0 || @ticketExtent < 5 || TemporalCellGet(@ticket, 0) != 1;
+            return 0;
+        end;
+        t_uint64 count = TemporalCellGet(@ticket, 3);
+        return @count != 0 && @count <= TemporalCellGet(@session, 6) && @count <= @ticketExtent - 4 && TemporalCellGet(@ticket, 1) == TemporalCellGet(@session, 1) && TemporalCellGet(@ticket, 2) == TemporalCellGet(@session, 5);
+    }
 }
