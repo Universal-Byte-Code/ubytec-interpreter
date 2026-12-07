@@ -482,8 +482,8 @@ module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
             end;
             if @op == 266 || @op == 267;
                 key = TemporalTypedFlowType(@pool, @bytes, @types, TemporalReadU32(@bytes, @offset + 3));
-                t_uint64 shape = TemporalTypedFlowArrayShape(@pool, @key);
-                if @shape == 0;
+                t_uint64 selectionShape = TemporalTypedFlowArrayShape(@pool, @key);
+                if @selectionShape == 0;
                     return 0;
                 end;
                 if @op == 267;
@@ -496,14 +496,14 @@ module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
                     end;
                     --height;
                 else;
-                    if @height < @floor + 2 || TemporalReadU32(@bytes, @offset + 7) >= @shape / 256;
+                    if @height < @floor + 2 || TemporalReadU32(@bytes, @offset + 7) >= @selectionShape / 256;
                         return 0;
                     end;
                 end;
                 if TemporalTypedFlowContent(@pool, TemporalCellGet(@current, @height - 1)) != @key;
                     return 0;
                 end;
-                call TemporalCellSet(@current, @height - 1, TemporalTypedFlowDesignate(@pool, @shape % 256));
+                call TemporalCellSet(@current, @height - 1, TemporalTypedFlowDesignate(@pool, @selectionShape % 256));
             end;
             if @op == 80;
                 if @height < @floor + 2;

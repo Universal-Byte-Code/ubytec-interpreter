@@ -160,3 +160,7 @@ A context-private intern table holds exact parent/type/path triples and returns 
 ### Resident guest component selection
 
 SELECT_ELEMENT and SELECT_ELEMENT_DYNAMIC now produce ordinary contextual leaf designation types and stable path handles with exact bounds and integer index checks. Read/write resolve the current parent body through its existing authority. Provenance marks a component's parent-origin set separately, retains lifetime checks and infers actual read/write effects on whole-parent arguments. Mixed whole/component joins and direct component CALL/RETURN remain fail-closed pending path-sensitive loans and summary propagation. The native/managed complete-image fixture reads a component in a provider, writes through static or dynamic selection, and observes the replacement from its caller, checking stable interning and canaries. Exact-head CI pending.
+
+### Component selection CI correction
+
+Linux CI for d1cd5e43 reports 259 failures sharing the same native source compilation error: duplicate frame symbol `shape`. UBC locals are frame-wide, even when declared in different branches. Give selection-specific locals distinct names in flow and dispatcher (including the repeated leaf key). No proof gate or assertion has been relaxed. Exact-head CI pending.
