@@ -75,6 +75,11 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
         if TemporalCellGet(@row, 5) == 0 || ((@mask & 2) != 0 && (TemporalCellGet(@row, 6) & 1536) != 0);
             return 0;
         end;
+        // Whole aggregate content is ordinary immutable value data.
+        // Write authority replaces the value handle of the same individual.
+        if TemporalCellGet(@row, 0) == 3;
+            return TemporalTypedInternArrayShape(@pool, @key) != 0;
+        end;
         if TemporalCellGet(@row, 0) == 0;
             return 1;
         end;
@@ -83,6 +88,9 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
         end;
         while @key != 0;
             row = TemporalTypedInternRow(@pool, @key);
+            if TemporalCellGet(@row, 0) == 3;
+                return TemporalTypedInternArrayShape(@pool, @key) != 0;
+            end;
             if TemporalCellGet(@row, 0) == 0;
                 return 1;
             end;

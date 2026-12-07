@@ -245,7 +245,7 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
     {
         t_uint64 depth = TemporalCellGet(@row, 3);
         if TemporalCellGet(@row, 2) == 256;
-            return @depth == 0 && TemporalCellGet(@row, 1) == 33;
+            return @depth <= 128 && TemporalCellGet(@row, 1) == @depth + 33;
         end;
         if @depth > 128 || TemporalCellGet(@row, 1) != @depth + 6 || TemporalCellGet(@row, 2) > 11;
             return 0;
@@ -272,14 +272,15 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         end;
         while @m < @count;
             caller = TemporalTypedModuleLinkRow(@modules, @m);
-            // Contextual scalars and ordinary independent aggregate values.
-            // Component loans and common-domain module effects remain gated.
+            // Contextual scalars, fixed-array values and whole-individual
+            // contextual array loans. Exact descriptor size rules exclude
+            // common-domain layers; component loans remain separately gated.
             t_uint64 types = TemporalCellGet(@caller, 4);
             i = 0;
             while @i < TemporalCellGet(@types, 3);
                 row = TemporalTypedTypeRow(@types, @i);
                 if TemporalCellGet(@row, 2) == 256;
-                    if TemporalCellGet(@row, 3) != 0 || TemporalCellGet(@row, 1) != 33;
+                    if TemporalCellGet(@row, 1) != TemporalCellGet(@row, 3) + 33;
                         return 0;
                     end;
                 else;
@@ -785,7 +786,7 @@ module (name:"temporal_typed_module_link",version:"0.1",author:"Ubytec")
         end;
         row = TemporalTypedFunctionRow(TemporalCellGet(@row, 6), @target);
         key = TemporalTypedResidentWire(@mapping, @ordinal, TemporalCellGet(@row, 2));
-        if TemporalCellGet(@row, 0) != 0 || @key == 0 || TemporalTypedInternEvaluate(TemporalCellGet(@mapping, 2), @key) != 0;
+        if TemporalCellGet(@row, 0) != 0 || @key == 0 || TemporalTypedInternEvaluate(TemporalCellGet(@mapping, 2), @key) != 0 || TemporalTypedInternArrayShape(TemporalCellGet(@mapping, 2), @key) != 0;
             return 0;
         end;
         frameStride = TemporalTypedActivationCells(@frameCapacity);

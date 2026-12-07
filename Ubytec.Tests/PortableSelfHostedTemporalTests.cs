@@ -3493,7 +3493,12 @@ public sealed partial class PortableSelfHostedTemporalTests
                 "32", Address(input), bytes.Length.ToString(), Address(types), Address(scratch), "128"));
             foreach (int index in Enumerable.Range(0, entries.Length))
             {
-                long expected = index == Index(scalar) || index == local ? 1L : 0L;
+                // Direct common scalar identities now cross same-context
+                // temporal calls without creating contextual loan rows.
+                // Mixed/nested common and closed-medium nested-local ABI
+                // signatures remain deliberately gated.
+                long expected = index == Index(scalar) || index == local ||
+                    index == single || index == Index(scalar.Designate(b)) ? 1L : 0L;
                 long key = Invoke("TemporalTypedInternWire", Address(pool), index.ToString());
                 Assert.NotEqual(0L, key);
                 Assert.Equal(expected, Invoke("TemporalTypedMediumInvocationType",

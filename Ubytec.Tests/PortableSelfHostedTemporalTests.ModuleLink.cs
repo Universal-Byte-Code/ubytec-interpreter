@@ -539,8 +539,12 @@ public sealed partial class PortableSelfHostedTemporalTests
         finally { foreach (nint p in allocations) Marshal.FreeHGlobal(p); }
     }
 
-    [Fact]
-    public void NativeResidentAggregateValuesCrossModuleCallsAndReturns()
+    [Theory]
+    [InlineData(0)] // by value
+    [InlineData(1)] // whole-individual read loan
+    [InlineData(2)] // whole-individual write loan
+    [InlineData(3)] // provider exceeds import limit
+    public void NativeResidentAggregateValuesCrossModuleCallsAndReturns(int mode)
     {
         var scalar = new PortableEntityTypeEntry(PrimitiveType.Int32, TypeModifiers.None, 0);
         var contract = PortableAggregateContract.Bind(
@@ -550,15 +554,30 @@ public sealed partial class PortableSelfHostedTemporalTests
         PortableTypedInstruction Push(ulong value) => new(Op.Push, LiteralType: scalar, LiteralBits: value);
         PortableTypedInstruction Pack() => new(Op.Pack, LiteralType: arrayType, AggregateContract: contract);
         PortableTypedInstruction Project(int index) => new(Op.Project, index, LiteralType: arrayType, AggregateContract: contract);
+        bool borrowed = mode != 0, writes = mode >= 2, accepted = mode != 3;
+        var designation = arrayType.Designate();
+        var signature = borrowed ? designation : arrayType;
+        var limit = borrowed ? (writes && accepted ? PortableLoanAccess.Read | PortableLoanAccess.Write : PortableLoanAccess.Read)
+            : PortableLoanAccess.None;
+        PortableTypedInstruction[] main = borrowed
+            ? [Push(17), Push(42), Pack(), new(Op.Initialize, 0), new(Op.Designate, 0),
+                new(Op.Call, 1), new(Op.Evaluate), Project(writes ? 0 : 1), new(Op.Return)]
+            : [Push(17), Push(42), Pack(), new(Op.Call, 1), new(Op.Initialize, 0),
+                new(Op.Designate, 0), new(Op.Evaluate), Project(0), new(Op.Return)];
         var consumer = new PortableTypedBinaryPlan(0,
-            [new([arrayType], 0, scalar,
-                [Push(17), Push(42), Pack(), new(Op.Call, 1), new(Op.Initialize, 0),
-                 new(Op.Designate, 0), new(Op.Evaluate), Project(0), new(Op.Return)]),
-             new([arrayType], 1, arrayType, [new(Op.Trap)])],
-            [new(1, "provider", "forward", new([PortableLoanAccess.None], []))], []);
+            [new([arrayType], 0, scalar, main),
+             new([signature], 1, signature, [new(Op.Trap)])],
+            [new(1, "provider", "forward", new([limit], borrowed ? [0] : []))], []);
+        PortableTypedInstruction[] providerCode = mode switch
+        {
+            0 => [new(Op.Designate, 0), new(Op.Evaluate), Project(1), Push(17), Pack(), new(Op.Return)],
+            1 => [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Evaluate), Project(1),
+                new(Op.Initialize, 1), new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)],
+            _ => [new(Op.Designate, 0), new(Op.Evaluate), Push(42), Push(17), Pack(), new(Op.Store),
+                new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]
+        };
         var provider = new PortableTypedBinaryPlan(PortableTypedBinary.NoEntry,
-            [new([arrayType], 1, arrayType,
-                [new(Op.Designate, 0), new(Op.Evaluate), Project(1), Push(17), Pack(), new(Op.Return)])],
+            [new(mode == 1 ? [signature, scalar] : [signature], 1, signature, providerCode)],
             [], [new("forward", 0)]);
         byte[] Image(PortableTypedBinaryPlan plan)
         {
@@ -588,8 +607,12 @@ public sealed partial class PortableSelfHostedTemporalTests
         try
         {
             var supplied = new PortableLinkInput[] { new("consumer", Image(consumer)), new("provider", Image(provider)) };
-            var reference = PortableTypedReference.RunModules(supplied, "consumer");
-            Assert.Equal(42L, reference.Value!.Value.Bits);
+            if (accepted)
+            {
+                var reference = PortableTypedReference.RunModules(supplied, "consumer");
+                Assert.Equal(42L, reference.Value!.Value.Bits);
+            }
+            else Assert.Throws<InvalidDataException>(() => PortableTypedModuleLinker.Link(supplied, "consumer"));
             nint images = Cells(20), modules = Cells(20), bindings = Cells(6), proofs = Cells(8),
                 selected = Cells(2), view = Cells(3), flow = Cells(8192), work = Cells(8192);
             for (int i = 0; i < supplied.Length; i++)
@@ -603,10 +626,15 @@ public sealed partial class PortableSelfHostedTemporalTests
                 for (int j = 0; j < proofRow.Length; j++) Set(proofs, i * 4 + j, proofRow[j]);
             }
             byte[] registry = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
-            Assert.Equal(1UL, Invoke("TemporalTypedProveConventionalImages", Addr(images), 20, 2,
+            Assert.Equal(accepted ? 1UL : 0UL, Invoke("TemporalTypedProveConventionalImages", Addr(images), 20, 2,
                 Addr(modules), 20, Addr(Copy("consumer"u8.ToArray())), 8, Addr(selected), 2,
                 Addr(bindings), 6, Addr(Copy(registry)), (ulong)registry.Length, Addr(proofs), 8,
                 Addr(flow), 8192, Addr(work), 8192, Addr(view), 3));
+            if (!accepted)
+            {
+                Assert.Equal(0UL, Get(bindings, 0));
+                return;
+            }
             nint pool = Cells(5 + 64 * 9), mapping = Cells(64), layers = Cells(128);
             Assert.Equal(1UL, Invoke("TemporalTypedResidentTypeMap", Addr(modules), 2, Addr(bindings),
                 Addr(pool), 5 + 64 * 9, 64, Addr(mapping), 64, Addr(layers), 128));
@@ -624,16 +652,26 @@ public sealed partial class PortableSelfHostedTemporalTests
                 Addr(bindings), Addr(mapping), Addr(selected), Addr(run), 16, 1, fc, ic, lc,
                 Addr(frames), fs, Addr(arena), ars, Addr(ledger), ls, Addr(operands), os, Addr(sidecar), 17,
                 Addr(values), 38, 8, 16));
+            ulong callerIdentity = 0;
             for (int fuel = 0; fuel < 64 && Get(frames, 3) != 0; fuel++)
             {
                 ulong status = Invoke("TemporalTypedInternedDispatch", Addr(run), 1, Addr(output), 2);
                 Assert.Contains(status, new ulong[] { 1, 3, 4 });
+                if (borrowed && status == 3)
+                {
+                    callerIdentity = Get(arena, 4); // first initialized root individual
+                    Assert.NotEqual(0UL, callerIdentity);
+                }
+                if (borrowed && status == 4 && Get(frames, 3) == 1)
+                    Assert.Equal(callerIdentity, Get(output, 1));
             }
             Assert.Equal(0UL, Get(frames, 3));
             Assert.Equal(42UL, Get(output, 1));
-            Assert.Equal(2UL, Get(values, 3));
-            Assert.Equal(4UL, Get(values, 5));
-            Assert.Equal(0UL, Get(ledger, 3)); // aggregate by value, no contextual loan
+            Assert.Equal(mode == 1 ? 1UL : 2UL, Get(values, 3));
+            Assert.Equal(mode == 1 ? 2UL : 4UL, Get(values, 5));
+            Assert.Equal(borrowed ? 1UL : 0UL, Get(ledger, 3));
+            // No loan row remains live after returning to the root.
+            for (int i = 0; i < (int)lc; i++) Assert.Equal(0UL, Get(ledger, 4 + i * 7));
             Assert.Equal(1234567UL, Get(sidecar, 17));
             Assert.Equal(1234567UL, Get(values, 38));
         }

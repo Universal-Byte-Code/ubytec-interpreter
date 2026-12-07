@@ -261,7 +261,10 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
         end;
         t_uint64 primitive = TemporalTypedInternedStoragePrimitive(TemporalTypedInternedPool(@run), @key);
         if @primitive == 0;
-            if TemporalCellGet(@row, 1) != @activation;
+            // Aggregate values have no embedded designation authority.
+            // Unlike a designation-valued cell, an authorized borrowed
+            // aggregate cell may be replaced with another exact value.
+            if TemporalTypedInternArrayShape(TemporalTypedInternedPool(@run), @key) == 0 && TemporalCellGet(@row, 1) != @activation;
                 return 0;
             end;
         else;
